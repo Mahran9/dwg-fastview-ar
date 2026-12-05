@@ -1,3 +1,4 @@
+import { ClaudeEngineDrawer } from "./components/ClaudeEngineDrawer";
 import { useState, useEffect, useCallback } from "react";
 import {
   Upload,
@@ -608,6 +609,7 @@ export default function App() {
           </footer>
         </main>
       </div>
+      <ClaudeEngineDrawer />
     </ErrorBoundary>
   );
 }

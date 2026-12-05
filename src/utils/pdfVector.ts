@@ -28,7 +28,7 @@ export interface PdfPath {
   isDashed: boolean;
   /** Perimeter (closed) or length (open), points. */
   length: number;
-  /** Shoelace area for closed paths, points². */
+  /** Shoelace area for closed paths, pointsآ². */
   area: number;
   bbox: [number, number, number, number];
 }
@@ -48,7 +48,7 @@ type Matrix = [number, number, number, number, number, number];
 const IDENT: Matrix = [1, 0, 0, 1, 0, 0];
 
 function mul(m: Matrix, n: Matrix): Matrix {
-  // result = n applied first, then m  (PDF: new CTM = M × CTM)
+  // result = n applied first, then m  (PDF: new CTM = M أ— CTM)
   return [
     n[0] * m[0] + n[1] * m[2],
     n[0] * m[1] + n[1] * m[3],
@@ -232,7 +232,7 @@ export function extractVectorPaths(
   let pending: SubPath[] | null = null;
 
   const colorOps: Record<number, { which: "s" | "f"; name: string }> = {};
-  for (const n of ["setStrokeRGBColor", "setStrokeGray", "setStrokeCMYKColor"]) if (OPS[n] != null) colorOps[OPS[n]] = { which: "s", name: n };
+  for (const n of ["setStrokeRGBColor", "setStrokeGray", "setStrokeCMYKColor"]) { try { if (typeof OPS !== "undefined" && OPS && OPS[n] != null) colorOps[OPS[n]] = { which: "s", name: n }; } catch {} }
   for (const n of ["setFillRGBColor", "setFillGray", "setFillCMYKColor"]) if (OPS[n] != null) colorOps[OPS[n]] = { which: "f", name: n };
 
   const paintKinds = new Map<number, { stroke: boolean; fill: boolean; close: boolean; none?: boolean }>();

@@ -1,4 +1,4 @@
-import React from "react";
+﻿import React from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { t, dir } from "../i18n";
 
@@ -21,7 +21,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (!this.state.error) return this.props.children;
     return (
-      <div dir={dir()} className="min-h-screen flex items-center justify-center p-6 bg-slate-950 text-slate-100">
+      <div dir={dir()} className="min-h-screen flex items-center justify-center p-6 bg-slate-950 text-slate-100 max-w-full overflow-x-hidden">
         <div className="max-w-md w-full rounded-3xl border border-slate-800 bg-slate-900 p-8 text-center shadow-2xl qto-pop-in">
           <div className="mx-auto mb-5 w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center">
             <AlertTriangle className="w-7 h-7 text-rose-400" />
@@ -45,3 +45,4 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
     );
   }
 }
+

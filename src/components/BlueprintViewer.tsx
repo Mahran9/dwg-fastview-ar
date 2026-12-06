@@ -6,7 +6,6 @@ import {
   Hash,
   Ruler,
   Square,
-  Layers,
   ScanSearch,
   Eye,
   EyeOff,
@@ -44,23 +43,14 @@ import {
   Triangle,
   BoxSelect,
   FileText,
-  FolderOpen,
-  Save,
-  Settings,
   HelpCircle,
-  Grid,
   Layers as LayersIcon,
   Minimize2 as PanelClose,
-  Sidebar,
   Calculator,
   ListTodo,
   Info,
   Trash2,
-  Edit3,
   AlertTriangle,
-  BarChart2,
-  RefreshCw,
-  Palette,
   MapPin as MiniMapIcon,
   BarChart3,
 } from "lucide-react";
@@ -73,6 +63,7 @@ import {
   ReviewStatus,
   SheetMarkup,
   MarkupKind,
+  DrawingEntityProperties,
 } from "../types";
 // No sample drawings in standalone viewer
 import { renderDxfToCanvas, dxfMetersPerCanvasPixel, ParsedDxfResult, DXF_DARK_BG, getLayerColor } from "../utils/dxfParser";
@@ -84,10 +75,12 @@ import { buildDxfToolData, sameBlockInserts, pickPrim } from "../utils/dxfGeomet
 import { buildSnapIndex, snapAt } from "../utils/snap";
 import { MARKUP_COLOURS, markupPath, markupAt, thinStroke } from "../utils/markups";
 import { renderSheetForExport, canvasToBlob, downloadBlob, printBlob, shareBlob } from "../utils/viewerExport";
-import { createAgentSystem, AgentContext, CoordinatorAgent } from "../agents";
+import { auditEngineeringContext, createAgentSystem, AgentContext, CoordinatorAgent } from "../agents";
+import { TYPE_LABEL } from "../constants/measurement";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { MiniMap } from "./MiniMap";
-import { StatisticsPanel, computeDxfStatistics } from "./StatisticsPanel";
+import { StatisticsPanel } from "./StatisticsPanel";
+import { computeDxfStatistics } from "../utils/dxfStatistics";
 import { t as tr, dir, td } from "../i18n";
 
 interface BlueprintViewerProps {
@@ -109,9 +102,16 @@ interface BlueprintViewerProps {
   onUpdateFocusedItemStatus?: (item: TakeoffItem, status: ReviewStatus, reason?: string) => void;
   /** Saves the sheet's markups (clouds, arrows, notes…) drawn in the viewer. */
   onSaveMarkups?: (markups: SheetMarkup[]) => void;
+  takeoffItems?: TakeoffItem[];
+  layerState?: Record<string, boolean>;
+  onLayerStateChange?: (state: Record<string, boolean>) => void;
+  selectedPinId?: string | null;
+  onSelectedPinChange?: (id: string | null) => void;
+  onSelectedEntityChange?: (entity: DrawingEntityProperties | null) => void;
 }
 
 type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "zoomWindow" | "markup" | SmartMode;
+type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle"];
 type Ribbon = "view" | "measure" | "markup" | "export";
@@ -191,8 +191,6 @@ const QUICK: Record<"length" | "area" | "count" | "angle", { name: string; categ
     { name: tr("زاوية تمديد"), category: "أعمال التمديدات الكهربائية والإنارة" },
   ],
 };
-export const TYPE_LABEL = { length: tr("مسافة"), area: tr("مساحة"), count: tr("عدّ"), angle: tr("زاوية") } as const;
-
 export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   sheet,
   onAddMeasurementPin,
@@ -205,6 +203,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   focusedItem = null,
   onCloseFocusedItem,
   onSaveMarkups,
+  takeoffItems = [],
+  layerState,
+  onLayerStateChange,
+  selectedPinId: selectedPinIdProp,
+  onSelectedPinChange,
+  onSelectedEntityChange,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const dxfCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -220,17 +224,28 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   // Aspect of the page image as drawn: tells a rotated page apart on sheets read before the rotation was kept.
   const [loadedImage, setLoadedImage] = useState<{ url?: string; aspect: number } | null>(null);
   const imageAspect = loadedImage && loadedImage.url === sheet.imageUrl ? loadedImage.aspect : undefined;
-  const [draft, setDraft] = useState<{ type: "length" | "area" | "count"; value: number; unit: string; points: { x: number; y: number }[] } | null>(null);
+  const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle"; value: number; unit: string; points: { x: number; y: number }[] } | null>(null);
   const [draftName, setDraftName] = useState("");
   const [draftCat, setDraftCat] = useState("");
-  const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
+  const [localSelectedPinId, setLocalSelectedPinId] = useState<string | null>(null);
+  const selectedPinId = selectedPinIdProp === undefined ? localSelectedPinId : selectedPinIdProp;
+  const setSelectedPinId = (id: string | null) => {
+    if (selectedPinIdProp === undefined) setLocalSelectedPinId(id);
+    onSelectedPinChange?.(id);
+  };
   const [showLayersDropdown, setShowLayersDropdown] = useState<boolean>(false);
-  const [dxfLayerState, setDxfLayerState] = useState<Record<string, boolean>>(() => {
+  const [localDxfLayerState, setLocalDxfLayerState] = useState<Record<string, boolean>>(() => {
     try {
       const saved = localStorage.getItem(`qto-layers-${sheet.id}`);
       return saved ? JSON.parse(saved) : {};
     } catch { return {}; }
   });
+  const dxfLayerState = layerState ?? localDxfLayerState;
+  const updateDxfLayerState = (nextOrUpdater: Record<string, boolean> | ((current: Record<string, boolean>) => Record<string, boolean>)) => {
+    const next = typeof nextOrUpdater === "function" ? nextOrUpdater(dxfLayerState) : nextOrUpdater;
+    if (layerState === undefined) setLocalDxfLayerState(next);
+    onLayerStateChange?.(next);
+  };
   useEffect(() => {
     try { localStorage.setItem(`qto-layers-${sheet.id}`, JSON.stringify(dxfLayerState)); } catch { /* private mode */ }
   }, [sheet.id, dxfLayerState]);
@@ -252,7 +267,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   useEffect(() => { try { localStorage.setItem("qto-cad-dark", cadDark ? "1" : "0"); } catch { /* private mode */ } }, [cadDark]);
   const [layerQuery, setLayerQuery] = useState("");
   /** A drawn line picked in «تصفح» (DXF): its layer and size, like a CAD properties panel. */
-  const [picked, setPicked] = useState<{ layer: string; length: number; area: number; closed: boolean; d: string } | null>(null);
+  const [picked, setPicked] = useState<PickedEntity | null>(null);
   const coordRef = useRef<HTMLSpanElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [isFull, setIsFull] = useState(false);
@@ -279,7 +294,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   /** Window selection rectangle (stage pixels) while dragging. */
   const [windowSelect, setWindowSelect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   /** Selected entity indices for multi-select */
-  const [selectedEntities, setSelectedEntities] = useState<Set<number>>(new Set());
   /** Touch magnifier: finger position in the stage box (px) and the point it will place. */
   const [loupe, setLoupe] = useState<{ cx: number; cy: number; p: { x: number; y: number }; kind: string | null } | null>(null);
   const loupeRef = useRef<{ id: number; p: { x: number; y: number } } | null>(null);
@@ -322,21 +336,20 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const agentContext: AgentContext = useMemo(() => ({
     sheet,
     measurementPins: sheet.measurementPins || [],
-    takeoffItems: [],
+    takeoffItems,
     calibration: sheet.calibration,
     visualTokens: sheet.visualTokens || [],
     markups,
     layers: sheet.dxfLayers?.map((l) => l.name) || [],
     activeTool: toolMode,
-  }), [sheet, markups, toolMode]);
+    selectedEntity: picked,
+  }), [sheet, takeoffItems, markups, toolMode, picked]);
 
   const agentSystem = useMemo(() => createAgentSystem(agentContext), [agentContext]);
   const coordinator = agentSystem.coordinator as CoordinatorAgent;
 
-  // Statistics for DXF
-  const dxfStats = useMemo(() => dxfTool ? computeDxfStatistics(dxfTool) : null, [dxfTool]);
-
   const viewStateBySheetRef = useRef<Record<string, { zoom: number; pan: { x: number; y: number }; rot: number }>>({});
+  const viewSaveMountedRef = useRef(false);
 
   // Restore last saved zoom & pan for this sheet
   useEffect(() => {
@@ -361,6 +374,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setSmartMsg("");
     setPicked(null);
   }, [sheet.id]);
+  useEffect(() => { onSelectedEntityChange?.(picked); }, [picked, onSelectedEntityChange]);
 
   // The page's drawn lines, kept at upload (older uploads have none: the smart tools then ask for a new upload).
   useEffect(() => {
@@ -373,6 +387,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
   // Save current zoom & pan whenever changed
   useEffect(() => {
+    if (!viewSaveMountedRef.current) {
+      viewSaveMountedRef.current = true;
+      return;
+    }
     viewStateBySheetRef.current[sheet.id] = { zoom, pan, rot };
   }, [sheet.id, zoom, pan, rot]);
 
@@ -424,6 +442,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const hidden = new Set(Object.keys(dxfLayerState).filter((k) => dxfLayerState[k] === false));
     return buildDxfToolData(dxfSummary as any, hidden);
   }, [dxfSummary, dxfLayerState]);
+  const dxfStats = useMemo(() => dxfTool ? computeDxfStatistics(dxfTool) : null, [dxfTool]);
   const toolGeom = dxfTool ? dxfTool.geom : geom;
   const autoMpp = (() => {
     if (dxfSummary) return dxfMetersPerCanvasPixel(dxfSummary, STAGE_W, STAGE_H);
@@ -439,7 +458,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const read = () => { const r = el.getBoundingClientRect(); if (r.width && r.height) setSize({ w: r.width, h: r.height }); };
+    const read = () => {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      setSize({ w: r.width, h: r.height });
+    };
     read();
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(read);
@@ -467,28 +490,26 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     return () => cancelAnimationFrame(id);
   }, [sheet, dxfView, dxfLayerState, focusedItem, zoom, pan, size, cadDark, stageOx, stageOy, rot]);
 
-  const setAllLayers = (on: boolean) => setDxfLayerState(Object.fromEntries((sheet.dxfLayers || []).map((l) => [l.name, on])));
-  const isolateLayer = (name: string) => setDxfLayerState(Object.fromEntries((sheet.dxfLayers || []).map((l) => [l.name, l.name === name])));
+  const setAllLayers = (on: boolean) => updateDxfLayerState(Object.fromEntries((sheet.dxfLayers || []).map((l) => [l.name, on])));
+  const isolateLayer = (name: string) => updateDxfLayerState(Object.fromEntries((sheet.dxfLayers || []).map((l) => [l.name, l.name === name])));
 
   // Initialize layer visibility when DXF layers are loaded (all visible by default)
   useEffect(() => {
     if (sheet.dxfLayers && sheet.dxfLayers.length > 0) {
-      setDxfLayerState((prev) => {
-        const next = { ...prev };
-        let changed = false;
-        for (const l of sheet.dxfLayers!) {
-          if (!(l.name in next)) {
-            next[l.name] = true;
-            changed = true;
-          }
+      const next = { ...dxfLayerState };
+      let changed = false;
+      for (const l of sheet.dxfLayers) {
+        if (!(l.name in next)) {
+          next[l.name] = true;
+          changed = true;
         }
-        return changed ? next : prev;
-      });
+      }
+      if (changed) updateDxfLayerState(next);
     }
   }, [sheet.dxfLayers]);
 
   const toggleLayer = (layerName: string) => {
-    setDxfLayerState((prev) => ({
+    updateDxfLayerState((prev) => ({
       ...prev,
       [layerName]: prev[layerName] === false ? true : false,
     }));
@@ -759,7 +780,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           }
           if (inside) newSelection.add(i);
         }
-        setSelectedEntities(newSelection);
         if (newSelection.size > 0) {
           setShowProperties(true);
         }
@@ -978,28 +998,28 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setToolMode("length");
   };
 
-  const pickAt = (tapStage: { x: number; y: number }, addToSelection = false) => {
+  const pickAt = (tapStage: { x: number; y: number }) => {
     if (!dxfTool) return;
     const g = dxfTool.geom;
     const r = pickPrim(g, tapStage, (10 / zoom) * (g.vpW / STAGE_W));
-    if (!r) { setPicked(null); setSelectedEntities(prev => addToSelection ? prev : new Set()); return; }
+    if (!r) { setPicked(null); return; }
     const mPerPt = metersPerPixel * (STAGE_W / g.vpW);
     let d = "";
     for (let k = g.starts[r.index]; k < g.starts[r.index + 1]; k++) d += `${d ? "L" : "M"}${(g.coords[k * 2] * STAGE_W).toFixed(1)} ${(g.coords[k * 2 + 1] * STAGE_H).toFixed(1)}`;
     if (r.closed) d += "Z";
     const layer = dxfTool.primLayer[r.index];
-    const color = g.color[r.index];
-    const width = g.width[r.index];
+    const sourceProperties = dxfTool.primProperties[r.index];
     const flags = g.flags[r.index];
     const closed = (flags & 1) !== 0;
-    const filled = (flags & 2) !== 0;
     const dashed = (flags & 8) !== 0;
 
     // Compute bounds
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const nativeToMeters = dxfSummary?.unitInfo?.toMeters || 1;
     for (let k = g.starts[r.index]; k < g.starts[r.index + 1]; k++) {
-      const x = g.coords[k * 2] * g.vpW;
-      const y = g.coords[k * 2 + 1] * g.vpH;
+      const world = dxfTool.toWorld(g.coords[k * 2] * STAGE_W, g.coords[k * 2 + 1] * STAGE_H);
+      const x = world.x * nativeToMeters;
+      const y = world.y * nativeToMeters;
       minX = Math.min(minX, x);
       maxX = Math.max(maxX, x);
       minY = Math.min(minY, y);
@@ -1007,29 +1027,24 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     }
 
     const entityInfo = {
+      type: sourceProperties.entityType,
       layer,
       length: r.lengthPt * mPerPt,
       area: r.areaPt2 * mPerPt * mPerPt,
       closed,
       d,
-      color: `#${color.toString(16).padStart(6, '0')}`,
-      lineWeight: width > 0 ? width.toFixed(2) : "ByLayer",
-      lineType: dashed ? "Dashed" : "Continuous",
-      vertices: g.starts[r.index + 1] - g.starts[r.index],
+      color: getLayerColor(layer, sheet.dxfLayers || [], cadDark),
+      lineWeight: typeof sourceProperties.lineWeight === "number" && sourceProperties.lineWeight >= 0
+        ? `${(sourceProperties.lineWeight / 100).toLocaleString("en-US")} mm`
+        : sourceProperties.lineWeight === -2 ? "ByBlock" : sourceProperties.lineWeight === -3 ? "Default" : "ByLayer",
+      lineType: sourceProperties.lineType || (dashed ? "Dashed" : "Continuous"),
+      vertices: sourceProperties.vertexCount,
+      blockName: sourceProperties.blockName,
+      handle: sourceProperties.handle,
       bounds: { minX, minY, maxX, maxY },
     };
 
     setPicked(entityInfo);
-    setSelectedEntities(prev => {
-      const next = new Set(prev);
-      if (addToSelection) {
-        next.add(r.index);
-      } else {
-        next.clear();
-        next.add(r.index);
-      }
-      return next;
-    });
     setShowProperties(true);
   };
 
@@ -1067,8 +1082,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     }
     if (toolMode === "select") {
       if (dxfTool) {
-        const shiftKey = e.shiftKey;
-        pickAt({ x: sp.x / STAGE_W, y: sp.y / STAGE_H }, shiftKey);
+        pickAt({ x: sp.x / STAGE_W, y: sp.y / STAGE_H });
       }
       return;
     }
@@ -1100,7 +1114,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
 
-    if (toolMode === "count" || toolMode === "length" || toolMode === "area") {
+    if (toolMode === "count" || toolMode === "length" || toolMode === "area" || toolMode === "angle") {
       setSelectedPinId(null);
       setActivePoints((prev) => [...prev, { x: normX, y: normY }]);
       setPreviewPt(null);
@@ -1109,7 +1123,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
   const pickTool = (mode: ToolMode) => {
     setToolMode(mode); setActivePoints([]); setDraft(null); setSelectedPinId(null); setSmart(null); setSmartMsg(""); setPicked(null);
-    setHover(null); setTextDraft(null); setPreviewPt(null); setZoomWindow(null); setWindowSelect(null); setSelectedEntities(new Set());
+    setHover(null); setTextDraft(null); setPreviewPt(null); setZoomWindow(null); setWindowSelect(null);
   };
 
   const executeCommand = (cmd: string) => {
@@ -1117,10 +1131,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const addHist = (c: string) => setCommandHistory((h) => [...h.filter((x) => x !== c), c]);
     const addOut = (msg: string) => setCommandOutput((o) => [...o.slice(-99), msg]);
     addHist(cmd);
-    if (lower === "zoom" || lower === "z") { addOut(tr("أمر ZOOM: استخدم عجلة الماوس أو زر تكبير/تصغير")); }
-    else if (lower === "pan" || lower === "p") { addOut(tr("أمر PAN: اضغط زر الماوس الأوسط أو Shift+سحب")); }
+    if (lower === "zoom" || lower === "z") { setRibbon("view"); addOut(tr("أمر ZOOM: استخدم عجلة الماوس أو زر تكبير/تصغير")); }
+    else if (lower === "pan" || lower === "p") { setRibbon("view"); pickTool("select"); addOut(tr("أمر PAN: اضغط زر الماوس الأوسط أو Shift+سحب")); }
     else if (lower === "zoomwindow" || lower === "zw") { pickTool("zoomWindow"); addOut(tr("أمر ZOOMWINDOW: اسحب مستطيلاً للتكبير")); }
     else if (lower === "zoomextents" || lower === "ze" || lower === "fit") { fitView(); addOut(tr("أمر ZOOMEXTENTS: عرض الكل")); }
+    else if (lower === "regen" || lower === "redraw") { setPicked(null); setActivePoints([]); setPreviewPt(null); fitView(); addOut(tr("إعادة توليد العرض: تم تحديث احتواء المخطط.")); }
     else if (lower === "snap") { setSnapOn(!snapOn); addOut(tr("التقاط: {0}", [snapOn ? tr("إيقاف") : tr("تشغيل")])); }
     else if (lower === "ortho") { setOrthoOn(!orthoOn); addOut(tr("متعامد: {0}", [orthoOn ? tr("إيقاف") : tr("تشغيل")])); }
     else if (lower === "grid") { addOut(tr("أمر GRID: غير مدعوم في هذا الإصدار")); }
@@ -1130,15 +1145,22 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     else if (lower === "angle") { setRibbon("measure"); pickTool("angle"); addOut(tr("أمر ANGLE: قياس زاوية")); }
     else if (lower === "calibrate" || lower === "cal") { setRibbon("measure"); pickTool("calibrate"); addOut(tr("أمر CALIBRATE: معايرة المقياس")); }
     else if (lower === "properties" || lower === "pr" || lower === "props") { setShowProperties(!showProperties); addOut(tr("لوحة الخصائص: {0}", [showProperties ? tr("إخفاء") : tr("إظهار")])); }
+    else if (lower === "entity" || lower === "ent") { setShowProperties(true); addOut(tr("حدد عنصراً من المخطط لعرض خصائصه.")); }
     else if (lower === "measurements" || lower === "meas") { setShowMeasurements(!showMeasurements); addOut(tr("لوحة القياسات: {0}", [showMeasurements ? tr("إخفاء") : tr("إظهار")])); }
-    else if (lower === "agent" || lower === "agents") { addOut(tr("الوكلاء: BLUEPRINT=مخططات/قياس QUANTITY=حصر/تسعير COORDINATOR=منسق")); }
-    else if (lower === "blueprint") { addOut(coordinator.summarizeState()); }
-    else if (lower === "quantity") { const items = agentSystem.quantity.groupByCategory([] as any); addOut(tr("أصناف الحصر: {0}", [Object.values(items).flat().length])); }
-    else if (lower === "coordinator") { addOut(coordinator.generateReport()); }
-    else if (lower === "confirm") { coordinator.requestConfirmation("manual", { cmd }).then((ok) => addOut(ok ? tr("تم التأكيد") : tr("مرفوض"))); }
+    else if (lower === "coord" || lower === "coordinate") {
+      const coordinates = coordRef.current?.textContent?.trim();
+      addOut(coordinates && coordinates !== "X —  Y —" ? tr("إحداثيات المؤشر: {0}", [coordinates]) : tr("حرّك المؤشر على الرسم ثم أعد أمر COORD."));
+    }
+    else if (lower === "stats" || lower === "statistics") {
+      if (dxfStats) { setRibbon("view"); setShowStatistics(true); addOut(tr("تم فتح إحصائيات المخطط.")); }
+      else addOut(tr("الإحصائيات متاحة بعد تحميل ملف DXF."));
+    }
+    else if (lower === "status") { addOut(coordinator.summarizeState()); }
+    else if (lower === "audit") { addOut(auditEngineeringContext(agentContext).map((finding) => `- ${finding.message}`).join("\n")); }
+    else if (lower === "confirm") { coordinator.requestConfirmation("manual", { cmd }); addOut(tr("تم تسجيل طلب المراجعة؛ لم تُعدّل بيانات المشروع.")); }
     else if (lower === "pending") { const p = coordinator.getPendingChanges(); addOut(tr("تغييرات معلقة: {0}", [p.length])); }
     else if (lower === "clearpending") { coordinator.clearPendingChanges(); addOut(tr("تم مسح التغييرات المعلقة")); }
-    else if (lower === "help" || lower === "?") { addOut(tr("أوامر: ZOOM PAN ZOOMWINDOW ZOOMEXTENTS SNAP ORTHO LAYER DIST AREA ANGLE CALIBRATE PROPERTIES MEASUREMENTS AGENT BLUEPRINT QUANTITY COORDINATOR CONFIRM PENDING CLEARPENDING HELP")); }
+    else if (lower === "help" || lower === "?") { addOut(tr("أوامر: ZOOM PAN ZOOMWINDOW ZOOMEXTENTS REGEN SNAP ORTHO LAYER DIST AREA ANGLE CALIBRATE ENTITY COORD STATS PROPERTIES MEASUREMENTS STATUS AUDIT CONFIRM PENDING CLEARPENDING HELP")); }
     else if (lower === "clear") { setCommandOutput([]); }
     else { addOut(tr("أمر غير معروف: {0}. اكتب HELP للمساعدة", [cmd])); }
   };
@@ -1450,10 +1472,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               return pin.type === "area"
                 ? <polygon key={pin.id} points={pts} fill={pin.color} fillOpacity={on ? 0.35 : 0.2} stroke={pin.color} strokeWidth={(on ? 4 : 2.5) / zoom} vectorEffect="non-scaling-stroke" />
                 : pin.type === "angle"
-                  ? <>
-                      <polyline key={pin.id} points={pin.points.slice(0, 3).map((q) => `${q.x * STAGE_W},${q.y * STAGE_H}`).join(" ")} fill="none" stroke={pin.color} strokeWidth={(on ? 5 : 3.5) / zoom} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                  ? <React.Fragment key={pin.id}>
+                      <polyline points={pin.points.slice(0, 3).map((q) => `${q.x * STAGE_W},${q.y * STAGE_H}`).join(" ")} fill="none" stroke={pin.color} strokeWidth={(on ? 5 : 3.5) / zoom} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
                       <path d={`M${pin.points[1].x * STAGE_W} ${pin.points[1].y * STAGE_H}L${pin.points[0].x * STAGE_W} ${pin.points[0].y * STAGE_H}M${pin.points[1].x * STAGE_W} ${pin.points[1].y * STAGE_H}L${pin.points[2].x * STAGE_W} ${pin.points[2].y * STAGE_H}`} fill="none" stroke={pin.color} strokeWidth={(on ? 4 : 2.5) / zoom} strokeDasharray={`${6 / zoom} ${4 / zoom}`} vectorEffect="non-scaling-stroke" />
-                    </>
+                    </React.Fragment>
                   : <polyline key={pin.id} points={pts} fill="none" stroke={pin.color} strokeWidth={(on ? 5 : 3.5) / zoom} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />;
             })}
             {activePoints.length >= 2 && (toolMode === "area"
@@ -1596,11 +1618,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             imageUrl={sheet.imageUrl}
             stageW={STAGE_W}
             stageH={STAGE_H}
+            containerW={size.w}
+            containerH={size.h}
             zoom={zoom}
             pan={pan}
             rot={rot}
             onNavigate={(newPan) => setPan(newPan)}
-            className="absolute bottom-4 end-4 z-20"
           />
         )}
 
@@ -1608,7 +1631,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         {showStatistics && dxfStats && (
           <StatisticsPanel
             stats={dxfStats}
-            className="absolute top-4 end-4 z-20"
           />
         )}
 
@@ -1863,7 +1885,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               );
             }
             if (picked && toolMode === "select") {
-              const sq = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 2 });
+              const sq = (v: number | undefined) => v == null ? "—" : v.toLocaleString("en-US", { maximumFractionDigits: 2 });
               return (
                 <div className={card} style={{ background: "var(--surface)" }}>
                   <div className="flex items-start justify-between gap-2">
@@ -1872,8 +1894,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                       <div className="truncate font-extrabold text-slate-900" dir="ltr" style={{ textAlign: "right" }}>{picked.layer}</div>
                     </div>
                     <div className="text-end font-mono shrink-0">
-                      <div className="text-lg font-extrabold text-slate-900">{sq(valueToNative("length", picked.length))} <span className="text-xs text-slate-500">{nativeUnitLabel("length")}</span></div>
-                      {picked.closed && <div className="text-sm font-bold text-slate-700">{sq(valueToNative("area", picked.area))} <span className="text-xs text-slate-500">م²</span></div>}
+                      <div className="text-lg font-extrabold text-slate-900">{sq(picked.length)} <span className="text-xs text-slate-500">م</span></div>
+                      {picked.closed && <div className="text-sm font-bold text-slate-700">{sq(picked.area)} <span className="text-xs text-slate-500">م²</span></div>}
                     </div>
                   </div>
                   <div className="mt-2.5 grid grid-cols-3 gap-2">
@@ -2014,7 +2036,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             <div className="grid grid-cols-3 gap-1.5 px-2.5 py-2">
               <button onClick={() => setAllLayers(true)} className="h-8 rounded-lg border border-slate-300 font-bold text-slate-700">{tr("إظهار الكل")}</button>
               <button onClick={() => setAllLayers(false)} className="h-8 rounded-lg border border-slate-300 font-bold text-slate-700">{tr("إخفاء الكل")}</button>
-              <button onClick={() => setDxfLayerState(Object.fromEntries((sheet.dxfLayers || []).map((l) => [l.name, true])))} className="h-8 rounded-lg border border-slate-300 font-bold text-slate-700">{tr("إعادة التعيين")}</button>
+              <button onClick={() => updateDxfLayerState(Object.fromEntries((sheet.dxfLayers || []).map((l) => [l.name, true])))} className="h-8 rounded-lg border border-slate-300 font-bold text-slate-700">{tr("إعادة التعيين")}</button>
             </div>
             <div className="flex-1 min-h-0 overflow-y-auto px-1.5 pb-1.5">
               {sheet.dxfLayers.filter((l) => !layerQuery.trim() || l.name.toLowerCase().includes(layerQuery.trim().toLowerCase())).map((l) => {
@@ -2068,7 +2090,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             bounds: undefined,
           } : null)}
           onClose={() => setShowProperties(false)}
-          unit={nativeUnitLabel("length")}
+          unit={picked ? "م" : sheet.measurementPins?.find((pin) => pin.id === selectedPinId)?.unit || "م"}
           dark={cadDark}
         />
       )}
@@ -2125,7 +2147,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             <input
               value={commandInput}
               onChange={(e) => setCommandInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "ArrowUp") { const h = commandHistory; if (h.length) setCommandInput(h[h.length - 1]); } else if (e.key === "ArrowDown") setCommandInput(""); }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowUp") { const h = commandHistory; if (h.length) setCommandInput(h[h.length - 1]); }
+                else if (e.key === "ArrowDown") setCommandInput("");
+                else if (e.key === "Enter" && commandInput.trim()) { e.preventDefault(); executeCommand(commandInput.trim()); setCommandInput(""); }
+                else if (e.key === "Escape") { setShowCommandLine(false); setCommandInput(""); }
+              }}
               placeholder={tr("اكتب أمراً (HELP للمساعدة)...")}
               className="flex-1 h-8 rounded-lg border border-slate-300 px-2 text-sm outline-none qto-input-surface"
               autoFocus

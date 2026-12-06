@@ -1,4 +1,5 @@
-import { BlueprintSheet, MeasurementPin, TakeoffItem, SheetCalibration, VisualSearchToken, ReviewStatus } from "../types";
+import { BlueprintSheet, DrawingEntityProperties, MeasurementPin, TakeoffItem, SheetCalibration, SheetMarkup, VisualSearchToken } from "../types";
+import { t } from "../i18n";
 
 export const AGENT_ROLES = {
   BLUEPRINT_MEASUREMENT: "blueprint_measurement",
@@ -65,9 +66,114 @@ export interface AgentContext {
   takeoffItems: TakeoffItem[];
   calibration?: SheetCalibration;
   visualTokens: VisualSearchToken[];
-  markups: any[];
+  markups: SheetMarkup[];
   layers: string[];
   activeTool: string;
+  selectedEntity?: DrawingEntityProperties | null;
+}
+
+export interface EngineeringAuditFinding {
+  severity: "error" | "warning" | "info";
+  message: string;
+}
+
+export function auditEngineeringContext(context: AgentContext): EngineeringAuditFinding[] {
+  const findings: EngineeringAuditFinding[] = [];
+  const items = context.takeoffItems.filter((item) => item.sheetId === context.sheet.id);
+  const itemCodes = new Map<string, number>();
+  const linkedPinIds = new Set<string>();
+
+  for (const item of items) {
+    const label = item.description || item.itemCode || "بند بلا اسم";
+    if (typeof item.description !== "string" || !item.description.trim()) findings.push({ severity: "error", message: t("يوجد بند بلا وصف.") });
+    if (!item.unit?.trim()) findings.push({ severity: "error", message: t("الوحدة مفقودة في البند «{0}».", [label]) });
+    if (!Number.isFinite(item.quantity) || item.quantity < 0) {
+      findings.push({ severity: "error", message: t("الكمية غير صالحة في البند «{0}».", [label]) });
+    }
+    if (!Number.isFinite(item.unitPrice) || item.unitPrice < 0) {
+      findings.push({ severity: "error", message: t("سعر الوحدة غير صالح في البند «{0}».", [label]) });
+    } else if (item.unitPrice === 0) {
+      findings.push({ severity: "warning", message: t("البند «{0}» غير مسعّر.", [label]) });
+    }
+    const expectedTotal = item.quantity * item.unitPrice;
+    if (!Number.isFinite(item.totalPrice) || item.totalPrice < 0) {
+      findings.push({ severity: "error", message: t("الإجمالي غير صالح في البند «{0}».", [label]) });
+    } else if (Number.isFinite(expectedTotal) && Math.abs(item.totalPrice - expectedTotal) > 0.01) {
+      findings.push({ severity: "warning", message: t("الإجمالي لا يطابق الكمية × سعر الوحدة في البند «{0}».", [label]) });
+    }
+    if (item.quantity === 0) findings.push({ severity: "warning", message: t("كمية البند «{0}» تساوي صفراً؛ تحقق من القيمة.", [label]) });
+    const code = typeof item.itemCode === "string" ? item.itemCode.trim().toLowerCase() : "";
+    if (code) {
+      const count = (itemCodes.get(code) || 0) + 1;
+      itemCodes.set(code, count);
+      if (count === 2) findings.push({ severity: "warning", message: t("رمز البند «{0}» مكرر في الجدول.", [item.itemCode]) });
+    }
+    const pinId = item.sourceDetails?.measurementPinId;
+    if (pinId) {
+      linkedPinIds.add(pinId);
+      if (!context.measurementPins.some((pin) => pin.id === pinId)) {
+        findings.push({ severity: "error", message: t("مصدر القياس المرتبط بالبند «{0}» غير موجود في المخطط.", [label]) });
+      }
+    }
+    const unit = typeof item.unit === "string" ? item.unit.toLowerCase() : "";
+    const incompatibleUnit =
+      (item.dimensionType === "linear" && /(²|³|m2|m3|م2|م3)/.test(unit))
+      || (item.dimensionType === "area" && /(³|m3|م3)/.test(unit))
+      || (item.dimensionType === "volume" && /(²|m2|م2)/.test(unit));
+    if (incompatibleUnit) findings.push({ severity: "warning", message: t("الوحدة «{0}» قد لا تطابق نوع البند «{1}».", [item.unit, item.description]) });
+  }
+
+  for (const pin of context.measurementPins) {
+    if (!Number.isFinite(pin.calculatedValue) || pin.calculatedValue < 0) {
+      findings.push({ severity: "error", message: t("قيمة القياس «{0}» غير صالحة.", [pin.label]) });
+      continue;
+    }
+    if (!pin.unit?.trim()) findings.push({ severity: "error", message: t("وحدة القياس «{0}» مفقودة.", [pin.label]) });
+    if (pin.type !== "angle" && !pin.linkedItemId && !linkedPinIds.has(pin.id)) {
+      findings.push({ severity: "info", message: t("القياس «{0}» لم يُرحّل إلى جدول الكميات.", [pin.label]) });
+    }
+    if (pin.unit?.toLowerCase() === "px") {
+      findings.push({ severity: "warning", message: t("القياس «{0}» بوحدة بكسل؛ لا يُستخدم للتسعير قبل معايرة المقياس.", [pin.label]) });
+    }
+    if (pin.linkedItemId && !items.some((item) => item.id === pin.linkedItemId)) {
+      findings.push({ severity: "warning", message: t("القياس «{0}» يشير إلى بند حصر غير موجود.", [pin.label]) });
+    }
+  }
+
+  if (context.selectedEntity) {
+    findings.push({
+      severity: "info",
+      message: t("العنصر المحدد: {0} على الطبقة «{1}».", [context.selectedEntity.type, context.selectedEntity.layer]),
+    });
+  }
+  if (findings.length === 0) findings.push({ severity: "info", message: t("لم تُكتشف مخالفات في البيانات المتاحة؛ راجع المصدر والوحدات قبل الاعتماد.") });
+  return findings;
+}
+
+export function answerEngineeringQuestion(question: string, context: AgentContext): string {
+  const findings = auditEngineeringContext(context);
+  const items = context.takeoffItems.filter((item) => item.sheetId === context.sheet.id);
+  const unpriced = items.filter((item) => !Number.isFinite(item.unitPrice) || item.unitPrice <= 0).length;
+  const query = question.toLowerCase();
+  const title = context.sheet.title || context.sheet.fileName;
+  const summary = t("المخطط: {0} ({1})؛ القياسات المحفوظة: {2}؛ بنود الكميات: {3}؛ الطبقات: {4}؛ البنود غير المسعّرة: {5}.", [
+    title, context.sheet.code, context.measurementPins.length, items.length, context.layers.length, unpriced,
+  ]);
+  const audit = findings.map((finding) => `- ${finding.message}`).join("\n");
+
+  if (/تدقيق|دقق|مراجعة|راجع|audit|check/.test(query)) return `${summary}\n${t("نتيجة التدقيق:")}\n${audit}`;
+  if (/سعر|تسعير|تكلفة|price|cost/.test(query)) {
+    return `${summary}\n${unpriced ? t("يوجد {0} بنداً بلا سعر وحدة.", [unpriced]) : t("جميع البنود لها سعر وحدة مسجل.")}\n${t("لا يمكن تقييم معقولية أسعار السوق دون جدول أسعار معتمد.")}`;
+  }
+  const selected = context.selectedEntity
+    ? t("العنصر المحدد: {0}، الطبقة «{1}»، الطول {2} م، المساحة {3} م².", [
+      context.selectedEntity.type,
+      context.selectedEntity.layer,
+      context.selectedEntity.length ?? t("غير متاح"),
+      context.selectedEntity.area ?? t("غير متاح"),
+    ])
+    : t("لا يوجد عنصر محدد حالياً.");
+  return `${summary}\n${selected}\n${t("أبرز ملاحظات المراجعة:")}\n${audit}`;
 }
 
 export class BlueprintMeasurementAgent {
@@ -142,28 +248,26 @@ export class BlueprintMeasurementAgent {
 }
 
 export class QuantityPricingAgent {
-  private context: AgentContext;
-
-  constructor(context: AgentContext) {
-    this.context = context;
-  }
-
   createTakeoffItem(pin: MeasurementPin, name: string, category: string): TakeoffItem {
     return {
       id: `item-${Date.now()}`,
       sheetId: pin.sheetId,
-      label: name,
+      itemCode: pin.id,
+      description: name,
       category,
+      location: "",
+      count: pin.type === "count" ? pin.calculatedValue || 0 : 1,
+      dimensionType: pin.type === "angle" ? undefined : pin.type === "length" ? "linear" : pin.type,
       quantity: pin.calculatedValue || 0,
       unit: pin.unit,
       unitPrice: 0,
       totalPrice: 0,
-      status: "pending",
+      reviewStatus: "draft",
+      extractionSource: "manual_pin",
       sourceDetails: {
         layer: pin.points[0] ? "measured" : "manual",
-        points: pin.points,
+        entityType: "measurement_pin",
       },
-      createdAt: new Date().toISOString(),
     };
   }
 
@@ -195,7 +299,7 @@ export class QuantityPricingAgent {
     let csv = "الصنف,الكمية,الوحدة,سعر الوحدة,الإجمالي,الحالة\n";
     for (const [cat, catItems] of Object.entries(grouped)) {
       for (const item of catItems) {
-        csv += `"${cat} - ${item.label}",${item.quantity},${item.unit},${item.unitPrice},${item.totalPrice},${item.status}\n`;
+        csv += `"${cat} - ${item.description}",${item.quantity},${item.unit},${item.unitPrice},${item.totalPrice},${item.reviewStatus || "draft"}\n`;
       }
     }
     return csv;
@@ -204,9 +308,9 @@ export class QuantityPricingAgent {
   validateDataIntegrity(items: TakeoffItem[]): { valid: boolean; errors: string[] } {
     const errors: string[] = [];
     for (const item of items) {
-      if (item.quantity < 0) errors.push(`${item.label}: كمية سالبة`);
-      if (item.unitPrice < 0) errors.push(`${item.label}: سعر وحدة سالب`);
-      if (!item.unit) errors.push(`${item.label}: وحدة مفقودة`);
+      if (item.quantity < 0) errors.push(`${item.description}: كمية سالبة`);
+      if (item.unitPrice < 0) errors.push(`${item.description}: سعر وحدة سالب`);
+      if (!item.unit) errors.push(`${item.description}: وحدة مفقودة`);
     }
     return { valid: errors.length === 0, errors };
   }
@@ -216,21 +320,21 @@ export class CoordinatorAgent {
   private blueprintAgent: BlueprintMeasurementAgent;
   private quantityAgent: QuantityPricingAgent;
   private pendingChanges: any[] = [];
+  private context: AgentContext;
 
   constructor(context: AgentContext) {
+    this.context = context;
     this.blueprintAgent = new BlueprintMeasurementAgent(context);
-    this.quantityAgent = new QuantityPricingAgent(context);
+    this.quantityAgent = new QuantityPricingAgent();
   }
 
   gatherContext(): AgentContext {
-    return this.blueprintAgent.readSheet() as any;
+    return this.context;
   }
 
   summarizeState(): string {
-    const sheet = this.blueprintAgent.readSheet();
-    const measurements = this.blueprintAgent.readMeasurements();
-    const items = this.quantityAgent.groupByCategory([] as any);
-    return `اللوحة: ${sheet.title} (${sheet.code})\nالقياسات: ${measurements.length}\nالأصناف: ${Object.values(items).flat().length}`;
+    const items = this.quantityAgent.groupByCategory(this.context.takeoffItems.filter((item) => item.sheetId === this.context.sheet.id));
+    return `اللوحة: ${this.context.sheet.title} (${this.context.sheet.code})\nالقياسات: ${this.context.measurementPins.length}\nالأصناف: ${Object.values(items).flat().length}\nالطبقات: ${this.context.layers.length}`;
   }
 
   async requestConfirmation(action: string, details: any): Promise<boolean> {
@@ -251,7 +355,7 @@ export class CoordinatorAgent {
   generateReport(): string {
     const summary = this.summarizeState();
     const changes = this.pendingChanges.map((c) => `- ${c.action}: ${JSON.stringify(c.details)}`).join("\n");
-    return `تقرير المنسق\n${summary}\n\nالتغييرات المعلقة:\n${changes || "لا توجد"}`;
+    return `تقرير تدقيق المشروع\n${summary}\n\nالتغييرات المعلقة:\n${changes || "لا توجد"}`;
   }
 
   getPendingChanges(): any[] {
@@ -266,7 +370,7 @@ export class CoordinatorAgent {
 export function createAgentSystem(context: AgentContext) {
   return {
     blueprint: new BlueprintMeasurementAgent(context),
-    quantity: new QuantityPricingAgent(context),
+    quantity: new QuantityPricingAgent(),
     coordinator: new CoordinatorAgent(context),
     instructions: AGENT_INSTRUCTIONS,
   };

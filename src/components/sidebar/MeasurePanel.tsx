@@ -1,10 +1,11 @@
 import React from "react";
 import { X, ListTodo } from "lucide-react";
 import { t as tr, dir } from "../../i18n";
-import { TYPE_LABEL } from "../../components/BlueprintViewer";
+import { TYPE_LABEL } from "../../constants/measurement";
+import type { MeasurementPin } from "../../types";
 
 interface MeasurePanelProps {
-  pins: any[];
+  pins: MeasurementPin[];
   selectedPinId: string | null;
   onSelectPin: (id: string | null) => void;
   onClearAll: () => void;
@@ -34,7 +35,7 @@ export const MeasurePanel: React.FC<MeasurePanelProps> = ({
             <div key={pin.id} className={`rounded-lg border p-2 ${pin.id === selectedPinId ? "border-teal-400 bg-teal-50" : "border-border-subtle"}`} onClick={() => onSelectPin(pin.id === selectedPinId ? null : pin.id)}>
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-text truncate">{pin.label}</span>
-                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded" style={{ backgroundColor: pin.color + "20", color: pin.color }}>{TYPE_LABEL[pin.type as "length" | "area" | "count" | "angle"]}</span>
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded" style={{ backgroundColor: pin.color + "20", color: pin.color }}>{TYPE_LABEL[pin.type]}</span>
               </div>
               <div className="mt-1 flex items-baseline justify-between gap-2">
                 <span className="font-mono text-lg font-extrabold text-text">{pin.calculatedValue?.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>

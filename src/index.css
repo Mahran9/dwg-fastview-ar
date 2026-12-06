@@ -366,6 +366,14 @@ canvas, svg {
   width: 100%;
   overflow: hidden;
   background: var(--surface-base);
+  --nav-width: 260px;
+}
+.app-shell.nav-collapsed {
+  --nav-width: 64px;
+}
+.app-shell > .top-bar,
+.app-shell > .ribbon-bar {
+  margin-inline-start: var(--nav-width);
 }
 
 /* Top Bar */
@@ -452,12 +460,12 @@ canvas, svg {
 
 /* Expanded state */
 .nav-sidebar.expanded {
-  width: 260px;
+  width: var(--nav-width);
 }
 
 /* Collapsed state */
 .nav-sidebar.collapsed {
-  width: 64px;
+  width: var(--nav-width);
 }
 
 /* Nav Header */
@@ -589,17 +597,28 @@ canvas, svg {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
   transition: margin var(--duration-normal) var(--ease-snap);
 }
 
 /* When sidebar is expanded */
 .nav-sidebar.expanded ~ .main-content {
-  margin-inline-start: 260px;
+  margin-inline-start: var(--nav-width);
 }
 
 /* When sidebar is collapsed */
 .nav-sidebar.collapsed ~ .main-content {
-  margin-inline-start: 64px;
+  margin-inline-start: var(--nav-width);
+}
+
+@media (min-width: 1024px) {
+  .app-shell.has-side-panel .main-content {
+    margin-inline-end: min(320px, 26vw);
+  }
+
+  .sidebar-panels {
+    width: min(320px, 26vw);
+  }
 }
 
 /* Viewer Area */
@@ -621,20 +640,27 @@ canvas, svg {
   background: var(--surface-panel);
   border-inline-start: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-xl);
-  transform: translateX(100%);
   transition: transform var(--duration-normal) var(--ease-snap);
   overflow: hidden;
 }
 
 [dir="ltr"] .sidebar-panels {
   right: 0;
+  transform: translateX(100%);
 }
 [dir="rtl"] .sidebar-panels {
   left: 0;
+  transform: translateX(-100%);
 }
 
 .sidebar-panels.open {
   transform: translateX(0);
+}
+
+@media (max-width: 1023px) {
+  .sidebar-panels {
+    width: min(86vw, 320px);
+  }
 }
 
 /* Panel Slide Animation */
@@ -1170,120 +1196,56 @@ canvas, svg {
 .qto-border { border-color: var(--border-subtle); }
 .qto-transition { transition: all var(--duration-fast) var(--ease-snap); }
 .qto-fade-in { animation: fadeIn var(--duration-normal) var(--ease-out); }
-/* === AUTO MOBILE RESPONSIVE FIX (DWG FastView AR) === */
+
 html, body, #root {
-  max-width: 100vw !important;
-  overflow-x: hidden !important;
+  width: 100%;
+  min-width: 0;
+  overflow-x: clip;
 }
 
 @media (max-width: 768px) {
-  h1, .text-4xl, .text-5xl, .text-6xl {
-    font-size: 1.65rem !important;
-    line-height: 1.3 !important;
+  .app-shell.nav-collapsed {
+    --nav-width: 56px;
   }
-  h2, .text-3xl {
-    font-size: 1.35rem !important;
+
+  .nav-sidebar.collapsed .nav-header {
+    justify-content: center;
+    padding-inline: 0.5rem;
   }
-  .grid, [class*="grid-cols"] {
-    grid-template-columns: 1fr !important;
-    gap: 0.75rem !important;
+
+  .nav-sidebar.collapsed .nav-title {
+    display: none;
   }
-  button, a, [role="button"] {
-    max-width: 100%;
-    white-space: normal;
+
+  .nav-sidebar.collapsed .nav-item {
+    justify-content: center;
+    gap: 0;
+    padding-inline: 0.5rem;
   }
-  aside, nav[class*="fixed"], [class*="sidebar"], [class*="drawer"] {
-    max-width: 82vw !important;
-    z-index: 50 !important;
+
+  .nav-sidebar.collapsed .nav-label,
+  .nav-sidebar.collapsed .nav-badge {
+    display: none;
   }
-}
 
-
-
-
-
-
-
-/* === SAFE SIDEBAR TOGGLE & ALIGNED COLLAPSED RAIL BUTTON === */
-html:not(.dark):not([data-theme="dark"]) body {
-  filter: brightness(0.96) contrast(0.98);
-}
-
-#app-persistent-topbar-controls {
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 6px !important;
-  margin-inline-start: auto !important;
-  position: static !important;
-  z-index: 20 !important;
-  background: transparent !important;
-  border: none !important;
-  padding: 0 !important;
-}
-
-#app-persistent-topbar-controls button {
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 4px !important;
-  height: 30px !important;
-  padding: 0 9px !important;
-  border-radius: 8px !important;
-  border: 1px solid currentColor !important;
-  background: transparent !important;
-  color: inherit !important;
-  font-size: 12px !important;
-  font-weight: 600 !important;
-  opacity: 0.88 !important;
-  cursor: pointer !important;
-}
-
-#app-persistent-topbar-controls button:hover {
-  opacity: 1 !important;
-}
-
-#app-reopen-rail-btn {
-  display: none;
-  position: fixed;
-  top: 64px;
-  right: 6px;
-  z-index: 99999;
-  width: 44px;
-  height: 38px;
-  padding: 0;
-  border-radius: 8px;
-  border: 1px solid currentColor;
-  background: transparent;
-  color: inherit;
-  font-size: 15px;
-  font-weight: 700;
-  opacity: 0.9;
-  cursor: pointer;
-}
-
-#app-reopen-rail-btn:hover {
-  opacity: 1;
-}
-
-body.app-rail-is-collapsed #app-reopen-rail-btn {
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-}
-/* === FORCE MOBILE VIEWPORT FIT === */
-@media (max-width: 768px) {
-  html, body, #root, main, [class*="app"], [class*="layout"], [class*="container"] {
-    max-width: 100vw !important;
-    width: 100% !important;
-    overflow-x: clip !important;
-    box-sizing: border-box !important;
+  .app-shell.has-side-panel .main-content {
+    margin-inline-end: 0;
   }
-  aside, nav, [class*="sidebar"], [class*="drawer"], [class*="menu"] {
-    max-width: 75vw !important;
-    min-width: 0 !important;
-    flex-shrink: 1 !important;
+
+  .sidebar-panels {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    max-width: none;
+    height: min(46vh, 360px);
+    border-top: 1px solid var(--border-subtle);
+    border-inline: 0;
+    transform: translateY(100%);
   }
-  h1, h2, h3, p, span, div, button, a {
-    max-width: 100% !important;
-    word-wrap: break-word !important;
+
+  .sidebar-panels.open {
+    transform: translateY(0);
   }
 }

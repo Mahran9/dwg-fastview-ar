@@ -1,5 +1,5 @@
 import React from "react";
-import { Cloud, MoveUpRight, Circle, Minus, Pencil, Eraser, Undo2, X, Palette } from "lucide-react";
+import { Cloud, MoveUpRight, Square, Circle, Minus, Pencil, Eraser, Undo2, X } from "lucide-react";
 import { t as tr } from "../../i18n";
 
 const MARKUP_TOOLS: [string, string, React.ComponentType<{ className?: string }>][] = [

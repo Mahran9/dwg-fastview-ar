@@ -1,6 +1,6 @@
 import React from "react";
-import { Upload, FolderOpen, Save, Copy, Settings, HelpCircle, X, Printer, Share2, ImageDown, FileText, ChevronDown } from "lucide-react";
-import { t as tr, dir } from "../../i18n";
+import { Upload, FolderOpen, Save, Copy, Settings, HelpCircle, X, Printer, Share2, ImageDown, FileText } from "lucide-react";
+import { t as tr } from "../../i18n";
 
 interface FileRibbonProps {
   onNewFile: () => void;

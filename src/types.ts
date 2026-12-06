@@ -110,10 +110,29 @@ export interface TakeoffItem {
     layer?: string;
     blockName?: string;
     entityType?: string;
+    measurementPinId?: string;
     pageNumber?: number;
     rawDimensionText?: string;
     marks?: string[];
   };
+}
+
+export interface DrawingEntityProperties {
+  type: string;
+  layer: string;
+  color: string;
+  lineType: string;
+  lineWeight: string;
+  length?: number;
+  area?: number;
+  closed?: boolean;
+  vertices?: number;
+  blockName?: string;
+  text?: string;
+  textHeight?: number;
+  rotation?: number;
+  bounds?: { minX: number; minY: number; maxX: number; maxY: number };
+  handle?: string;
 }
 
 export type MarkupKind = "cloud" | "rect" | "line" | "arrow" | "ellipse" | "pen" | "text";
@@ -129,7 +148,7 @@ export interface SheetMarkup {
 export interface MeasurementPin {
   id: string;
   sheetId: string;
-  type: "count" | "length" | "area";
+  type: "count" | "length" | "area" | "angle";
   label: string;
   color: string;
   points: { x: number; y: number }[];

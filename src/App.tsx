@@ -11,24 +11,25 @@ import {
   Image,
   FileCode,
   Brain,
+  Layers,
+  Ruler,
   Home,
   Check,
   AlertTriangle,
   Info,
   ExternalLink,
-  FileSpreadsheet,
 } from "lucide-react";
 import { BlueprintViewer } from "./components/BlueprintViewer";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { BOQAssistantPanel } from "./components/BOQAssistantPanel";
+import { TakeoffTable } from "./components/TakeoffTable";
 import { toggleTheme, effectiveTheme, initTheme } from "./theme";
 import { t as tr, getLang, setLang, dir, applyLang } from "./i18n";
-import type { BlueprintSheet, DisciplineType, MeasurementPin, SheetMarkup, TakeoffItem } from "./types";
+import type { BlueprintSheet, DisciplineType, DrawingEntityProperties, MeasurementPin, SheetMarkup, TakeoffItem } from "./types";
+import { parseDxfContent } from "./utils/dxfParser";
+import { decodeDxfBuffer, explainUnreadableDxf } from "./claude_merged/utils/dxfDecode";
+import { measurementPinToTakeoffItem } from "./utils/measurementToTakeoff";
 import { FileRibbon } from "./components/ribbon/FileRibbon";
-import { ViewRibbon } from "./components/ribbon/ViewRibbon";
-import { MeasureRibbon } from "./components/ribbon/MeasureRibbon";
-import { MarkupRibbon } from "./components/ribbon/MarkupRibbon";
-import { ExportRibbon } from "./components/ribbon/ExportRibbon";
 import { LayersPanel } from "./components/sidebar/LayersPanel";
 import { MeasurePanel } from "./components/sidebar/MeasurePanel";
 import { NotesPanel } from "./components/sidebar/NotesPanel";
@@ -39,6 +40,21 @@ applyLang();
 initTheme();
 
 function newSheetId() { return `sheet-${Date.now()}`; }
+
+function isLayerState(value: unknown): value is Record<string, boolean> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    && Object.values(value).every((visible) => typeof visible === "boolean");
+}
+
+function loadLayerState(sheetId: string): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(`qto-layers-${sheetId}`);
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    return isLayerState(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
 
 const CALIB_STORAGE_KEY = "qto-calib-";
 
@@ -77,8 +93,8 @@ function createBlankSheet(file: File, type: "pdf" | "dxf" | "image"): BlueprintS
   };
 }
 
-type NavSection = "home" | "viewer" | "sheets" | "takeoff" | "pricing" | "agent" | "boqAssistant";
-type RibbonTab = "file" | "view" | "measure" | "markup" | "export";
+type NavSection = "home" | "viewer" | "sheets" | "takeoff" | "pricing" | "boqAssistant";
+type RibbonTab = "file" | "view";
 type SidebarPanel = "layers" | "measurements" | "notes" | "properties" | null;
 
 export default function App() {
@@ -88,18 +104,38 @@ export default function App() {
   const [dark, setDark] = useState(() => effectiveTheme() === "dark");
   const [langEn, setLangEn] = useState(getLang() === "en");
   const [toast, setToast] = useState<{ msg: string; type: "info" | "success" | "error" } | null>(null);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 1440);
   const [activeNav, setActiveNav] = useState<NavSection>("home");
   const [recentFiles, setRecentFiles] = useState<BlueprintSheet[]>([]);
   const [activeRibbon, setActiveRibbon] = useState<RibbonTab>("file");
   const [activeSidebar, setActiveSidebar] = useState<SidebarPanel>(null);
   const [showFileMenu, setShowFileMenu] = useState(false);
-  const [takeoffItems, setTakeoffItems] = useState<TakeoffItem[]>([]);
+  const [takeoffItems, setTakeoffItems] = useState<TakeoffItem[]>(() => {
+    try {
+      const stored = localStorage.getItem("qto-takeoff-items");
+      const parsed = stored ? JSON.parse(stored) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch { return []; }
+  });
+  const [selectedEntity, setSelectedEntity] = useState<DrawingEntityProperties | null>(null);
+  const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
+  const [layerStatesBySheet, setLayerStatesBySheet] = useState<Record<string, Record<string, boolean>>>({});
 
   const activeSheet = sheets.find((s) => s.id === activeSheetId) || sheets[0];
+  const activeLayerState = activeSheet
+    ? layerStatesBySheet[activeSheet.id] ?? loadLayerState(activeSheet.id)
+    : {};
   const sheetCount = sheets.length;
   const pinCount = activeSheet?.measurementPins?.length || 0;
-  const markupCount = activeSheet?.markups?.length || 0;
+
+  useEffect(() => {
+    try { localStorage.setItem("qto-takeoff-items", JSON.stringify(takeoffItems)); } catch { /* private mode / quota */ }
+  }, [takeoffItems]);
+
+  useEffect(() => {
+    setSelectedEntity(null);
+    setSelectedPinId(null);
+  }, [activeSheet?.id]);
 
   useEffect(() => {
     try {
@@ -138,9 +174,15 @@ export default function App() {
   };
 
   const handleFileSelect = async (file: File) => {
-    const type = file.name.toLowerCase().endsWith(".pdf") ? "pdf"
-      : file.name.toLowerCase().endsWith(".dxf") ? "dxf"
-      : "image";
+    const extension = file.name.split(".").pop()?.toLowerCase() || "";
+    const type = extension === "pdf" ? "pdf"
+      : extension === "dxf" || extension === "dwg" ? "dxf"
+      : ["png", "jpg", "jpeg"].includes(extension) ? "image"
+      : null;
+    if (!type) {
+      showToast(tr("صيغة الملف غير مدعومة: {0}", [extension || file.name]), "error");
+      return;
+    }
     const sheet = createBlankSheet(file, type);
     showToast(tr("جارٍ قراءة الملف…"), "info");
     try {
@@ -176,6 +218,24 @@ export default function App() {
           showToast(tr("فشل قراءة ملف PDF: ") + (pdfErr as Error).message, "error");
         }
         if (!pdfReadOk) return;
+      } else if (type === "dxf") {
+        if (file.size > 150 * 1024 * 1024) throw new Error(tr("ملف CAD كبير جداً (أكثر من 150 م.ب)."));
+        let parsed;
+        if (extension === "dwg") {
+          const { readDwgFile } = await import("./utils/dwgReader");
+          parsed = (await readDwgFile(arrayBuffer)).result;
+        } else {
+          const bytes = new Uint8Array(arrayBuffer);
+          const unreadable = explainUnreadableDxf(bytes);
+          if (unreadable) throw new Error(unreadable);
+          parsed = parseDxfContent(decodeDxfBuffer(bytes).text);
+        }
+        if (!parsed.totalEntities || !parsed.parsedData?.entities?.length) {
+          throw new Error(tr("لم يُعثر على عناصر رسم قابلة للعرض في الملف."));
+        }
+        sheet.dxfLayers = parsed.layers;
+        sheet.dxfRawSummary = parsed;
+        sheet.dxfData = parsed;
       } else if (type === "image") {
         sheet.imageUrl = URL.createObjectURL(file);
       }
@@ -199,23 +259,47 @@ export default function App() {
   };
 
   const handleAddMeasurementPin = (pin: MeasurementPin) => {
-    if (!activeSheet) return;
-    setSheets(prev => prev.map(s => s.id === activeSheet!.id ? { ...s, measurementPins: [...(s.measurementPins || []), pin] } : s));
+    setSheets(prev => prev.map(s => s.id === pin.sheetId ? { ...s, measurementPins: [...(s.measurementPins || []), pin] } : s));
     showToast(tr("تمت إضافة القياس"), "success");
   };
 
   const handleRemoveMeasurementPin = (pinId: string) => {
     if (!activeSheet) return;
-    setSheets(prev => prev.map(s => s.id === activeSheet!.id ? { ...s, measurementPins: (s.measurementPins || []).filter(p => p.id !== pinId) } : s));
+    setSheets(prev => prev.map(s => s.id === activeSheet!.id ? {
+      ...s,
+      measurementPins: pinId === "__all__" ? [] : (s.measurementPins || []).filter(p => p.id !== pinId),
+    } : s));
+    if (pinId === "__all__" || pinId === selectedPinId) setSelectedPinId(null);
   };
 
   const handleConvertPinToItem = (pin: MeasurementPin) => {
-    showToast(tr("تمت إضافة البند إلى الجدول: {0}", [pin.label]), "success");
+    const existing = takeoffItems.find((item) => item.sourceDetails?.measurementPinId === pin.id);
+    if (existing) {
+      setSheets((previous) => previous.map((sheet) => sheet.id === pin.sheetId ? {
+        ...sheet,
+        measurementPins: sheet.measurementPins.map((savedPin) => savedPin.id === pin.id ? { ...savedPin, linkedItemId: existing.id } : savedPin),
+      } : sheet));
+      showToast(tr("هذا القياس مرتبط مسبقاً ببند الحصر."), "info");
+      return;
+    }
+    const sourceSheet = sheets.find((sheet) => sheet.id === pin.sheetId);
+    const item = measurementPinToTakeoffItem(pin, sourceSheet);
+    setTakeoffItems((previous) => previous.some((saved) => saved.id === item.id) ? previous : [...previous, item]);
+    setSheets((previous) => previous.map((sheet) => sheet.id === pin.sheetId ? {
+      ...sheet,
+      measurementPins: sheet.measurementPins.map((savedPin) => savedPin.id === pin.id ? { ...savedPin, linkedItemId: item.id } : savedPin),
+    } : sheet));
+    showToast(tr("تم ربط القياس ببند حصر يحتاج إلى مراجعة وتسعير: {0}", [pin.label]), "success");
   };
 
-  const handleAddTakeoffItem = (item: TakeoffItem) => {
-    setTakeoffItems(prev => [...prev, item]);
-    showToast(tr("تمت إضافة البند إلى الحصر: {0}", [item.description]), "success");
+  const handleUpdateTakeoffItem = (id: string, patch: Partial<TakeoffItem>) => {
+    setTakeoffItems((previous) => previous.map((item) => item.id === id ? { ...item, ...patch } : item));
+  };
+
+  const handleLayerStateChange = (next: Record<string, boolean>) => {
+    if (!activeSheet) return;
+    setLayerStatesBySheet((previous) => ({ ...previous, [activeSheet.id]: next }));
+    try { localStorage.setItem(`qto-layers-${activeSheet.id}`, JSON.stringify(next)); } catch { /* private mode / quota */ }
   };
 
   const handleCalibrateSheet = (calibration: any) => {
@@ -279,21 +363,17 @@ export default function App() {
     { id: "sheets", label: tr("المخططات"), icon: <FileText className="w-5 h-5" />, badge: sheetCount },
     { id: "takeoff", label: tr("حصر الكميات"), icon: <Image className="w-5 h-5" /> },
     { id: "pricing", label: tr("التسعير"), icon: <FileCode className="w-5 h-5" /> },
-    { id: "boqAssistant", label: tr("مساعد BOQ"), icon: <FileSpreadsheet className="w-5 h-5" /> },
-    { id: "agent", label: tr("الوكيل الذكي"), icon: <Brain className="w-5 h-5" /> },
+    { id: "boqAssistant", label: tr("المساعد الهندسي"), icon: <Brain className="w-5 h-5" /> },
   ];
 
   const ribbonTabs: { id: RibbonTab; label: string }[] = [
     { id: "file", label: tr("ملف") },
     { id: "view", label: tr("عرض") },
-    { id: "measure", label: tr("قياس") },
-    { id: "markup", label: tr("تعليق") },
-    { id: "export", label: tr("تصدير") },
   ];
 
   return (
     <ErrorBoundary>
-      <div className="app-shell" dir={dir()} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
+      <div className={`app-shell ${sidebarCollapsed ? "nav-collapsed" : ""} ${activeSidebar ? "has-side-panel" : ""}`} dir={dir()} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
         {/* Drag & Drop Overlay */}
         {dragActive && (
           <div className="drag-overlay" onClick={(e) => e.stopPropagation()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => e.preventDefault()}>
@@ -354,7 +434,10 @@ export default function App() {
                 key={tab.id}
                 role="tab"
                 aria-selected={activeRibbon === tab.id}
-                onClick={() => { setActiveRibbon(tab.id); setShowFileMenu(false); }}
+                onClick={() => {
+                  if (tab.id === "file" && activeRibbon === "file") setShowFileMenu((open) => !open);
+                  else { setActiveRibbon(tab.id); setShowFileMenu(false); }
+                }}
                 className={`ribbon-tab ${activeRibbon === tab.id ? "active" : ""}`}
               >
                 {tab.label}
@@ -365,15 +448,15 @@ export default function App() {
                 <FileRibbon
                   onNewFile={handleNewFile}
                   onOpenFile={handleNewFile}
-                  onSaveProject={() => showToast(tr("تم الحفظ"), "success")}
+                  onSaveProject={() => showToast(tr("يُحفظ جدول الكميات تلقائياً على هذا الجهاز؛ حفظ نسخة كاملة من المخططات غير متاح حالياً."), "info")}
                   onSaveAs={handleDuplicateSheet}
-                  onSettings={() => showToast(tr("الإعدادات"), "info")}
-                  onHelp={() => showToast(tr("المساعدة"), "info")}
+                  onSettings={() => showToast(tr("لا توجد لوحة إعدادات متاحة حالياً."), "info")}
+                  onHelp={() => showToast(tr("استخدم أدوات العارض والقياس من شريطه الداخلي."), "info")}
                   onCloseProject={handleDeleteSheet}
-                  onPrint={() => showToast(tr("جاري الطباعة..."), "info")}
-                  onExportImage={() => showToast(tr("تصدير صورة"), "info")}
-                  onExportShare={() => showToast(tr("مشاركة"), "info")}
-                  onExportQuantities={() => {}}
+                  onPrint={() => window.print()}
+                  onExportImage={() => { setActiveNav("viewer"); showToast(tr("استخدم زر التصدير داخل العارض لحفظ صورة المخطط."), "info"); }}
+                  onExportShare={() => showToast(tr("المشاركة المباشرة غير متاحة؛ استخدم تصدير المخطط من العارض."), "info")}
+                  onExportQuantities={() => setActiveNav("takeoff")}
                   hasActiveSheet={!!activeSheet}
                   hasMeasurements={pinCount > 0}
                 />
@@ -383,77 +466,18 @@ export default function App() {
 
           <div className="ribbon-content">
             {activeRibbon === "view" && activeSheet && (
-              <ViewRibbon
-                toolMode={""}
-                onPickTool={() => {}}
-                onFitView={() => {}}
-                onZoomIn={() => {}}
-                onZoomOut={() => {}}
-                onRotateView={() => {}}
-                rot={0}
-                showLayersDropdown={activeSidebar === "layers"}
-                onToggleLayers={() => setActiveSidebar(activeSidebar === "layers" ? null : "layers")}
-                showProperties={activeSidebar === "properties"}
-                onToggleProperties={() => setActiveSidebar(activeSidebar === "properties" ? null : "properties")}
-                showMeasurements={activeSidebar === "measurements"}
-                onToggleMeasurements={() => setActiveSidebar(activeSidebar === "measurements" ? null : "measurements")}
-                showCommandLine={false}
-                onToggleCommandLine={() => {}}
-                onToggleStatistics={() => {}}
-                showStatistics={false}
-                onToggleMiniMap={() => {}}
-                showMiniMap={false}
-                cadDark={dark}
-                onToggleCadDark={() => {}}
-                onToggleSearch={() => {}}
-                searchOpen={false}
-                onToggleFull={() => {}}
-                isFull={false}
-                dxfStats={null}
-              />
-            )}
-            {activeRibbon === "measure" && (
-              <MeasureRibbon
-                toolMode=""
-                onPickTool={() => {}}
-                snapOn={false}
-                onToggleSnap={() => {}}
-                orthoOn={false}
-                onToggleOrtho={() => {}}
-                smart={null}
-                smartMsg=""
-                smartTol={10}
-                onSmartTolChange={() => {}}
-                refLength=""
-                onRefLengthChange={() => {}}
-                onCancelSmart={() => {}}
-                activePoints={[]}
-                onClearActivePoints={() => {}}
-              />
-            )}
-            {activeRibbon === "markup" && (
-              <MarkupRibbon
-                toolMode=""
-                markupKind="cloud"
-                markupColor="#0ea5e9"
-                onPickMarkupKind={() => {}}
-                onMarkupColorChange={() => {}}
-                onUndo={() => {}}
-                onClearAll={() => {}}
-                markupsLength={markupCount}
-              />
-            )}
-            {activeRibbon === "export" && activeSheet && (
-              <ExportRibbon
-                onExportImage={() => showToast(tr("تصدير صورة"), "info")}
-                onPrint={() => showToast(tr("جاري الطباعة..."), "info")}
-                onShare={() => showToast(tr("مشاركة"), "info")}
-                onExportQuantities={() => {}}
-                onShowShortcuts={() => showToast(tr("اختصارات: F1=مساعدة F3=التقاط F8=متعامد F11=شاشة كاملة Ctrl+1=خصائص Ctrl+2=قياسات Ctrl+`=أوامر Esc=إلغاء"), "info")}
-                onShowCommands={() => showToast(tr("أوامر: ZOOM PAN ZOOMWINDOW ZOOMEXTENTS SNAP ORTHO LAYER DIST AREA ANGLE CALIBRATE PROPERTIES MEASUREMENTS HELP"), "info")}
-                hasActiveSheet={!!activeSheet}
-                hasMeasurements={pinCount > 0}
-              />
+              <div className="flex flex-wrap items-center gap-2 p-2" role="toolbar" aria-label={tr("لوحات المخطط")}>
+                <button onClick={() => setActiveSidebar(activeSidebar === "layers" ? null : "layers")} disabled={!activeSheet.dxfLayers?.length} className="btn btn-secondary disabled:opacity-50">
+                  <Layers className="h-4 w-4" /> {tr("الطبقات")}
+                </button>
+                <button onClick={() => setActiveSidebar(activeSidebar === "measurements" ? null : "measurements")} className="btn btn-secondary">
+                  <Ruler className="h-4 w-4" /> {tr("القياسات ({0})", [pinCount])}
+                </button>
+                <button onClick={() => setActiveSidebar(activeSidebar === "properties" ? null : "properties")} disabled={!selectedEntity} className="btn btn-secondary disabled:opacity-50">
+                  <Info className="h-4 w-4" /> {tr("خصائص العنصر المحدد")}
+                </button>
+                <span className="ms-auto text-xs text-text-muted">{tr("أدوات القياس والتعليق والتصدير متاحة داخل العارض.")}</span>
+              </div>
             )}
           </div>
         </div>
@@ -473,6 +497,7 @@ export default function App() {
                 onClick={() => setActiveNav(item.id)}
                 className={`nav-item ${activeNav === item.id ? "active" : ""}`}
                 aria-current={activeNav === item.id ? "page" : undefined}
+                title={item.label}
               >
                 <span className="nav-icon" aria-hidden="true">{item.icon}</span>
                 <span className="nav-label">{item.label}</span>
@@ -487,14 +512,27 @@ export default function App() {
           {activeSidebar === "layers" && activeSheet?.dxfLayers && (
             <LayersPanel
               layers={activeSheet.dxfLayers!.map(l => ({ name: l.name, entityCount: l.entityCount, color: l.color }))}
-              layerState={{}}
-              onToggleLayer={() => {}}
-              onIsolateLayer={() => {}}
-              onShowAll={() => {}}
-              onHideAll={() => {}}
-              onReset={() => {}}
-              onSaveState={() => {}}
-              onRestoreState={() => {}}
+              layerState={activeLayerState}
+              onToggleLayer={(name) => handleLayerStateChange({ ...activeLayerState, [name]: activeLayerState[name] === false ? true : false })}
+              onIsolateLayer={(name) => handleLayerStateChange(Object.fromEntries(activeSheet.dxfLayers!.map((layer) => [layer.name, layer.name === name])))}
+              onShowAll={() => handleLayerStateChange(Object.fromEntries(activeSheet.dxfLayers!.map((layer) => [layer.name, true])))}
+              onHideAll={() => handleLayerStateChange(Object.fromEntries(activeSheet.dxfLayers!.map((layer) => [layer.name, false])))}
+              onReset={() => handleLayerStateChange(Object.fromEntries(activeSheet.dxfLayers!.map((layer) => [layer.name, true])))}
+              onSaveState={() => {
+                try { localStorage.setItem(`qto-layers-saved-${activeSheet.id}`, JSON.stringify(activeLayerState)); }
+                catch { showToast(tr("تعذر حفظ حالة الطبقات في هذا المتصفح."), "error"); }
+              }}
+              onRestoreState={() => {
+                try {
+                  const saved = localStorage.getItem(`qto-layers-saved-${activeSheet.id}`);
+                  if (!saved) { showToast(tr("لا توجد حالة طبقات محفوظة."), "info"); return; }
+                  const state: unknown = JSON.parse(saved);
+                  if (!isLayerState(state)) throw new Error("Invalid layer state");
+                  handleLayerStateChange(state);
+                } catch {
+                  showToast(tr("تعذر استعادة حالة الطبقات المحفوظة."), "error");
+                }
+              }}
               cadDark={dark}
               onClose={() => setActiveSidebar(null)}
             />
@@ -502,8 +540,8 @@ export default function App() {
           {activeSidebar === "measurements" && (
             <MeasurePanel
               pins={activeSheet?.measurementPins || []}
-              selectedPinId={null}
-              onSelectPin={() => {}}
+              selectedPinId={selectedPinId}
+              onSelectPin={setSelectedPinId}
               onClearAll={() => { if (window.confirm(tr("حذف كل القياسات ({0})؟", [pinCount]))) { handleRemoveMeasurementPin("__all__"); } }}
               onClose={() => setActiveSidebar(null)}
             />
@@ -520,7 +558,7 @@ export default function App() {
           )}
           {activeSidebar === "properties" && (
             <PropertiesSidebar
-              entity={null}
+              entity={selectedEntity}
               onClose={() => setActiveSidebar(null)}
               unit="م"
               dark={dark}
@@ -537,7 +575,7 @@ export default function App() {
                   <div className="welcome-icon"><LayoutDashboard className="w-10 h-10" /></div>
                   <h2 className="welcome-title">{tr("مرحباً بك في DWG FastView")}</h2>
                   <p className="welcome-subtitle">
-                    {tr("عارض مخططات هندسية احترافي يدعم PDF و DXF و DWG والصور. قياسات دقيقة، معايرة مقياس، حصر كميات، ووكيل ذكي لمساعدتك.")}
+                    {tr("عارض مخططات هندسية يدعم PDF وDXF وDWG والصور، مع أدوات قياس وحصر ومراجعة بيانات الكميات.")}
                   </p>
                 </div>
 
@@ -558,10 +596,10 @@ export default function App() {
                     <span className="quick-action-title">{tr("حصر الكميات")}</span>
                     <span className="quick-action-desc">{tr("قياسات المساحة والطول والعد")}</span>
                   </button>
-                  <button onClick={() => setActiveNav("agent")} className="quick-action-card">
+                  <button onClick={() => setActiveNav("boqAssistant")} className="quick-action-card">
                     <div className="quick-action-icon"><Brain className="w-6 h-6" /></div>
-                    <span className="quick-action-title">{tr("الوكيل الذكي")}</span>
-                    <span className="quick-action-desc">{tr("استشارة وتحليل المخططات")}</span>
+                    <span className="quick-action-title">{tr("المساعد الهندسي")}</span>
+                    <span className="quick-action-desc">{tr("مراجعة المخطط والقياسات وبنود BOQ")}</span>
                   </button>
                   <button onClick={() => setActiveNav("sheets")} className="quick-action-card">
                     <div className="quick-action-icon"><FileText className="w-6 h-6" /></div>
@@ -638,87 +676,24 @@ export default function App() {
                   onRemoveMeasurementPin={handleRemoveMeasurementPin}
                   onConvertPinToItem={handleConvertPinToItem}
                   onCalibrateSheet={handleCalibrateSheet}
-                  onOpenVisualSearch={() => {}}
                   onSaveMarkups={handleSaveMarkups}
                   onNote={showToast}
+                  takeoffItems={takeoffItems}
+                  layerState={activeLayerState}
+                  onLayerStateChange={handleLayerStateChange}
+                  selectedPinId={selectedPinId}
+                  onSelectedPinChange={setSelectedPinId}
+                  onSelectedEntityChange={setSelectedEntity}
                 />
               </div>
             )}
 
             {activeNav === "takeoff" && (
-              <div className="welcome-screen">
-                <div className="welcome-hero">
-                  <div className="welcome-icon"><Image className="w-10 h-10" /></div>
-                  <h2 className="welcome-title">{tr("حصر الكميات")}</h2>
-                  <p className="welcome-subtitle">
-                    {tr("افتح مخططاً من القائمة الجانبية للبدء في القياس والحصر. الأدوات متاحة في العارض: مسافة، مساحة، عد، زاوية، حصر ذكي.")}
-                  </p>
-                </div>
-                <div className="welcome-actions">
-                  <button onClick={() => setActiveNav("viewer")} className="btn btn-primary">
-                    <ExternalLink className="w-4 h-4" /> {tr("الذهاب للعارض")}
-                  </button>
-                  <button onClick={handleNewFile} className="btn btn-secondary">
-                    <Upload className="w-4 h-4" /> {tr("فتح مخطط جديد")}
-                  </button>
-                  {activeSheet && activeSheet.measurementPins && activeSheet.measurementPins.length > 0 && (
-                    <button onClick={() => setActiveNav("viewer")} className="btn btn-secondary">
-                      <FileText className="w-4 h-4" /> {tr("تصدير الكميات من المخطط")}
-                    </button>
-                  )}
-                </div>
-                {activeSheet && activeSheet.measurementPins && activeSheet.measurementPins.length > 0 && (
-                  <div className="welcome-quick-actions" style={{maxWidth: '400px', marginTop: '1.5rem'}}>
-                    <div className="quick-action-card" style={{justifyContent: 'flex-start', textAlign: 'start', padding: '1rem 1.5rem'}}>
-                      <div className="quick-action-icon"><FileText className="w-6 h-6" /></div>
-                      <div>
-                        <div className="quick-action-title">{tr("جاهز للتصدير")}</div>
-                        <div className="quick-action-desc">
-                          {tr("{0} قياس متاح للتصدير", [activeSheet.measurementPins.length])}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
+              <TakeoffTable items={takeoffItems} mode="takeoff" onOpenViewer={() => setActiveNav("viewer")} onUpdateItem={handleUpdateTakeoffItem} />
             )}
 
             {activeNav === "pricing" && (
-              <div className="welcome-screen">
-                <div className="welcome-hero">
-                  <div className="welcome-icon"><FileCode className="w-10 h-10" /></div>
-                  <h2 className="welcome-title">{tr("التسعير والتقديرات")}</h2>
-                  <p className="welcome-subtitle">
-                    {tr("قم بحصر الكميات أولاً في العارض، ثم استخدم الوكيل الذكي لتوليد تقديرات التكلفة.")}
-                  </p>
-                </div>
-                <div className="welcome-actions">
-                  <button onClick={() => setActiveNav("viewer")} className="btn btn-primary">
-                    <ExternalLink className="w-4 h-4" /> {tr("الذهاب للعارض")}
-                  </button>
-                  <button onClick={() => setActiveNav("agent")} className="btn btn-secondary">
-                    <Brain className="w-4 h-4" /> {tr("استشارة الوكيل")}
-                  </button>
-                  {activeSheet && activeSheet.measurementPins && activeSheet.measurementPins.length > 0 && (
-                    <button onClick={() => setActiveNav("viewer")} className="btn btn-secondary">
-                      <FileText className="w-4 h-4" /> {tr("تصدير الكميات من المخطط")}
-                    </button>
-                  )}
-                </div>
-                {activeSheet && activeSheet.measurementPins && activeSheet.measurementPins.length > 0 && (
-                  <div className="welcome-quick-actions" style={{maxWidth: '400px', marginTop: '1.5rem'}}>
-                    <div className="quick-action-card" style={{justifyContent: 'flex-start', textAlign: 'start', padding: '1rem 1.5rem'}}>
-                      <div className="quick-action-icon"><FileText className="w-6 h-6" /></div>
-                      <div>
-                        <div className="quick-action-title">{tr("الكميات متاحة للتسعير")}</div>
-                        <div className="quick-action-desc">
-                          {tr("{0} قياس يمكن استخدامه في التقديرات", [activeSheet.measurementPins.length])}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
+              <TakeoffTable items={takeoffItems} mode="pricing" onOpenViewer={() => setActiveNav("viewer")} onUpdateItem={handleUpdateTakeoffItem} />
             )}
 
             {activeNav === "boqAssistant" && (
@@ -727,56 +702,14 @@ export default function App() {
                 activeSheetId={activeSheetId}
                 takeoffItems={takeoffItems}
                 dxfLayers={activeSheet?.dxfLayers}
-                onAddTakeoffItem={handleAddTakeoffItem}
+                onConvertPinToItem={handleConvertPinToItem}
                 onClose={() => setActiveNav("viewer")}
-                unit={activeSheet?.calibration ? "م" : "px"}
+                unit={activeSheet?.dxfRawSummary?.unitInfo?.name || "وحدة الرسم"}
+                selectedEntity={selectedEntity}
                 dark={dark}
               />
             )}
 
-            {activeNav === "agent" && (
-              <div className="welcome-screen">
-                <div className="welcome-hero">
-                  <div className="welcome-icon"><Brain className="w-10 h-10" /></div>
-                  <h2 className="welcome-title">{tr("الوكيل الذكي")}</h2>
-                  <p className="welcome-subtitle">
-                    {tr("ثلاثة وكلاء متخصصون: مخططات/قياس، حصر/تسعير، ومنسق. اكتب أمراً في سطر الأوامر أو اطرح سؤالاً.")}
-                  </p>
-                </div>
-                <div className="welcome-actions">
-                  <button onClick={() => setActiveNav("viewer")} className="btn btn-primary">
-                    <ExternalLink className="w-4 h-4" /> {tr("فتح العارض")}
-                  </button>
-                  <button onClick={() => setActiveNav("viewer")} className="btn btn-secondary">
-                    <Brain className="w-4 h-4" /> {tr("سطر الأوامر في العارض")}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* File Upload Overlay */}
-            {showFileMenu && (
-              <div className="modal-overlay" onClick={() => setShowFileMenu(false)}>
-                <div className="modal" onClick={(e) => e.stopPropagation()}>
-                  <div className="modal-header">
-                    <div className="modal-icon"><Upload className="w-5 h-5" /></div>
-                    <h3 className="modal-title">{tr("فتح ملف مخطط")}</h3>
-                  </div>
-                  <div className="modal-body">
-                    <p className="modal-desc">{tr("يدعم الملفات: PDF، DXF، DWG، PNG، JPG. الحد الأقصى 50 ميجابايت.")}</p>
-                    <div className="drop-zone" onClick={() => document.getElementById('file-input')?.click()}>
-                      <div className="drop-zone-icon"><Upload className="w-6 h-6" /></div>
-                      <span className="drop-zone-text">{tr("انقر لاختيار ملف")}</span>
-                      <span className="drop-zone-hint">{tr("أو اسحب وأفلت الملف هنا")}</span>
-                    </div>
-                    <input id="file-input" type="file" hidden onChange={handleUpload} accept=".pdf,.dxf,.dwg,.png,.jpg,.jpeg" />
-                  </div>
-                  <div className="modal-footer">
-                    <button onClick={() => setShowFileMenu(false)} className="btn btn-secondary">{tr("إلغاء")}</button>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         </main>
       </div>

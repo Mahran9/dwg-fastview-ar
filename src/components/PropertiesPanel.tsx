@@ -1,27 +1,10 @@
 import React from "react";
 import { X, Copy, FileText, Layers, Ruler, Square, Palette, Minus, Hash } from "lucide-react";
 import { t as tr, dir } from "../i18n";
-
-interface EntityProperties {
-  type: string;
-  layer: string;
-  color: string;
-  lineType: string;
-  lineWeight: string;
-  length?: number;
-  area?: number;
-  closed?: boolean;
-  vertices?: number;
-  blockName?: string;
-  text?: string;
-  textHeight?: number;
-  rotation?: number;
-  bounds?: { minX: number; minY: number; maxX: number; maxY: number };
-  handle?: string;
-}
+import type { DrawingEntityProperties } from "../types";
 
 interface PropertiesPanelProps {
-  entity: EntityProperties | null;
+  entity: DrawingEntityProperties | null;
   onClose: () => void;
   unit: string;
   dark?: boolean;

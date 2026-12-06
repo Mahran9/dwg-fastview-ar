@@ -1,21 +1,7 @@
 import React from "react";
 import { FileText, Minus, Circle, Hash, Type, Layers, Box, BarChart2, RefreshCw } from "lucide-react";
 import { t as tr, dir } from "../i18n";
-
-interface DxfStatistics {
-  lines: number;
-  polylines: number;
-  circles: number;
-  arcs: number;
-  hatches: number;
-  texts: number;
-  mtexts: number;
-  inserts: number;
-  layers: number;
-  blocks: number;
-  totalEntities: number;
-  bounds?: { minX: number; minY: number; maxX: number; maxY: number };
-}
+import type { DxfStatistics } from "../utils/dxfStatistics";
 
 interface StatisticsPanelProps {
   stats: DxfStatistics | null;
@@ -47,7 +33,7 @@ export const StatisticsPanel: React.FC<StatisticsPanelProps> = ({
 
   return (
     <div
-      className={`fixed z-20 transition-all duration-300 ${
+      className={`absolute z-20 transition-all duration-300 ${
         position.includes("right") ? "right-4" : "left-4"
       } ${position.includes("bottom") ? "bottom-4" : "top-4"}`}
       dir={dir()}
@@ -149,66 +135,3 @@ export const StatisticsPanel: React.FC<StatisticsPanelProps> = ({
     </div>
   );
 };
-
-/**
- * Compute statistics from DXF tool data
- */
-export function computeDxfStatistics(dxfTool: any): DxfStatistics | null {
-  if (!dxfTool || !dxfTool.geom) return null;
-
-  const g = dxfTool.geom;
-  const primLayer = dxfTool.primLayer || [];
-  const inserts = dxfTool.inserts || [];
-
-  // Count by type using flags
-  const counts = {
-    lines: 0,
-    polylines: 0,
-    circles: 0,
-    arcs: 0,
-    hatches: 0,
-    texts: dxfTool.tokens?.length || 0,
-    mtexts: 0,
-    inserts: inserts.length,
-    layers: 0,
-    blocks: 0,
-    totalEntities: 0,
-  };
-
-  // Analyze primitives
-  for (let i = 0; i < g.starts.length - 1; i++) {
-    const flags = g.flags[i];
-    const closed = (flags & 1) !== 0; // F_CLOSED
-    const filled = (flags & 2) !== 0; // F_FILLED
-    // const _stroked = (flags & 4) !== 0; // F_STROKED
-    // const _dashed = (flags & 8) !== 0; // F_DASHED
-
-    const ptCount = g.starts[i + 1] - g.starts[i];
-
-    if (filled && closed) {
-      counts.hatches++;
-    } else if (closed && ptCount > 10) {
-      // Many points + closed = likely circle or polygon
-      counts.circles++;
-    } else if (closed && ptCount <= 10) {
-      counts.polylines++;
-    } else if (!closed && ptCount === 2) {
-      counts.lines++;
-    } else if (!closed && ptCount > 2) {
-      counts.polylines++;
-    } else {
-      counts.lines++;
-    }
-    counts.totalEntities++;
-  }
-
-  // Unique layers
-  const uniqueLayers = new Set(primLayer);
-  counts.layers = uniqueLayers.size;
-
-  // Unique block names
-  const uniqueBlocks = new Set(inserts.map((ins: any) => ins.name));
-  counts.blocks = uniqueBlocks.size;
-
-  return counts;
-}

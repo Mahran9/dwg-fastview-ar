@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState } from "react";
 import { Maximize2, Minimize2, Expand } from "lucide-react";
-import { t as tr, dir } from "../i18n";
+import { t as tr } from "../i18n";
 
 interface MiniMapProps {
   /** Current viewport transform */
@@ -45,7 +45,6 @@ export const MiniMap: React.FC<MiniMapProps> = ({
   collapsed: initiallyCollapsed = false,
 }) => {
   const [collapsed, setCollapsed] = useState(initiallyCollapsed);
-  const [hover, setHover] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const isDraggingRef = useRef(false);
@@ -122,13 +121,14 @@ export const MiniMap: React.FC<MiniMapProps> = ({
     }
   }, [collapsed, zoom, pan, rot, stageW, stageH, containerW, containerH, dxfCanvas, imageUrl, dark]);
 
-  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (collapsed) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
     isDraggingRef.current = true;
-    handleMouseMove(e);
+    handlePointerMove(e);
   };
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!isDraggingRef.current || collapsed || !onNavigate) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
@@ -139,12 +139,11 @@ export const MiniMap: React.FC<MiniMapProps> = ({
     onNavigate({ x: newPanX, y: newPanY });
   };
 
-  const handleMouseUp = () => {
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     isDraggingRef.current = false;
-  };
-
-  const handleMouseLeave = () => {
-    isDraggingRef.current = false;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
   };
 
   if (collapsed) {
@@ -153,8 +152,6 @@ export const MiniMap: React.FC<MiniMapProps> = ({
         className={`fixed z-30 transition-all duration-200 ${
           position.includes("right") ? "right-2" : "left-2"
         } ${position.includes("bottom") ? "bottom-2" : "top-2"}`}
-        onMouseEnter={() => setHover(true)}
-        onMouseLeave={() => { setHover(false); if (!collapsed) setCollapsed(true); }}
       >
         <button
           onClick={() => setCollapsed(false)}
@@ -174,8 +171,6 @@ export const MiniMap: React.FC<MiniMapProps> = ({
       className={`fixed z-30 transition-all duration-200 ${
         position.includes("right") ? "right-2" : "left-2"
       } ${position.includes("bottom") ? "bottom-2" : "top-2"}`}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => { setHover(false); setCollapsed(true); }}
     >
       <div
         className="rounded-lg overflow-hidden shadow-xl border border-border-subtle"
@@ -187,13 +182,10 @@ export const MiniMap: React.FC<MiniMapProps> = ({
       >
         <canvas
           ref={canvasRef}
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseLeave}
-          onTouchStart={handleMouseDown}
-          onTouchMove={handleMouseMove}
-          onTouchEnd={handleMouseUp}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
           style={{ cursor: "crosshair", touchAction: "none" }}
         />
         <div className="absolute top-1 right-1 flex gap-1">

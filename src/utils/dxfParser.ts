@@ -2203,7 +2203,7 @@ export function renderDxfToCanvas(
 export const DXF_DARK_BG = "#1b1f24";
 
 /** A layer's colour: the file's own on the dark model space (black lines turn white), darkened on paper. */
-export function getLayerColor(layerName: string, layers: DxfLayerInfo[], dark = false): string {
+export function getLayerColor(layerName: string, layers: Pick<DxfLayerInfo, "name" | "color">[], dark = false): string {
   const match = layers.find((l) => l.name === layerName);
   const defaultPalettes = ["#38bdf8", "#34d399", "#f59e0b", "#f43f5e", "#a855f7", "#ec4899", "#60a5fa"];
   let raw = match?.color;

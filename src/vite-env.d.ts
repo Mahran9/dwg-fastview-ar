@@ -1,4 +1,4 @@
 declare module "pdfjs-dist/build/pdf.worker.min.mjs" {
-  const content: any;
-  export = content;
+  const workerUrl: string;
+  export default workerUrl;
 }

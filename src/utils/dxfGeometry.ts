@@ -13,7 +13,20 @@ export const DXF_STAGE_W = 1000, DXF_STAGE_H = 700, DXF_PADDING = 40;
 const PAGE_W = 1190, PAGE_H = (1190 * DXF_STAGE_H) / DXF_STAGE_W;
 
 type XY = { x: number; y: number };
-export interface DxfPrim { pts: XY[]; closed: boolean; filled: boolean; dashed: boolean; layer: string; color: string }
+export interface DxfPrim {
+  pts: XY[];
+  closed: boolean;
+  filled: boolean;
+  dashed: boolean;
+  layer: string;
+  color: string;
+  entityType: string;
+  lineType: string;
+  lineWeight?: number;
+  handle?: string;
+  blockName?: string;
+  vertexCount?: number;
+}
 export interface DxfText {
   text: string;
   x: number;
@@ -79,20 +92,31 @@ export function textPose(e: any): { rot: number; rtl: boolean } {
   return { rot: (Number(e.rotation) || 0) + (down ? 180 : 0), rtl: (e.rtl === true) !== back !== down };
 }
 
-const isDashed = (e: any) => { const lt = String(e.lineType || e.lineTypeName || "").toUpperCase(); return !!lt && !/^(BYLAYER|BYBLOCK|CONTINUOUS)$/.test(lt); };
+const lineTypeOf = (e: any) => String(e.lineType || e.lineTypeName || "ByLayer");
+const isDashed = (e: any) => { const lt = lineTypeOf(e).toUpperCase(); return !!lt && !/^(BYLAYER|BYBLOCK|CONTINUOUS)$/.test(lt); };
 const colorOf = (e: any) => String(e.color ?? e.colorIndex ?? "");
 
 /** Model-space primitives, texts and top-level block inserts, in drawing units. */
 export function explodeDxf(parsed: any, hiddenLayers: Set<string> = new Set()): { prims: DxfPrim[]; texts: DxfText[]; inserts: DxfInsert[] } {
   const prims: DxfPrim[] = [], texts: DxfText[] = [], inserts: DxfInsert[] = [];
   const blocks = parsed?.blocks || {};
-  const walk = (ents: any[], m: M, depth: number, parentLayer?: string) => {
+  const walk = (ents: any[], m: M, depth: number, parentLayer?: string, parentBlockName?: string) => {
     for (const e of ents || []) {
       if (e.inPaperSpace === true) continue;
       const layer = String(e.layer && e.layer !== "0" ? e.layer : parentLayer || e.layer || "0");
       if (hiddenLayers.has(layer)) continue;
-      const base = { layer, color: colorOf(e), dashed: isDashed(e) };
       const t = e.type;
+      const base = {
+        layer,
+        color: colorOf(e),
+        dashed: isDashed(e),
+        entityType: String(t || "UNKNOWN"),
+        lineType: lineTypeOf(e),
+        lineWeight: typeof e.lineweight === "number" ? e.lineweight : undefined,
+        handle: typeof e.handle === "string" ? e.handle : undefined,
+        blockName: parentBlockName,
+        vertexCount: t === "LINE" ? 2 : Array.isArray(e.vertices) ? e.vertices.length : undefined,
+      };
       if (t === "LINE") {
         const a = e.vertices?.[0] ?? { x: e.x1, y: e.y1 }, b = e.vertices?.[1] ?? { x: e.x2, y: e.y2 };
         prims.push({ ...base, pts: [apply(m, a), apply(m, b)], closed: false, filled: false });
@@ -138,7 +162,7 @@ export function explodeDxf(parsed: any, hiddenLayers: Set<string> = new Set()): 
         const bp = blk.position || { x: 0, y: 0 };
         const rot = ((Number(e.rotation) || 0) * Math.PI) / 180, sx = Number(e.xScale ?? 1) || 1, sy = Number(e.yScale ?? 1) || 1;
         const local: M = [Math.cos(rot) * sx, Math.sin(rot) * sx, -Math.sin(rot) * sy, Math.cos(rot) * sy, pos.x, pos.y];
-        walk(blk.entities, mul(m, mul(local, [1, 0, 0, 1, -bp.x, -bp.y])), depth + 1, layer);
+        walk(blk.entities, mul(m, mul(local, [1, 0, 0, 1, -bp.x, -bp.y])), depth + 1, layer, String(e.name));
       }
     }
   };
@@ -160,6 +184,12 @@ export interface DxfToolData {
   inserts: { name: string; x: number; y: number }[];
   /** Per drawn line: its layer and whether it came from a block (by block name). */
   primLayer: string[];
+  /** Source CAD properties retained for each rendered primitive. */
+  primProperties: Pick<DxfPrim, "entityType" | "lineType" | "lineWeight" | "handle" | "blockName" | "vertexCount">[];
+  /** Counts of original visible top-level entities, keyed by their actual DXF type. */
+  entityCounts: Record<string, number>;
+  layerNames: string[];
+  bounds: { minX: number; minY: number; maxX: number; maxY: number };
   /** Stage px → drawing coordinates (file units), for the coordinates read-out. */
   toWorld: (stageX: number, stageY: number) => { x: number; y: number };
 }
@@ -180,6 +210,16 @@ export function buildDxfToolData(summary: { bounds: any; viewBounds?: any; parse
   const fx = (x: number) => (ox + (x - minX) * scale) / DXF_STAGE_W;
   const fy = (y: number) => (DXF_STAGE_H - (oy + (y - minY) * scale)) / DXF_STAGE_H;
   const { prims, texts, inserts } = explodeDxf(summary.parsedData, hiddenLayers);
+  const entityCounts: Record<string, number> = {};
+  const layerNames = new Set<string>();
+  for (const entity of summary.parsedData.entities || []) {
+    if (entity?.inPaperSpace === true) continue;
+    const layer = String(entity?.layer || "0");
+    if (hiddenLayers?.has(layer)) continue;
+    const type = String(entity?.type || "UNKNOWN");
+    entityCounts[type] = (entityCounts[type] || 0) + 1;
+    layerNames.add(layer);
+  }
   let total = 0;
   for (const p of prims) total += p.pts.length;
   const coords = new Float32Array(total * 2), starts = new Uint32Array(prims.length + 1);
@@ -210,7 +250,18 @@ export function buildDxfToolData(summary: { bounds: any; viewBounds?: any; parse
   const tokens = texts.filter((t) => t.depth === 0).map(toToken);
   const searchTokens = texts.map(trueBox);
   const toWorld = (sx: number, sy: number) => ({ x: minX + (sx - ox) / scale, y: minY + (DXF_STAGE_H - sy - oy) / scale });
-  return { geom, tokens, searchTokens, inserts: inserts.map((s) => ({ name: s.name, x: fx(s.x), y: fy(s.y) })), primLayer: prims.map((p) => p.layer), toWorld };
+  return {
+    geom,
+    tokens,
+    searchTokens,
+    inserts: inserts.map((s) => ({ name: s.name, x: fx(s.x), y: fy(s.y) })),
+    primLayer: prims.map((p) => p.layer),
+    primProperties: prims.map(({ entityType, lineType, lineWeight, handle, blockName, vertexCount }) => ({ entityType, lineType, lineWeight, handle, blockName, vertexCount })),
+    entityCounts,
+    layerNames: [...layerNames],
+    bounds: { minX, minY, maxX, maxY },
+    toWorld,
+  };
 }
 
 /** The block insert nearest the tap (within `tolFrac` of the stage width) and every insert of the same block. */

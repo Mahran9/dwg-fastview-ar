@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { loadUnifiedContext } from "../claude_merged/unifiedPlatform";
 
 export function ViewerCadBridge() {

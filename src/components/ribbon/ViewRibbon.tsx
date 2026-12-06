@@ -1,6 +1,6 @@
 import React from "react";
 import { Hand, BoxSelect, Expand, ZoomIn, ZoomOut, RotateCw, Layers, Info, ListTodo, Calculator, Contrast, Search, Maximize2, Minimize2, ChevronRight } from "lucide-react";
-import { t as tr, dir } from "../../i18n";
+import { t as tr } from "../../i18n";
 
 interface ViewRibbonProps {
   toolMode: string;

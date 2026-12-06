@@ -58,6 +58,11 @@ import {
   Trash2,
   Edit3,
   AlertTriangle,
+  BarChart2,
+  RefreshCw,
+  Palette,
+  MapPin as MiniMapIcon,
+  BarChart3,
 } from "lucide-react";
 import {
   BlueprintSheet,
@@ -80,6 +85,9 @@ import { buildSnapIndex, snapAt } from "../utils/snap";
 import { MARKUP_COLOURS, markupPath, markupAt, thinStroke } from "../utils/markups";
 import { renderSheetForExport, canvasToBlob, downloadBlob, printBlob, shareBlob } from "../utils/viewerExport";
 import { createAgentSystem, AgentContext, CoordinatorAgent } from "../agents";
+import { PropertiesPanel } from "./PropertiesPanel";
+import { MiniMap } from "./MiniMap";
+import { StatisticsPanel, computeDxfStatistics } from "./StatisticsPanel";
 import { t as tr, dir, td } from "../i18n";
 
 interface BlueprintViewerProps {
@@ -103,7 +111,7 @@ interface BlueprintViewerProps {
   onSaveMarkups?: (markups: SheetMarkup[]) => void;
 }
 
-type ToolMode = "select" | "calibrate" | "count" | "length" | "area" | "angle" | "zoomWindow" | "markup" | SmartMode;
+type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "zoomWindow" | "markup" | SmartMode;
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle"];
 type Ribbon = "view" | "measure" | "markup" | "export";
@@ -183,7 +191,7 @@ const QUICK: Record<"length" | "area" | "count" | "angle", { name: string; categ
     { name: tr("زاوية تمديد"), category: "أعمال التمديدات الكهربائية والإنارة" },
   ],
 };
-const TYPE_LABEL = { length: tr("مسافة"), area: tr("مساحة"), count: tr("عدّ"), angle: tr("زاوية") } as const;
+export const TYPE_LABEL = { length: tr("مسافة"), area: tr("مساحة"), count: tr("عدّ"), angle: tr("زاوية") } as const;
 
 export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   sheet,
@@ -268,6 +276,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [previewPt, setPreviewPt] = useState<{ x: number; y: number } | null>(null);
   /** Zoom window rectangle (screen pixels) while dragging. */
   const [zoomWindow, setZoomWindow] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  /** Window selection rectangle (stage pixels) while dragging. */
+  const [windowSelect, setWindowSelect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  /** Selected entity indices for multi-select */
+  const [selectedEntities, setSelectedEntities] = useState<Set<number>>(new Set());
   /** Touch magnifier: finger position in the stage box (px) and the point it will place. */
   const [loupe, setLoupe] = useState<{ cx: number; cy: number; p: { x: number; y: number }; kind: string | null } | null>(null);
   const loupeRef = useRef<{ id: number; p: { x: number; y: number } } | null>(null);
@@ -277,6 +289,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [showProperties, setShowProperties] = useState(() => { try { return localStorage.getItem("qto-show-props") === "1"; } catch { return false; } });
   const [showMeasurements, setShowMeasurements] = useState(() => { try { return localStorage.getItem("qto-show-meas") === "1"; } catch { return true; } });
   const [showCommandLine, setShowCommandLine] = useState(() => { try { return localStorage.getItem("qto-show-cmd") === "1"; } catch { return false; } });
+  const [showStatistics, setShowStatistics] = useState(() => { try { return localStorage.getItem("qto-show-stats") === "1"; } catch { return false; } });
+  const [showMiniMap, setShowMiniMap] = useState(() => { try { return localStorage.getItem("qto-show-minimap") === "1"; } catch { return true; } });
   const [commandInput, setCommandInput] = useState("");
   const [commandHistory, setCommandHistory] = useState<string[]>(() => { try { const h = localStorage.getItem("qto-cmd-history"); return h ? JSON.parse(h) : []; } catch { return []; } });
   const [commandOutput, setCommandOutput] = useState<string[]>([]);
@@ -297,6 +311,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   useEffect(() => { try { localStorage.setItem("qto-show-props", showProperties ? "1" : "0"); } catch { } }, [showProperties]);
   useEffect(() => { try { localStorage.setItem("qto-show-meas", showMeasurements ? "1" : "0"); } catch { } }, [showMeasurements]);
   useEffect(() => { try { localStorage.setItem("qto-show-cmd", showCommandLine ? "1" : "0"); } catch { } }, [showCommandLine]);
+  useEffect(() => { try { localStorage.setItem("qto-show-stats", showStatistics ? "1" : "0"); } catch { } }, [showStatistics]);
+  useEffect(() => { try { localStorage.setItem("qto-show-minimap", showMiniMap ? "1" : "0"); } catch { } }, [showMiniMap]);
   useEffect(() => { try { localStorage.setItem("qto-cmd-history", JSON.stringify(commandHistory.slice(-50))); } catch { } }, [commandHistory]);
 
   const markups = sheet.markups || [];
@@ -316,6 +332,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
   const agentSystem = useMemo(() => createAgentSystem(agentContext), [agentContext]);
   const coordinator = agentSystem.coordinator as CoordinatorAgent;
+
+  // Statistics for DXF
+  const dxfStats = useMemo(() => dxfTool ? computeDxfStatistics(dxfTool) : null, [dxfTool]);
 
   const viewStateBySheetRef = useRef<Record<string, { zoom: number; pan: { x: number; y: number }; rot: number }>>({});
 
@@ -654,6 +673,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         const h = Math.abs(e.clientY - dragStart.y);
         setZoomWindow({ x, y, w, h });
         if (w > 4 || h > 4) suppressClickRef.current = true;
+      } else if (toolMode === "windowSelect") {
+        const x = Math.min(e.clientX, dragStart.x);
+        const y = Math.min(e.clientY, dragStart.y);
+        const w = Math.abs(e.clientX - dragStart.x);
+        const h = Math.abs(e.clientY - dragStart.y);
+        setWindowSelect({ x, y, w, h });
+        if (w > 4 || h > 4) suppressClickRef.current = true;
       } else {
         const dx = e.clientX - dragStart.x - pan.x;
         const dy = e.clientY - dragStart.y - pan.y;
@@ -701,6 +727,44 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         setPan({ x: r.width / 2 - nz * cx, y: r.height / 2 - nz * cy });
       }
       setZoomWindow(null);
+      setToolMode("select");
+      suppressClickRef.current = true;
+    }
+    if (toolMode === "windowSelect" && windowSelect) {
+      const r = containerRef.current?.getBoundingClientRect();
+      if (r && windowSelect.w > 8 && windowSelect.h > 8 && dxfTool) {
+        // Convert screen rect to stage fractions
+        const stageX1 = (windowSelect.x - pan.x) / zoom;
+        const stageY1 = (windowSelect.y - pan.y) / zoom;
+        const stageX2 = (windowSelect.x + windowSelect.w - pan.x) / zoom;
+        const stageY2 = (windowSelect.y + windowSelect.h - pan.y) / zoom;
+        const minX = Math.min(stageX1, stageX2) / STAGE_W;
+        const maxX = Math.max(stageX1, stageX2) / STAGE_W;
+        const minY = Math.min(stageY1, stageY2) / STAGE_H;
+        const maxY = Math.max(stageY1, stageY2) / STAGE_H;
+
+        // Find entities within rectangle
+        const g = dxfTool.geom;
+        const newSelection = new Set<number>();
+        for (let i = 0; i < g.starts.length - 1; i++) {
+          const a = g.starts[i], b = g.starts[i + 1];
+          let inside = false;
+          for (let k = a; k < b; k++) {
+            const x = g.coords[k * 2];
+            const y = g.coords[k * 2 + 1];
+            if (x >= minX && x <= maxX && y >= minY && y <= maxY) {
+              inside = true;
+              break;
+            }
+          }
+          if (inside) newSelection.add(i);
+        }
+        setSelectedEntities(newSelection);
+        if (newSelection.size > 0) {
+          setShowProperties(true);
+        }
+      }
+      setWindowSelect(null);
       setToolMode("select");
       suppressClickRef.current = true;
     }
@@ -914,16 +978,59 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setToolMode("length");
   };
 
-  const pickAt = (tapStage: { x: number; y: number }) => {
+  const pickAt = (tapStage: { x: number; y: number }, addToSelection = false) => {
     if (!dxfTool) return;
     const g = dxfTool.geom;
     const r = pickPrim(g, tapStage, (10 / zoom) * (g.vpW / STAGE_W));
-    if (!r) { setPicked(null); return; }
+    if (!r) { setPicked(null); setSelectedEntities(prev => addToSelection ? prev : new Set()); return; }
     const mPerPt = metersPerPixel * (STAGE_W / g.vpW);
     let d = "";
     for (let k = g.starts[r.index]; k < g.starts[r.index + 1]; k++) d += `${d ? "L" : "M"}${(g.coords[k * 2] * STAGE_W).toFixed(1)} ${(g.coords[k * 2 + 1] * STAGE_H).toFixed(1)}`;
     if (r.closed) d += "Z";
-    setPicked({ layer: dxfTool.primLayer[r.index], length: r.lengthPt * mPerPt, area: r.areaPt2 * mPerPt * mPerPt, closed: r.closed, d });
+    const layer = dxfTool.primLayer[r.index];
+    const color = g.color[r.index];
+    const width = g.width[r.index];
+    const flags = g.flags[r.index];
+    const closed = (flags & 1) !== 0;
+    const filled = (flags & 2) !== 0;
+    const dashed = (flags & 8) !== 0;
+
+    // Compute bounds
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let k = g.starts[r.index]; k < g.starts[r.index + 1]; k++) {
+      const x = g.coords[k * 2] * g.vpW;
+      const y = g.coords[k * 2 + 1] * g.vpH;
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+
+    const entityInfo = {
+      layer,
+      length: r.lengthPt * mPerPt,
+      area: r.areaPt2 * mPerPt * mPerPt,
+      closed,
+      d,
+      color: `#${color.toString(16).padStart(6, '0')}`,
+      lineWeight: width > 0 ? width.toFixed(2) : "ByLayer",
+      lineType: dashed ? "Dashed" : "Continuous",
+      vertices: g.starts[r.index + 1] - g.starts[r.index],
+      bounds: { minX, minY, maxX, maxY },
+    };
+
+    setPicked(entityInfo);
+    setSelectedEntities(prev => {
+      const next = new Set(prev);
+      if (addToSelection) {
+        next.add(r.index);
+      } else {
+        next.clear();
+        next.add(r.index);
+      }
+      return next;
+    });
+    setShowProperties(true);
   };
 
   /**
@@ -947,7 +1054,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
   const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (isDragging || suppressClickRef.current) return;
-    if (toolMode === "zoomWindow") return;
+    if (toolMode === "zoomWindow" || toolMode === "windowSelect") return;
     const sp = stagePxAt(e.clientX, e.clientY);
     if (toolMode === "markup") {
       const f0 = { x: sp.x / STAGE_W, y: sp.y / STAGE_H };
@@ -959,7 +1066,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
     if (toolMode === "select") {
-      if (dxfTool) pickAt({ x: sp.x / STAGE_W, y: sp.y / STAGE_H });
+      if (dxfTool) {
+        const shiftKey = e.shiftKey;
+        pickAt({ x: sp.x / STAGE_W, y: sp.y / STAGE_H }, shiftKey);
+      }
       return;
     }
     if (draft) return;
@@ -999,7 +1109,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
   const pickTool = (mode: ToolMode) => {
     setToolMode(mode); setActivePoints([]); setDraft(null); setSelectedPinId(null); setSmart(null); setSmartMsg(""); setPicked(null);
-    setHover(null); setTextDraft(null); setPreviewPt(null); setZoomWindow(null);
+    setHover(null); setTextDraft(null); setPreviewPt(null); setZoomWindow(null); setWindowSelect(null); setSelectedEntities(new Set());
   };
 
   const executeCommand = (cmd: string) => {
@@ -1480,6 +1590,28 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           </div>
         </div>
 
+        {/* MiniMap - bottom right of canvas */}
+        {showMiniMap && sheet.imageUrl && (
+          <MiniMap
+            imageUrl={sheet.imageUrl}
+            stageW={STAGE_W}
+            stageH={STAGE_H}
+            zoom={zoom}
+            pan={pan}
+            rot={rot}
+            onNavigate={(newPan) => setPan(newPan)}
+            className="absolute bottom-4 end-4 z-20"
+          />
+        )}
+
+        {/* Statistics Panel - top right when DXF is loaded */}
+        {showStatistics && dxfStats && (
+          <StatisticsPanel
+            stats={dxfStats}
+            className="absolute top-4 end-4 z-20"
+          />
+        )}
+
         {searchOpen && (
           <div className="absolute top-2 left-1/2 -translate-x-1/2 z-40 flex w-[min(420px,calc(100%-16px))] items-center gap-1 rounded-xl border border-border-subtle p-1 shadow-xl" dir={dir()} style={{ background: "var(--surface)" }} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
             <Search className="mx-1 w-4 h-4 shrink-0 text-text-muted" />
@@ -1906,53 +2038,39 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
       {/* Right-side Properties Panel */}
       {showProperties && (
-        <div className="absolute top-0 bottom-0 end-0 z-30 w-[min(320px,calc(100%-16px))] flex flex-col rounded-tl-2xl border-l border-slate-200 shadow-xl" style={{ background: "var(--surface)" }} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
-          <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2.5">
-            <span className="text-[13px] font-extrabold text-slate-900">{tr("الخصائص")}</span>
-            <button onClick={() => setShowProperties(false)} aria-label={tr("إغلاق")} className="grid h-8 w-8 place-items-center rounded-lg text-slate-600 hover:bg-slate-100"><PanelClose className="w-4 h-4" /></button>
-          </div>
-          <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-3">
-            {picked && (
-              <div className="space-y-2">
-                <div className="text-[12px] font-bold text-slate-500">{tr("طبقة الكائن المحدد")}</div>
-                <div className="flex items-center gap-2">
-                  <span className="h-3 w-3 rounded-sm border border-slate-300" style={{ backgroundColor: getLayerColor(picked.layer, sheet.dxfLayers || [], cadDark) }} />
-                  <span className="font-mono text-slate-800 truncate" dir="ltr">{picked.layer}</span>
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div><span className="text-slate-500">{tr("الطول")}</span> <div className="font-mono text-slate-900">{picked.length.toLocaleString("en-US", { maximumFractionDigits: 2 })} {nativeUnitLabel("length")}</div></div>
-                  {picked.closed && <div><span className="text-slate-500">{tr("المساحة")}</span> <div className="font-mono text-slate-900">{picked.area.toLocaleString("en-US", { maximumFractionDigits: 2 })} م²</div></div>}
-                  <div className="col-span-2"><span className="text-slate-500">{tr("مغلق")}</span> <div className="font-mono text-slate-900">{picked.closed ? tr("نعم") : tr("لا")}</div></div>
-                </div>
-              </div>
-            )}
-            {selectedPinId && (
-              <div className="space-y-2">
-                <div className="text-[12px] font-bold text-slate-500">{tr("القياس المحدد")}</div>
-                {(() => {
-                  const pin = sheet.measurementPins?.find((p) => p.id === selectedPinId);
-                  if (!pin) return null;
-                  return (
-                    <div className="space-y-1.5 text-xs">
-                      <div><span className="text-slate-500">{tr("النوع")}</span> <div className="font-mono text-slate-900">{TYPE_LABEL[pin.type]}</div></div>
-                      <div><span className="text-slate-500">{tr("التسمية")}</span> <div className="font-mono text-slate-900 truncate">{pin.label}</div></div>
-                      <div><span className="text-slate-500">{tr("القيمة")}</span> <div className="font-mono text-slate-900">{pin.calculatedValue?.toLocaleString("en-US", { maximumFractionDigits: 2 })} {pin.unit}</div></div>
-                      {pin.category && <div><span className="text-slate-500">{tr("الصنف")}</span> <div className="font-mono text-slate-900 truncate">{pin.category}</div></div>}
-                      <div><span className="text-slate-500">{tr("النقاط")}</span> <div className="font-mono text-slate-900">{pin.points.length}</div></div>
-                      <div className="flex gap-1.5 pt-1">
-                        <button onClick={() => { onConvertPinToItem(pin); setSelectedPinId(null); }} className="flex-1 qto-cta h-9 rounded-xl text-xs">{tr("إضافة للجدول")}</button>
-                        <button onClick={() => { onRemoveMeasurementPin(pin.id); setSelectedPinId(null); }} className="h-9 rounded-xl border border-rose-300 text-xs font-bold text-rose-700">{tr("حذف")}</button>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-            )}
-            {!picked && !selectedPinId && (
-              <div className="text-center text-slate-500 py-8 text-sm">{tr("اختر كائناً أو قياساً لعرض خصائصه")}</div>
-            )}
-          </div>
-        </div>
+        <PropertiesPanel
+          entity={(picked ? {
+            type: picked.type,
+            layer: picked.layer,
+            color: picked.color || "#000000",
+            lineType: picked.lineType || "Continuous",
+            lineWeight: picked.lineWeight || "Default",
+            length: picked.length,
+            area: picked.area,
+            closed: picked.closed,
+            vertices: picked.vertices,
+            blockName: picked.blockName,
+            text: picked.text,
+            textHeight: picked.textHeight,
+            rotation: picked.rotation,
+            bounds: picked.bounds,
+            handle: picked.handle,
+          } : selectedPinId ? {
+            type: "MEASUREMENT",
+            layer: "Measurements",
+            color: "#14b8a6",
+            lineType: "Continuous",
+            lineWeight: "Default",
+            length: sheet.measurementPins?.find(p => p.id === selectedPinId)?.calculatedValue,
+            area: undefined,
+            closed: false,
+            vertices: sheet.measurementPins?.find(p => p.id === selectedPinId)?.points.length,
+            bounds: undefined,
+          } : null)}
+          onClose={() => setShowProperties(false)}
+          unit={nativeUnitLabel("length")}
+          dark={cadDark}
+        />
       )}
 
       {/* Right-side Measurements Panel */}
@@ -2044,6 +2162,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           {ribbon === "view" && [
             rbGroup(tr("تنقل"), <>
               <button onClick={() => pickTool("select")} className={rbBtn(toolMode === "select")}><Hand className="w-5 h-5" />{tr("تحريك")}</button>
+              <button onClick={() => pickTool("windowSelect")} className={rbBtn(toolMode === "windowSelect")}><BoxSelect className="w-5 h-5" />{tr("تحديد نافذة")}</button>
               <button onClick={() => pickTool("zoomWindow")} className={rbBtn(toolMode === "zoomWindow")}><BoxSelect className="w-5 h-5" />{tr("تكبير نافذة")}</button>
               <button onClick={() => fitView()} className={rbBtn(false)}><Expand className="w-5 h-5" />{tr("عرض الكل")}</button>
               <button onClick={handleZoomIn} className={rbBtn(false)}><ZoomIn className="w-5 h-5" />{tr("تكبير")}</button>
@@ -2057,6 +2176,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={() => setShowProperties(!showProperties)} className={rbBtn(showProperties)}><Info className="w-5 h-5" />{tr("الخصائص")}</button>
               <button onClick={() => setShowMeasurements(!showMeasurements)} className={rbBtn(showMeasurements)}><ListTodo className="w-5 h-5" />{tr("القياسات")}</button>
               <button onClick={() => setShowCommandLine(!showCommandLine)} className={rbBtn(showCommandLine)}><Calculator className="w-5 h-5" />{tr("سطر الأوامر")}</button>
+              {dxfStats && <button onClick={() => setShowStatistics(!showStatistics)} className={rbBtn(showStatistics)}><BarChart3 className="w-5 h-5" />{tr("الإحصائيات")}</button>}
+              <button onClick={() => setShowMiniMap(!showMiniMap)} className={rbBtn(showMiniMap)}><MiniMapIcon className="w-5 h-5" />{tr("مصغرة")}</button>
               <button onClick={() => setCadDark((v) => !v)} className={rbBtn(false)} title={tr("خلفية الرسم: داكنة كبرامج الأوتوكاد أو ورق أبيض")}><Contrast className="w-5 h-5" />{cadDark ? tr("خلفية داكنة") : tr("ورق أبيض")}</button>
               <button onClick={() => setSearchOpen((v) => !v)} className={rbBtn(searchOpen)}><Search className="w-5 h-5" />{tr("بحث نص")}</button>
               <button onClick={toggleFull} className={`${rbBtn(isFull)} hidden sm:flex`}>{isFull ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}{isFull ? tr("خروج") : tr("ملء الشاشة")}</button>

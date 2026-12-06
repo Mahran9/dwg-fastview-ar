@@ -1,36 +1,39 @@
-import { CadRibbonBar } from "./components/CadRibbonBar";
-import { ClaudeEngineDrawer } from "./components/ClaudeEngineDrawer";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import {
   Upload,
   Plus,
   LayoutDashboard,
   Sun,
   Moon,
-  Globe,
   ChevronLeft,
   ChevronRight,
   FileText,
-  FolderOpen,
-  Zap,
-  Brain,
-  Clock,
-  X,
-  Check,
-  Alert,
-  Info,
-  Home,
   Image,
   FileCode,
+  Brain,
+  Home,
+  X,
+  Check,
+  AlertTriangle,
+  Info,
+  ExternalLink,
   Settings,
   HelpCircle,
-  ExternalLink,
 } from "lucide-react";
 import { BlueprintViewer } from "./components/BlueprintViewer";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { toggleTheme, effectiveTheme, initTheme } from "./theme";
 import { t as tr, getLang, setLang, dir, applyLang } from "./i18n";
 import type { BlueprintSheet, DisciplineType, MeasurementPin, SheetMarkup } from "./types";
+import { FileRibbon } from "./components/ribbon/FileRibbon";
+import { ViewRibbon } from "./components/ribbon/ViewRibbon";
+import { MeasureRibbon } from "./components/ribbon/MeasureRibbon";
+import { MarkupRibbon } from "./components/ribbon/MarkupRibbon";
+import { ExportRibbon } from "./components/ribbon/ExportRibbon";
+import { LayersPanel } from "./components/sidebar/LayersPanel";
+import { MeasurePanel } from "./components/sidebar/MeasurePanel";
+import { NotesPanel } from "./components/sidebar/NotesPanel";
+import { PropertiesSidebar } from "./components/sidebar/PropertiesSidebar";
 import "./index.css";
 
 applyLang();
@@ -76,11 +79,12 @@ function createBlankSheet(file: File, type: "pdf" | "dxf" | "image"): BlueprintS
 }
 
 type NavSection = "home" | "viewer" | "sheets" | "takeoff" | "pricing" | "agent";
+type RibbonTab = "file" | "view" | "measure" | "markup" | "export";
+type SidebarPanel = "layers" | "measurements" | "notes" | "properties" | null;
 
 export default function App() {
   const [sheets, setSheets] = useState<BlueprintSheet[]>([]);
   const [activeSheetId, setActiveSheetId] = useState<string>("");
-  const [uploadOpen, setUploadOpen] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [dark, setDark] = useState(() => effectiveTheme() === "dark");
   const [langEn, setLangEn] = useState(getLang() === "en");
@@ -88,8 +92,15 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeNav, setActiveNav] = useState<NavSection>("home");
   const [recentFiles, setRecentFiles] = useState<BlueprintSheet[]>([]);
+  const [activeRibbon, setActiveRibbon] = useState<RibbonTab>("file");
+  const [activeSidebar, setActiveSidebar] = useState<SidebarPanel>(null);
+  const [showFileMenu, setShowFileMenu] = useState(false);
 
-  // Load recent files from localStorage
+  const activeSheet = sheets.find((s) => s.id === activeSheetId) || sheets[0];
+  const sheetCount = sheets.length;
+  const pinCount = activeSheet?.measurementPins?.length || 0;
+  const markupCount = activeSheet?.markups?.length || 0;
+
   useEffect(() => {
     try {
       const stored = localStorage.getItem("qto-recent-files");
@@ -100,7 +111,6 @@ export default function App() {
     } catch { /* ignore */ }
   }, []);
 
-  // Save recent files
   const addToRecent = useCallback((sheet: BlueprintSheet) => {
     setRecentFiles(prev => {
       const filtered = prev.filter(s => s.id !== sheet.id);
@@ -119,8 +129,6 @@ export default function App() {
     if (file) handleFileSelect(file);
   };
 
-  const activeSheet = sheets.find((s) => s.id === activeSheetId) || sheets[0];
-
   const handleThemeToggle = () => { toggleTheme(); setDark(effectiveTheme() === "dark"); };
   const handleLangToggle = () => { const next = langEn ? "ar" : "en"; setLang(next); setLangEn(next !== "en"); };
 
@@ -130,7 +138,6 @@ export default function App() {
   };
 
   const handleFileSelect = async (file: File) => {
-    setUploadOpen(false);
     const type = file.name.toLowerCase().endsWith(".pdf") ? "pdf"
       : file.name.toLowerCase().endsWith(".dxf") ? "dxf"
       : "image";
@@ -257,10 +264,6 @@ export default function App() {
     document.getElementById('file-input')?.click();
   };
 
-  const sheetCount = sheets.length;
-  const pinCount = activeSheet?.measurementPins?.length || 0;
-  const markupCount = activeSheet?.markups?.length || 0;
-
   useEffect(() => {
     if (!activeSheetId) return;
     const sheet = sheets.find((s) => s.id === activeSheetId);
@@ -282,11 +285,16 @@ export default function App() {
     { id: "agent", label: tr("الوكيل الذكي"), icon: <Brain className="w-5 h-5" /> },
   ];
 
+  const ribbonTabs: { id: RibbonTab; label: string }[] = [
+    { id: "file", label: tr("ملف") },
+    { id: "view", label: tr("عرض") },
+    { id: "measure", label: tr("قياس") },
+    { id: "markup", label: tr("تعليق") },
+    { id: "export", label: tr("تصدير") },
+  ];
+
   return (
     <ErrorBoundary>
-<CadRibbonBar />
-
-
       <div className="app-shell" dir={dir()} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
         {/* Drag & Drop Overlay */}
         {dragActive && (
@@ -307,7 +315,7 @@ export default function App() {
           {toast && (
             <div className={`toast toast-${toast.type}`}>
               <div className="toast-icon">
-                {toast.type === "success" ? <Check className="w-4 h-4" /> : toast.type === "error" ? <Alert className="w-4 h-4" /> : <Info className="w-4 h-4" />}
+                {toast.type === "success" ? <Check className="w-4 h-4" /> : toast.type === "error" ? <AlertTriangle className="w-4 h-4" /> : <Info className="w-4 h-4" />}
               </div>
               <span className="toast-message">{toast.msg}</span>
             </div>
@@ -340,6 +348,118 @@ export default function App() {
           </div>
         </header>
 
+        {/* Ribbon Bar */}
+        <div className="ribbon-bar" role="tablist" aria-label={tr("شريط الأدوات")}>
+          <div className="ribbon-tabs" role="tablist">
+            {ribbonTabs.map((tab) => (
+              <button
+                key={tab.id}
+                role="tab"
+                aria-selected={activeRibbon === tab.id}
+                onClick={() => { setActiveRibbon(tab.id); setShowFileMenu(false); }}
+                className={`ribbon-tab ${activeRibbon === tab.id ? "active" : ""}`}
+              >
+                {tab.label}
+              </button>
+            ))}
+            {activeRibbon === "file" && showFileMenu && (
+              <div className="ribbon-file-menu" role="menu">
+                <FileRibbon
+                  onNewFile={handleNewFile}
+                  onOpenFile={handleNewFile}
+                  onSaveProject={() => showToast(tr("تم الحفظ"), "success")}
+                  onSaveAs={handleDuplicateSheet}
+                  onSettings={() => showToast(tr("الإعدادات"), "info")}
+                  onHelp={() => showToast(tr("المساعدة"), "info")}
+                  onCloseProject={handleDeleteSheet}
+                  onPrint={() => showToast(tr("جاري الطباعة..."), "info")}
+                  onExportImage={() => showToast(tr("تصدير صورة"), "info")}
+                  onExportShare={() => showToast(tr("مشاركة"), "info")}
+                  onExportQuantities={() => {}}
+                  hasActiveSheet={!!activeSheet}
+                  hasMeasurements={pinCount > 0}
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="ribbon-content">
+            {activeRibbon === "view" && activeSheet && (
+              <ViewRibbon
+                toolMode={""}
+                onPickTool={() => {}}
+                onFitView={() => {}}
+                onZoomIn={() => {}}
+                onZoomOut={() => {}}
+                onRotateView={() => {}}
+                rot={0}
+                showLayersDropdown={activeSidebar === "layers"}
+                onToggleLayers={() => setActiveSidebar(activeSidebar === "layers" ? null : "layers")}
+                showProperties={activeSidebar === "properties"}
+                onToggleProperties={() => setActiveSidebar(activeSidebar === "properties" ? null : "properties")}
+                showMeasurements={activeSidebar === "measurements"}
+                onToggleMeasurements={() => setActiveSidebar(activeSidebar === "measurements" ? null : "measurements")}
+                showCommandLine={false}
+                onToggleCommandLine={() => {}}
+                onToggleStatistics={() => {}}
+                showStatistics={false}
+                onToggleMiniMap={() => {}}
+                showMiniMap={false}
+                cadDark={dark}
+                onToggleCadDark={() => {}}
+                onToggleSearch={() => {}}
+                searchOpen={false}
+                onToggleFull={() => {}}
+                isFull={false}
+                dxfStats={null}
+              />
+            )}
+            {activeRibbon === "measure" && (
+              <MeasureRibbon
+                toolMode=""
+                onPickTool={() => {}}
+                snapOn={false}
+                onToggleSnap={() => {}}
+                orthoOn={false}
+                onToggleOrtho={() => {}}
+                smart={null}
+                smartMsg=""
+                smartTol={10}
+                onSmartTolChange={() => {}}
+                refLength=""
+                onRefLengthChange={() => {}}
+                onCancelSmart={() => {}}
+                activePoints={[]}
+                onClearActivePoints={() => {}}
+              />
+            )}
+            {activeRibbon === "markup" && (
+              <MarkupRibbon
+                toolMode=""
+                markupKind="cloud"
+                markupColor="#0ea5e9"
+                onPickMarkupKind={() => {}}
+                onMarkupColorChange={() => {}}
+                onUndo={() => {}}
+                onClearAll={() => {}}
+                markupsLength={markupCount}
+              />
+            )}
+            {activeRibbon === "export" && activeSheet && (
+              <ExportRibbon
+                onExportImage={() => showToast(tr("تصدير صورة"), "info")}
+                onPrint={() => showToast(tr("جاري الطباعة..."), "info")}
+                onShare={() => showToast(tr("مشاركة"), "info")}
+                onExportQuantities={() => {}}
+                onShowShortcuts={() => showToast(tr("اختصارات: F1=مساعدة F3=التقاط F8=متعامد F11=شاشة كاملة Ctrl+1=خصائص Ctrl+2=قياسات Ctrl+`=أوامر Esc=إلغاء"), "info")}
+                onShowCommands={() => showToast(tr("أوامر: ZOOM PAN ZOOMWINDOW ZOOMEXTENTS SNAP ORTHO LAYER DIST AREA ANGLE CALIBRATE PROPERTIES MEASUREMENTS HELP"), "info")}
+                hasActiveSheet={!!activeSheet}
+                hasMeasurements={pinCount > 0}
+              />
+            )}
+          </div>
+        </div>
+
         {/* Navigation Sidebar */}
         <aside className={`nav-sidebar ${sidebarCollapsed ? "collapsed" : "expanded"}`} role="navigation" aria-label={tr("التنقل الرئيسي")}>
           <div className="nav-header">
@@ -364,9 +484,56 @@ export default function App() {
           </nav>
         </aside>
 
+        {/* Sidebar Panels */}
+        <aside className={`sidebar-panels ${activeSidebar ? "open" : ""}`} aria-label={tr("لوحات جانبية")}>
+          {activeSidebar === "layers" && activeSheet?.dxfLayers && (
+            <LayersPanel
+              layers={activeSheet.dxfLayers!.map(l => ({ name: l.name, entityCount: l.entityCount, color: l.color }))}
+              layerState={{}}
+              onToggleLayer={() => {}}
+              onIsolateLayer={() => {}}
+              onShowAll={() => {}}
+              onHideAll={() => {}}
+              onReset={() => {}}
+              onSaveState={() => {}}
+              onRestoreState={() => {}}
+              cadDark={dark}
+              onClose={() => setActiveSidebar(null)}
+            />
+          )}
+          {activeSidebar === "measurements" && (
+            <MeasurePanel
+              pins={activeSheet?.measurementPins || []}
+              selectedPinId={null}
+              onSelectPin={() => {}}
+              onConvertPinToItem={handleConvertPinToItem}
+              onRemovePin={handleRemoveMeasurementPin}
+              onClearAll={() => { if (window.confirm(tr("حذف كل القياسات ({0})؟", [pinCount]))) { handleRemoveMeasurementPin("__all__"); } }}
+              onClose={() => setActiveSidebar(null)}
+            />
+          )}
+          {activeSidebar === "notes" && (
+            <NotesPanel
+              notes={[]}
+              activeSheetId={activeSheetId}
+              onAddNote={() => {}}
+              onEditNote={() => {}}
+              onDeleteNote={() => {}}
+              onClose={() => setActiveSidebar(null)}
+            />
+          )}
+          {activeSidebar === "properties" && (
+            <PropertiesSidebar
+              entity={null}
+              onClose={() => setActiveSidebar(null)}
+              unit="م"
+              dark={dark}
+            />
+          )}
+        </aside>
+
         {/* Main Content */}
         <main className="main-content">
-          {/* Viewer Area */}
           <div className="viewer-area">
             {activeNav === "home" && sheets.length === 0 && (
               <div className="welcome-screen">
@@ -579,8 +746,8 @@ export default function App() {
             )}
 
             {/* File Upload Overlay */}
-            {uploadOpen && (
-              <div className="modal-overlay" onClick={() => setUploadOpen(false)}>
+            {showFileMenu && (
+              <div className="modal-overlay" onClick={() => setShowFileMenu(false)}>
                 <div className="modal" onClick={(e) => e.stopPropagation()}>
                   <div className="modal-header">
                     <div className="modal-icon"><Upload className="w-5 h-5" /></div>
@@ -596,29 +763,14 @@ export default function App() {
                     <input id="file-input" type="file" hidden onChange={handleUpload} accept=".pdf,.dxf,.dwg,.png,.jpg,.jpeg" />
                   </div>
                   <div className="modal-footer">
-                    <button onClick={() => setUploadOpen(false)} className="btn btn-secondary">{tr("إلغاء")}</button>
+                    <button onClick={() => setShowFileMenu(false)} className="btn btn-secondary">{tr("إلغاء")}</button>
                   </div>
                 </div>
               </div>
             )}
           </div>
-
-          {/* Status Bar */}
-          <footer className="status-bar">
-            <span className="status-item">{tr("اللوحات")}: {sheetCount}</span>
-            <span className="status-item">{tr("القياسات")}: {pinCount}</span>
-            <span className="status-item">{tr("التعليقات")}: {markupCount}</span>
-            <span className="ml-auto shrink-0 hidden sm:inline">{tr("الوضع")}: {dark ? tr("ليلي") : tr("نهاري")}</span>
-            <span className="shrink-0 hidden sm:inline">{tr("اللغة")}: {langEn ? "English" : "العربية"}</span>
-          </footer>
         </main>
       </div>
-      <ClaudeEngineDrawer />
     </ErrorBoundary>
   );
 }
-
-// Small icon components for toast
-function Check({ className }: { className?: string }) { return <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7"/></svg>; }
-function Alert({ className }: { className?: string }) { return <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>; }
-function Info({ className }: { className?: string }) { return <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>; }

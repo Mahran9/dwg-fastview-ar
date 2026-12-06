@@ -308,7 +308,14 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [commandInput, setCommandInput] = useState("");
   const [commandHistory, setCommandHistory] = useState<string[]>(() => { try { const h = localStorage.getItem("qto-cmd-history"); return h ? JSON.parse(h) : []; } catch { return []; } });
   const [commandOutput, setCommandOutput] = useState<string[]>([]);
-  const [ribbon, setRibbon] = useState<Ribbon>(() => { try { return (localStorage.getItem("qto-ribbon") as Ribbon) || "measure"; } catch { return "measure"; } });
+  const [ribbon, setRibbon] = useState<Ribbon>(() => {
+    try {
+      const savedRibbon = localStorage.getItem("qto-ribbon");
+      return RIBBONS.find(([key]) => key === savedRibbon)?.[0] ?? "measure";
+    } catch {
+      return "measure";
+    }
+  });
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQ, setSearchQ] = useState("");
   const [searchIdx, setSearchIdx] = useState(0);
@@ -2166,9 +2173,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         <div className="flex items-center gap-1 border-b border-border-subtle bg-surface-panel px-1.5">
           <div className="flex shrink-0 items-end gap-0.5 pt-1" role="tablist" aria-label={tr("أشرطة الأدوات")}>
             {RIBBONS.map(([k, label]) => (
-              <button key={k} role="tab" aria-selected={ribbon === k} onClick={() => setRibbon(k)}
-                className={`h-8 rounded-t-lg border border-b-0 px-2.5 sm:px-3.5 text-[13px] font-bold -mb-px ${ribbon === k ? "border-accent-primary text-accent-primary" : "border-transparent text-text-muted hover:text-text"}`}
-                style={ribbon === k ? { background: "var(--accent-bg)" } : undefined}>{label}</button>
+              <button key={k} role="tab" aria-selected={ribbon === k} aria-controls="viewer-ribbon-tools" onClick={() => setRibbon(k)}
+                className="qto-ribbon-tab h-8 rounded-t-lg border border-b-0 px-2.5 sm:px-3.5 text-[13px] font-bold -mb-px"
+              >{label}</button>
             ))}
           </div>
           <div className="ms-auto flex min-w-0 items-center gap-1 py-1 text-xs">
@@ -2185,12 +2192,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             <button onClick={handleZoomIn} className="hidden sm:grid h-7 w-7 place-items-center rounded-lg border border-border-subtle text-text-muted hover:bg-surface-panel hover:text-accent-primary transition-colors" title={tr("تكبير")} aria-label={tr("تكبير")}><ZoomIn className="w-4 h-4" /></button>
           </div>
         </div>
-        <div className="flex items-stretch overflow-x-auto px-1 py-1" role="toolbar" aria-label={RIBBONS.find((r) => r[0] === ribbon)?.[1]}>
+        <div id="viewer-ribbon-tools" data-ribbon={ribbon} className="flex items-stretch overflow-x-auto px-1 py-1" role="toolbar" aria-label={RIBBONS.find((r) => r[0] === ribbon)?.[1]}>
           {ribbon === "view" && [
             rbGroup(tr("تنقل"), <>
-              <button onClick={() => pickTool("select")} className={rbBtn(toolMode === "select")}><Hand className="w-5 h-5" />{tr("تحريك")}</button>
-              <button onClick={() => pickTool("windowSelect")} className={rbBtn(toolMode === "windowSelect")}><BoxSelect className="w-5 h-5" />{tr("تحديد نافذة")}</button>
-              <button onClick={() => pickTool("zoomWindow")} className={rbBtn(toolMode === "zoomWindow")}><BoxSelect className="w-5 h-5" />{tr("تكبير نافذة")}</button>
+              <button onClick={() => pickTool("select")} className={rbBtn(toolMode === "select")} aria-pressed={toolMode === "select"}><Hand className="w-5 h-5" />{tr("تحريك")}</button>
+              <button onClick={() => pickTool("windowSelect")} className={rbBtn(toolMode === "windowSelect")} aria-pressed={toolMode === "windowSelect"}><BoxSelect className="w-5 h-5" />{tr("تحديد نافذة")}</button>
+              <button onClick={() => pickTool("zoomWindow")} className={rbBtn(toolMode === "zoomWindow")} aria-pressed={toolMode === "zoomWindow"}><BoxSelect className="w-5 h-5" />{tr("تكبير نافذة")}</button>
               <button onClick={() => fitView()} className={rbBtn(false)}><Expand className="w-5 h-5" />{tr("عرض الكل")}</button>
               <button onClick={handleZoomIn} className={rbBtn(false)}><ZoomIn className="w-5 h-5" />{tr("تكبير")}</button>
               <button onClick={handleZoomOut} className={rbBtn(false)}><ZoomOut className="w-5 h-5" />{tr("تصغير")}</button>
@@ -2220,7 +2227,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 ["count", tr("عدّ"), Hash],
                 ["calibrate", tr("معايرة"), Crosshair],
               ] as [ToolMode, string, React.ComponentType<{ className?: string }>][])).map(([mode, label, Icon]) => (
-                <button key={mode} onClick={() => pickTool(mode)} className={rbBtn(toolMode === mode)}><Icon className="w-5 h-5" />{label}</button>
+                <button key={mode} onClick={() => pickTool(mode)} className={rbBtn(toolMode === mode)} aria-pressed={toolMode === mode}><Icon className="w-5 h-5" />{label}</button>
               ))}
             </>, "manual"),
             rbGroup(tr("حصر ذكي"), <>
@@ -2230,7 +2237,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 ["shape", tr("مساحة شكل"), Pentagon],
                 ["text", tr("عدّ نص"), Type],
               ] as [ToolMode, string, React.ComponentType<{ className?: string }>][])).map(([mode, label, Icon]) => (
-                <button key={mode} onClick={() => pickTool(mode)} className={rbBtn(toolMode === mode)}><Icon className="w-5 h-5" />{label}</button>
+                <button key={mode} onClick={() => pickTool(mode)} className={rbBtn(toolMode === mode)} aria-pressed={toolMode === mode}><Icon className="w-5 h-5" />{label}</button>
               ))}
             </>, "smart"),
             rbGroup(tr("مساعدات الرسم"), <>
@@ -2241,7 +2248,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           {ribbon === "markup" && [
             rbGroup(tr("أدوات التعليق"), <>
               {MARKUP_TOOLS.map(([k, label, Icon]) => (
-                <button key={k} onClick={() => { pickTool("markup"); setMarkupKind(k); }} className={rbBtn(toolMode === "markup" && markupKind === k)}><Icon className="w-5 h-5" />{label}</button>
+                <button key={k} onClick={() => { pickTool("markup"); setMarkupKind(k); }} className={rbBtn(toolMode === "markup" && markupKind === k)} aria-pressed={toolMode === "markup" && markupKind === k}><Icon className="w-5 h-5" />{label}</button>
               ))}
             </>, "tools"),
             rbGroup(tr("اللون"), <div className="grid grid-cols-3 gap-1 px-1">

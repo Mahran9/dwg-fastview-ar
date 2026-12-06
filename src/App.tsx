@@ -5,8 +5,7 @@ import {
   LayoutDashboard,
   Sun,
   Moon,
-  ChevronLeft,
-  ChevronRight,
+  Menu,
   FileText,
   Image,
   FileCode,
@@ -486,11 +485,18 @@ export default function App() {
         <aside className={`nav-sidebar ${sidebarCollapsed ? "collapsed" : "expanded"}`} role="navigation" aria-label={tr("التنقل الرئيسي")}>
           <div className="nav-header">
             <span className="nav-title">{tr("القائمة")}</span>
-            <button onClick={() => setSidebarCollapsed(!sidebarCollapsed)} className="nav-toggle" aria-label={sidebarCollapsed ? tr("توسيع القائمة") : tr("طي القائمة")}>
-              {dir() === "rtl" ? (sidebarCollapsed ? <ChevronRight className="w-5 h-5" /> : <ChevronLeft className="w-5 h-5" />) : (sidebarCollapsed ? <ChevronLeft className="w-5 h-5" /> : <ChevronRight className="w-5 h-5" />)}
+            <button
+              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+              className="nav-toggle"
+              aria-label={sidebarCollapsed ? tr("توسيع القائمة") : tr("طي القائمة")}
+              aria-expanded={!sidebarCollapsed}
+              aria-controls="app-navigation"
+              title={sidebarCollapsed ? tr("توسيع القائمة") : tr("طي القائمة")}
+            >
+              <Menu className="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
-          <nav className="nav-list" aria-label={tr("أقسام التطبيق")}>
+          <nav id="app-navigation" className="nav-list" aria-label={tr("أقسام التطبيق")}>
             {navItems.map((item) => (
               <button
                 key={item.id}

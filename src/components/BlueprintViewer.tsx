@@ -71,7 +71,7 @@ import {
   DrawingEntityProperties,
 } from "../types";
 // No sample drawings in standalone viewer
-import { renderDxfToCanvas, dxfMetersPerCanvasPixel, ParsedDxfResult, DXF_DARK_BG, getLayerColor } from "../utils/dxfParser";
+import { renderDxfToCanvas, dxfMetersPerCanvasPixel, ParsedDxfResult, DXF_DARK_BG, getLayerColor, dxfUnitSymbol } from "../utils/dxfParser";
 import { ptToMetres, stagePxPerPt } from "../utils/pdfPlan";
 import { pdfScaleDenominator, staleScale } from "../utils/sheetScale";
 import { loadGeometry, pageGeometryKey, PageGeometry } from "../utils/sheetGeometry";
@@ -81,7 +81,7 @@ import { buildSnapIndex, snapAt } from "../utils/snap";
 import { MARKUP_COLOURS, markupPath, markupAt, thinStroke } from "../utils/markups";
 import { renderSheetForExport, canvasToBlob, downloadBlob, printBlob, shareBlob } from "../utils/viewerExport";
 import { auditEngineeringContext, createAgentSystem, AgentContext, CoordinatorAgent } from "../agents";
-import { TYPE_LABEL } from "../constants/measurement";
+import { typeLabel } from "../constants/measurement";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { MiniMap } from "./MiniMap";
 import { StatisticsPanel } from "./StatisticsPanel";
@@ -125,8 +125,8 @@ type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point"];
 type Ribbon = "view" | "measure" | "markup" | "export";
-const RIBBONS: [Ribbon, string][] = [["view", tr("عرض اللوحة")], ["measure", tr("قياس")], ["markup", tr("تعليق")], ["export", tr("تصدير")]];
-const MARKUP_TOOLS: [MarkupKind | "eraser", string, React.ComponentType<{ className?: string }>][] = [
+const getRibbons = (): [Ribbon, string][] => [["view", tr("عرض اللوحة")], ["measure", tr("قياس")], ["markup", tr("تعليق")], ["export", tr("تصدير")]];
+const getMarkupTools = (): [MarkupKind | "eraser", string, React.ComponentType<{ className?: string }>] [] => [
   ["cloud", tr("سحابة"), Cloud], ["rect", tr("مستطيل"), RectangleHorizontal], ["ellipse", tr("بيضاوي"), Circle], ["line", tr("خط"), Minus],
   ["arrow", tr("سهم"), MoveUpRight], ["pen", tr("قلم حر"), Pencil], ["text", tr("نص"), Type], ["eraser", tr("ممحاة"), Eraser],
 ];
@@ -134,16 +134,16 @@ const MARKUP_TOOLS: [MarkupKind | "eraser", string, React.ComponentType<{ classN
 const CS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rotP = (p: { x: number; y: number }, q: number) => { const [c, n] = CS[q]; return { x: p.x * c - p.y * n, y: p.x * n + p.y * c }; };
 const unrotP = (p: { x: number; y: number }, q: number) => { const [c, n] = CS[q]; return { x: p.x * c + p.y * n, y: -p.x * n + p.y * c }; };
-const SNAP_NAME: Record<string, string> = { end: tr("نهاية"), mid: tr("منتصف"), near: tr("على الخط"), ortho: tr("متعامد") };
+const getSnapName = (): Record<string, string> => ({ end: tr("نهاية"), mid: tr("منتصف"), near: tr("على الخط"), ortho: tr("متعامد") });
 /** Tools that read the drawn geometry: tap one thing, the app finds the rest. */
 type SmartMode = "symbols" | "lines" | "shape" | "text";
 const SMART_MODES: string[] = ["symbols", "lines", "shape", "text"];
-const SMART_HINT: Record<SmartMode, string> = {
+const getSmartHint = (): Record<SmartMode, string> => ({
   symbols: tr("اضغط على رمز واحد (عمود، قاعدة، نقطة إنارة…) فيُعدّ كل رمز مطابق له في اللوحة"),
   lines: tr("اضغط على خط واحد فيُجمع طول كل الخطوط المرسومة بنفس اللون والنوع"),
   shape: tr("اضغط داخل شكل مغلق مرسوم (غرفة، بلاطة، تهشير) فتُحسب مساحته"),
   text: tr("اضغط على علامة مكتوبة (مثل C2 أو D1) فيُعدّ كل مكان كُتبت فيه في اللوحة"),
-};
+});
 /** What a smart tool found (stage fractions), waiting for the person to name and add it. */
 interface SmartResult {
   kind: SmartMode;
@@ -160,7 +160,7 @@ interface SmartResult {
 /** Short Arabic unit name for the scale chip (e.g. "مم"), marked when it was inferred rather than written in the file. */
 function dxfUnitShort(d: ParsedDxfResult): string {
   const u = d.unitInfo;
-  const name = u?.code === 4 ? td("مم") : u?.code === 5 ? td("سم") : u?.code === 6 ? td("م") : u?.code === 1 ? tr("بوصة") : u?.code === 2 ? tr("قدم") : tr("؟");
+  const name = u ? dxfUnitSymbol(u.code) : tr("؟");
   return u?.guessed ? tr("{0}، مستنتج", [name]) : name;
 }
 
@@ -169,43 +169,43 @@ const UNIT_FACTOR: Record<number, number> = { 4: 1000, 5: 100, 6: 1, 1: 39.3701,
 /** DXF unit code -> conversion factor from square metres to native drawing area unit. */
 const UNIT_AREA_FACTOR: Record<number, number> = { 4: 1000000, 5: 10000, 6: 1, 1: 1550.0031, 2: 10.7639 };
 /** DXF unit code -> Arabic unit label. */
-const UNIT_LABEL: Record<number, string> = { 4: td("مم"), 5: td("سم"), 6: td("م"), 1: tr("بوصة"), 2: tr("قدم") };
+const getUnitLabel = (): Record<number, string> => ({ 4: td("مم"), 5: td("سم"), 6: td("م"), 1: tr("بوصة"), 2: tr("قدم") });
 
 const STAGE_W = 1000;
 const STAGE_H = 700;
 
 /** Quick names for a measurement, with the BOQ section each one belongs to. */
-const QUICK: Record<"length" | "area" | "count" | "angle" | "radius", { name: string; category: string }[]> = {
+const getQuick = (): Record<"length" | "area" | "count" | "angle" | "radius", { name: string; category: string }[]> => ({
   length: [
     { name: tr("جدار بلوك"), category: tr("أعمال المباني والبلوك") },
-    { name: tr("ميدة خرسانية"), category: "أعمال خرسانية مسلحة وعادية" },
+    { name: tr("ميدة خرسانية"), category: tr("أعمال خرسانية مسلحة وعادية") },
     { name: tr("أنبوب صرف"), category: tr("أعمال التغذية والصرف الصحي") },
-    { name: tr("تمديد كهرباء"), category: "أعمال التمديدات الكهربائية والإنارة" },
+    { name: tr("تمديد كهرباء"), category: tr("أعمال التمديدات الكهربائية والإنارة") },
   ],
   area: [
     { name: tr("أرضية"), category: tr("أعمال الأرضيات والرخام والبورسلين") },
     { name: tr("لياسة"), category: tr("أعمال البياض والتشطيبات الداخلية") },
     { name: tr("دهان"), category: tr("أعمال الدهانات والديكورات") },
-    { name: tr("بلاطة سقف"), category: "أعمال خرسانية مسلحة وعادية" },
+    { name: tr("بلاطة سقف"), category: tr("أعمال خرسانية مسلحة وعادية") },
   ],
   count: [
     { name: tr("باب"), category: tr("أعمال الأبواب والشبابيك والألمنيوم") },
     { name: tr("نافذة"), category: tr("أعمال الأبواب والشبابيك والألمنيوم") },
-    { name: tr("نقطة إنارة"), category: "أعمال التمديدات الكهربائية والإنارة" },
-    { name: tr("عمود"), category: "أعمال خرسانية مسلحة وعادية" },
+    { name: tr("نقطة إنارة"), category: tr("أعمال التمديدات الكهربائية والإنارة") },
+    { name: tr("عمود"), category: tr("أعمال خرسانية مسلحة وعادية") },
   ],
   angle: [
     { name: tr("زاوية جدار"), category: tr("أعمال المباني والبلوك") },
-    { name: tr("ميل سقف"), category: "أعمال خرسانية مسلحة وعادية" },
+    { name: tr("ميل سقف"), category: tr("أعمال خرسانية مسلحة وعادية") },
     { name: tr("انحدار صرف"), category: tr("أعمال التغذية والصرف الصحي") },
-    { name: tr("زاوية تمديد"), category: "أعمال التمديدات الكهربائية والإنارة" },
+    { name: tr("زاوية تمديد"), category: tr("أعمال التمديدات الكهربائية والإنارة") },
   ],
   radius: [
     { name: tr("أنبوب صرف"), category: tr("أعمال التغذية والصرف الصحي") },
     { name: tr("قوس معماري"), category: tr("أعمال متنوعة أخرى") },
     { name: tr("عنصر دائري"), category: tr("أعمال متنوعة أخرى") },
   ],
-};
+});
 export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   sheet,
   onAddMeasurementPin,
@@ -230,6 +230,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   onSelectedPinChange,
   onSelectedEntityChange,
 }) => {
+  const RIBBONS = getRibbons();
+  const MARKUP_TOOLS = getMarkupTools();
+  const SNAP_NAME = getSnapName();
+  const SMART_HINT = getSmartHint();
+  const UNIT_LABEL = getUnitLabel();
+  const QUICK = getQuick();
   const containerRef = useRef<HTMLDivElement>(null);
   const dxfCanvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -1019,7 +1025,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
   const saveDraft = () => {
     if (!draft) return;
-    const name = draftName.trim() || tr("{0} مقاسة", [TYPE_LABEL[draft.type]]);
+    const name = draftName.trim() || tr("{0} مقاسة", [typeLabel(draft.type)]);
     const pin: MeasurementPin = {
       id: `pin-${Date.now()}`,
       sheetId: sheet.id,
@@ -1358,7 +1364,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         label: pin.label,
         value: pin.calculatedValue ?? 0,
         unit: pin.unit,
-        type: TYPE_LABEL[pin.type],
+        type: typeLabel(pin.type),
         color: pin.color || "#0d9488",
       });
     }
@@ -1721,7 +1727,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 onClick={(e) => { e.stopPropagation(); setToolMode("select"); setActivePoints([]); setSelectedPinId(pin.id === selectedPinId ? null : pin.id); }}
                 className={`absolute z-20 grid place-items-center rounded-full text-white shadow-lg ring-2 pointer-events-auto ${pin.id === selectedPinId ? "ring-teal-300 w-7 h-7" : "ring-white/80 w-5 h-5"}`}
                 style={{ left: q.x * STAGE_W, top: q.y * STAGE_H, transform: `translate(-50%, -50%) rotate(${-rot * 90}deg) scale(${1 / zoom})`, backgroundColor: pin.color || "#0d9488", minHeight: 0 }}
-                aria-label={pin.label}
+                aria-label={td(pin.label)}
               >
                 <MapPin className="w-3 h-3" />
               </button>
@@ -1961,29 +1967,33 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         )}
 
         {/* Bottom dock: what to do next, then the tools (always labelled, phone first) */}
-        <div className="absolute inset-x-0 bottom-0 md:inset-x-auto md:start-0 md:w-[440px] z-30 flex flex-col gap-2 p-2.5 pointer-events-none" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+        <div className="qto-measurement-dock absolute inset-x-0 bottom-0 md:inset-x-auto md:start-0 md:w-[440px] z-30 flex flex-col gap-2 p-2.5 pointer-events-none" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
           {(() => {
-            const card = "pointer-events-auto rounded-2xl border border-slate-200 p-3.5 shadow-xl text-start";
+            const card = "qto-measurement-card pointer-events-auto rounded-2xl border p-3.5 shadow-xl text-start";
             const pin = visiblePins.find((q) => q.id === selectedPinId);
             if (draft) {
               const quick = QUICK[draft.type];
               return (
                 <div className={card} style={{ background: "var(--surface)" }}>
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[13px] font-bold text-slate-500">{TYPE_LABEL[draft.type]}{draft.type !== "count" && scaleState === "none" ? tr(" (المقياس غير معاير: تقريبي)") : ""}</span>
-                    <span className="font-mono text-2xl font-extrabold text-slate-900">{valueToNative(draft.type, draft.value).toLocaleString("en-US")} <span className="text-sm text-slate-500">{nativeUnitLabel(draft.type)}</span></span>
+                    <span className="text-[13px] font-bold" style={{ color: "var(--text-muted)" }}>{typeLabel(draft.type)}{draft.type !== "count" && scaleState === "none" ? tr(" (المقياس غير معاير: تقريبي)") : ""}</span>
+                    <span className="font-mono text-2xl font-extrabold" style={{ color: "var(--text-primary)" }}>{valueToNative(draft.type, draft.value).toLocaleString("en-US")} <span className="text-sm" style={{ color: "var(--text-muted)" }}>{nativeUnitLabel(draft.type)}</span></span>
                   </div>
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
                     {quick.map((q) => (
                       <button key={q.name} onClick={() => { setDraftName(q.name); setDraftCat(q.category); }}
-                        className={`rounded-full border px-3 py-1.5 text-[13px] font-bold ${draftName === q.name ? "border-teal-600 bg-teal-50 text-teal-900" : "border-slate-300 text-slate-700"}`}>{q.name}</button>
+                        className="rounded-full border px-3 py-1.5 text-[13px] font-bold"
+                        style={draftName === q.name
+                          ? { borderColor: "var(--accent-primary)", background: "var(--accent-bg)", color: "var(--accent-primary)" }
+                          : { borderColor: "var(--border-subtle)", background: "var(--surface-elevated)", color: "var(--text-primary)" }}>{q.name}</button>
                     ))}
                   </div>
                   <input value={draftName} onChange={(e) => { setDraftName(e.target.value); setDraftCat(""); }} placeholder={tr("أو اكتب اسم البند")}
-                    className="mt-2.5 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-[15px]" style={{ background: "var(--surface)" }} />
+                    className="mt-2.5 w-full rounded-xl border px-3 py-2.5 text-[15px]"
+                    style={{ background: "var(--surface-elevated)", color: "var(--text-primary)", borderColor: "var(--border-subtle)" }} />
                   <div className="mt-2.5 grid grid-cols-[1fr_auto] gap-2">
                     <button onClick={saveDraft} className="qto-cta h-12 rounded-xl text-[15px] flex items-center justify-center gap-2"><PlusCircle className="w-5 h-5" /> {tr("إضافة للجدول")}</button>
-                    <button onClick={() => setDraft(null)} className="h-12 rounded-xl border border-slate-300 px-4 text-sm font-bold text-slate-700">{tr("رجوع")}</button>
+                    <button onClick={() => setDraft(null)} className="h-12 rounded-xl border px-4 text-sm font-bold" style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}>{tr("رجوع")}</button>
                   </div>
                 </div>
               );
@@ -1992,12 +2002,16 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               return (
                 <div className={card} style={{ background: "var(--surface)" }}>
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="font-extrabold text-slate-900 truncate">{pin.label}</span>
-                    <span className="font-mono text-lg font-extrabold text-slate-900">{pin.calculatedValue} <span className="text-sm text-slate-500">{td(pin.unit)}</span></span>
+                    <span className="font-extrabold truncate" style={{ color: "var(--text-primary)" }}>{td(pin.label)}</span>
+                    {pin.type === "point" && pin.coordinates ? (
+                      <span className="font-mono text-sm font-extrabold" dir="ltr" style={{ color: "var(--text-primary)" }}>X {pin.coordinates.x.toLocaleString("en-US", { maximumFractionDigits: 2 })} · Y {pin.coordinates.y.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>
+                    ) : (
+                      <span className="font-mono text-lg font-extrabold" style={{ color: "var(--text-primary)" }}>{pin.calculatedValue} <span className="text-sm" style={{ color: "var(--text-muted)" }}>{td(pin.unit)}</span></span>
+                    )}
                   </div>
                   <div className="mt-2.5 grid grid-cols-3 gap-2">
                     <button onClick={() => { onConvertPinToItem(pin); setSelectedPinId(null); }} className="qto-cta h-11 rounded-xl text-sm col-span-2">{tr("إضافة للجدول")}</button>
-                    <button onClick={() => { onRemoveMeasurementPin(pin.id); setSelectedPinId(null); }} className="h-11 rounded-xl border border-rose-300 text-sm font-bold text-rose-700">{tr("حذف")}</button>
+                    <button onClick={() => { onRemoveMeasurementPin(pin.id); setSelectedPinId(null); }} className="h-11 rounded-xl border text-sm font-bold" style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>{tr("حذف")}</button>
                   </div>
                 </div>
               );
@@ -2008,18 +2022,18 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 <div className={card} style={{ background: "var(--surface)" }}>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-[12px] font-bold text-slate-500">{tr("الطبقة")}</div>
-                      <div className="truncate font-extrabold text-slate-900" dir="ltr" style={{ textAlign: "right" }}>{picked.layer}</div>
+                      <div className="text-[12px] font-bold" style={{ color: "var(--text-muted)" }}>{tr("الطبقة")}</div>
+                      <div className="truncate font-extrabold" dir="ltr" style={{ textAlign: "right", color: "var(--text-primary)" }}>{picked.layer}</div>
                     </div>
                     <div className="text-end font-mono shrink-0">
-                      <div className="text-lg font-extrabold text-slate-900">{sq(picked.length)} <span className="text-xs text-slate-500">م</span></div>
-                      {picked.closed && <div className="text-sm font-bold text-slate-700">{sq(picked.area)} <span className="text-xs text-slate-500">م²</span></div>}
+                      <div className="text-lg font-extrabold" style={{ color: "var(--text-primary)" }}>{sq(picked.length)} <span className="text-xs" style={{ color: "var(--text-muted)" }}>{td("م")}</span></div>
+                      {picked.closed && <div className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>{sq(picked.area)} <span className="text-xs" style={{ color: "var(--text-muted)" }}>{td("م²")}</span></div>}
                     </div>
                   </div>
                   <div className="mt-2.5 grid grid-cols-3 gap-2">
-                    <button onClick={() => { isolateLayer(picked.layer); }} className="h-10 rounded-xl border border-slate-300 text-[13px] font-bold text-slate-700">{tr("عزل الطبقة")}</button>
-                    <button onClick={() => { toggleLayer(picked.layer); setPicked(null); }} className="h-10 rounded-xl border border-slate-300 text-[13px] font-bold text-slate-700">{tr("إخفاء الطبقة")}</button>
-                    <button onClick={() => setPicked(null)} className="h-10 rounded-xl border border-slate-300 text-[13px] font-bold text-slate-700">{tr("إغلاق")}</button>
+                    <button onClick={() => { isolateLayer(picked.layer); }} className="h-10 rounded-xl border text-[13px] font-bold" style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}>{tr("عزل الطبقة")}</button>
+                    <button onClick={() => { toggleLayer(picked.layer); setPicked(null); }} className="h-10 rounded-xl border text-[13px] font-bold" style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}>{tr("إخفاء الطبقة")}</button>
+                    <button onClick={() => setPicked(null)} className="h-10 rounded-xl border text-[13px] font-bold" style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}>{tr("إغلاق")}</button>
                   </div>
                 </div>
               );
@@ -2027,13 +2041,14 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             if (textDraft) {
               return (
                 <div className={card} style={{ background: "var(--surface)" }}>
-                  <div className="text-[13px] font-bold text-slate-600">{tr("نص التعليق")}</div>
+                  <div className="text-[13px] font-bold" style={{ color: "var(--text-muted)" }}>{tr("نص التعليق")}</div>
                   <input autoFocus value={textDraft.text} onChange={(e) => setTextDraft({ ...textDraft, text: e.target.value })}
                     onKeyDown={(e) => { if (e.key === "Enter" && textDraft.text.trim()) { saveMarkups([...markups, { id: `mk-${Date.now()}`, kind: "text", color: markupColor, points: [textDraft.p], text: textDraft.text.trim(), size: 16 / zoom }]); setTextDraft(null); } }}
-                    placeholder={tr("مثال: يراجع مع المصمم")} className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-[15px]" style={{ background: "var(--surface)" }} />
+                    placeholder={tr("مثال: يراجع مع المصمم")} className="mt-2 w-full rounded-xl border px-3 py-2.5 text-[15px]"
+                    style={{ background: "var(--surface-elevated)", color: "var(--text-primary)", borderColor: "var(--border-subtle)" }} />
                   <div className="mt-2.5 grid grid-cols-[1fr_auto] gap-2">
                     <button disabled={!textDraft.text.trim()} onClick={() => { saveMarkups([...markups, { id: `mk-${Date.now()}`, kind: "text", color: markupColor, points: [textDraft.p], text: textDraft.text.trim(), size: 16 / zoom }]); setTextDraft(null); }} className="qto-cta h-11 rounded-xl text-sm disabled:opacity-40">{tr("إضافة التعليق")}</button>
-                    <button onClick={() => setTextDraft(null)} className="h-11 rounded-xl border border-slate-300 px-4 text-sm font-bold text-slate-700">{tr("إلغاء")}</button>
+                    <button onClick={() => setTextDraft(null)} className="h-11 rounded-xl border px-4 text-sm font-bold" style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}>{tr("إلغاء")}</button>
                   </div>
                 </div>
               );
@@ -2051,7 +2066,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             if (toolMode === "calibrate") {
               return (
                 <div className={`${card} flex flex-col gap-2`} style={{ background: "var(--surface)" }}>
-                  <span className="flex-1 text-[13.5px] font-bold text-slate-800 leading-6">{activePoints.length === 0 ? tr("عاير المقياس: اضغط طرفي بُعد مكتوب على اللوحة (مثلاً 28.00 م)") : tr("الآن اضغط الطرف الثاني")}</span>
+                  <span className="flex-1 text-[13.5px] font-bold leading-6" style={{ color: "var(--text-primary)" }}>{activePoints.length === 0 ? tr("عاير المقياس: اضغط طرفي بُعد مكتوب على اللوحة (مثلاً 28.00 م)") : tr("الآن اضغط الطرف الثاني")}</span>
                   {scaleState === "auto" && autoMpp > 0 && (
                     <div className="flex items-center gap-2 border border-amber-100 bg-amber-50 rounded-xl p-2">
                       <span className="text-xs font-bold text-amber-800">{tr("مقياس مكتشف تلقائياً من الملف")}</span>
@@ -2061,7 +2076,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                       <button onClick={() => { setToolMode("select"); setActivePoints([]); onCalibrateSheet({ metersPerPixel: autoMpp, referenceMeters: autoMpp * STAGE_W, p1: { x: 0, y: 0 }, p2: { x: 1, y: 0 }, calibratedAt: new Date().toISOString() }, sheet.fileType === "pdf" ? pageNumber : undefined); }} className="h-8 rounded-lg border border-amber-300 px-2 text-xs font-bold text-amber-800 hover:bg-amber-100">{tr("استخدمه")}</button>
                     </div>
                   )}
-                  <button onClick={() => { setToolMode("select"); setActivePoints([]); }} className="h-10 rounded-xl border border-slate-300 px-3.5 text-sm font-bold text-slate-700">{tr("إلغاء")}</button>
+                  <button onClick={() => { setToolMode("select"); setActivePoints([]); }} className="h-10 rounded-xl border px-3.5 text-sm font-bold" style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}>{tr("إلغاء")}</button>
                 </div>
               );
             }
@@ -2072,12 +2087,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               return (
                 <div className={card} style={{ background: "var(--surface)" }}>
                   {!smart ? (
-                    <div className="text-[13.5px] font-bold text-slate-800 leading-6">{smartMsg || SMART_HINT[mode]}</div>
+                    <div className="text-[13.5px] font-bold leading-6" style={{ color: "var(--text-primary)" }}>{smartMsg || SMART_HINT[mode]}</div>
                   ) : (
                     <>
                       <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-[13px] font-bold text-slate-600">{smart.note}</span>
-                        <span className="font-mono text-2xl font-extrabold text-slate-900 shrink-0">{fmt2(valueToNative(smart.type, smart.value))} <span className="text-sm text-slate-500">{nativeUnitLabel(smart.type)}</span></span>
+                        <span className="text-[13px] font-bold" style={{ color: "var(--text-muted)" }}>{smart.note}</span>
+                        <span className="font-mono text-2xl font-extrabold shrink-0" style={{ color: "var(--text-primary)" }}>{fmt2(valueToNative(smart.type, smart.value))} <span className="text-sm" style={{ color: "var(--text-muted)" }}>{nativeUnitLabel(smart.type)}</span></span>
                       </div>
                       {(mode === "symbols" || mode === "lines") && (
                         <div className="mt-2.5 flex items-center gap-2 border-t border-border-subtle pt-2">
@@ -2121,15 +2136,15 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                         <button onClick={() => { setToolMode("calibrate"); setActivePoints([]); setSmart(null); }} className="mt-1 text-[12px] font-bold text-amber-800 underline">{tr("المقياس غير معاير: الرقم تقريبي، عايره أولاً")}</button>
                       )}
                       {mode === "lines" && (
-                        <label className="mt-2 flex items-center gap-2 text-[13px] font-bold text-slate-700">
+                        <label className="mt-2 flex items-center gap-2 text-[13px] font-bold" style={{ color: "var(--text-primary)" }}>
                           <input type="checkbox" checked={sameDir} onChange={(e) => { setSameDir(e.target.checked); if (lastTapRef.current) runSmart("lines", lastTapRef.current, e.target.checked, smartTol, refLength); }} className="h-4 w-4" />
                           {tr("نفس اتجاه الخط المضغوط فقط")}
                         </label>
                       )}
-                      <p className="mt-1.5 text-[12px] leading-5 text-slate-500">{tr("ما عُدّ أو قيس ملوّن على اللوحة؛ راجعه قبل الإضافة. اضغط شيئاً آخر لتغيير الاختيار.")}</p>
+                      <p className="mt-1.5 text-[12px] leading-5" style={{ color: "var(--text-muted)" }}>{tr("ما عُدّ أو قيس ملوّن على اللوحة؛ راجعه قبل الإضافة. اضغط شيئاً آخر لتغيير الاختيار.")}</p>
                       <div className="mt-2.5 grid grid-cols-[1fr_auto] gap-2">
                         <button onClick={addSmart} className="qto-cta h-11 rounded-xl text-sm flex items-center justify-center gap-2"><PlusCircle className="w-5 h-5" /> {tr("سمِّ البند وأضفه")}</button>
-                        <button onClick={() => setSmart(null)} className="h-11 rounded-xl border border-slate-300 px-4 text-sm font-bold text-slate-700">{tr("مسح")}</button>
+                        <button onClick={() => setSmart(null)} className="h-11 rounded-xl border px-4 text-sm font-bold" style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}>{tr("مسح")}</button>
                       </div>
                     </>
                   )}
@@ -2138,9 +2153,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             }
             const n = activePoints.length;
             return (
-              <div className={`${card} flex items-center gap-2`} style={{ background: "var(--surface)" }}>
+              <div className={`${card} flex flex-col items-stretch gap-2 sm:flex-row sm:items-center`} style={{ background: "var(--surface)" }}>
                 <div className="flex-1 min-w-0">
-                  <div className="text-[13px] font-bold text-slate-600 leading-5">
+                <div className="text-[13px] font-bold leading-5" style={{ color: "var(--text-primary)" }}>
                     {toolMode === "point"
                       ? tr("اضغط نقطة لعرض إحداثياتها وحفظها")
                       : n === 0
@@ -2153,13 +2168,15 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                       : (toolMode === "angle" || toolMode === "radius") && n < 3 ? tr("{0} نقطة من 3", [n])
                       : tr("{0} نقطة", [n])}
                   </div>
-                  {n >= minPoints && <div className="font-mono text-lg font-extrabold text-slate-900">{valueToNative(toolMode as "length" | "area" | "count" | "angle" | "radius", liveValue()).toLocaleString("en-US", { maximumFractionDigits: 2 })} <span className="text-xs text-slate-500">{nativeUnitLabel(toolMode as "length" | "area" | "count" | "angle" | "radius")}</span></div>}
+                  {n >= minPoints && <div className="font-mono text-xl font-extrabold" dir="ltr" style={{ color: "var(--text-primary)" }}>{valueToNative(toolMode as "length" | "area" | "count" | "angle" | "radius", liveValue()).toLocaleString("en-US", { maximumFractionDigits: 2 })} <span className="text-xs" style={{ color: "var(--text-muted)" }}>{nativeUnitLabel(toolMode as "length" | "area" | "count" | "angle" | "radius")}</span></div>}
                   {(toolMode !== "count" && toolMode !== "angle" && toolMode !== "point") && scaleState === "none" && (
                     <button onClick={() => { setToolMode("calibrate"); setActivePoints([]); }} className="text-[12px] font-bold text-amber-800 underline">{tr("المقياس غير معاير: عايره أولاً")}</button>
                   )}
                 </div>
-                {n > 0 && <button onClick={() => setActivePoints((p) => p.slice(0, -1))} aria-label={tr("تراجع")} className="grid h-11 w-11 place-items-center rounded-xl border border-slate-300 text-slate-700"><Undo2 className="w-5 h-5" /></button>}
-                {toolMode !== "point" && <button disabled={n < minPoints} onClick={finishMeasure} className="qto-cta h-11 rounded-xl px-4 text-sm disabled:opacity-40">{tr("إنهاء")}</button>}
+                <div className="flex shrink-0 items-center justify-end gap-2">
+                  {n > 0 && <button onClick={() => setActivePoints((p) => p.slice(0, -1))} aria-label={tr("تراجع")} className="grid h-11 w-11 place-items-center rounded-xl border" style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}><Undo2 className="w-5 h-5" /></button>}
+                  {toolMode !== "point" && <button disabled={n < minPoints} onClick={finishMeasure} className="qto-cta h-11 rounded-xl px-4 text-sm disabled:opacity-40">{tr("إنهاء")}</button>}
+                </div>
               </div>
             );
           })()}
@@ -2254,8 +2271,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               visiblePins.map((pin) => (
                 <div key={pin.id} className={`rounded-lg border p-2 ${pin.id === selectedPinId ? "border-teal-400 bg-teal-50" : "border-slate-200"}`} onClick={() => setSelectedPinId(pin.id === selectedPinId ? null : pin.id)}>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-slate-900 truncate">{pin.label}</span>
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded" style={{ backgroundColor: pin.color + "20", color: pin.color }}>{TYPE_LABEL[pin.type]}</span>
+                    <span className="font-bold text-slate-900 truncate">{td(pin.label)}</span>
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded" style={{ backgroundColor: pin.color + "20", color: pin.color }}>{typeLabel(pin.type)}</span>
                   </div>
                   <div className="mt-1 flex items-baseline justify-between gap-2">
                     {pin.type === "point" && pin.coordinates ? (
@@ -2316,7 +2333,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
       {/* Bottom Toolbar (main drawing/measurement/annotation/export ribbon) */}
       <div className="shrink-0 border-t border-border-subtle z-20" dir={dir()} style={{ background: "var(--surface-elevated)" }}>
-        <div className="flex items-center gap-1 border-b border-border-subtle bg-surface-panel px-1.5">
+        <div className="flex min-w-0 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-surface-panel px-1.5">
           <div className="flex shrink-0 items-end gap-0.5 pt-1" role="tablist" aria-label={tr("أشرطة الأدوات")}>
             {RIBBONS.map(([k, label]) => (
               <button key={k} role="tab" aria-selected={ribbon === k} aria-controls="viewer-ribbon-tools" onClick={() => setRibbon(k)}
@@ -2324,7 +2341,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               >{label}</button>
             ))}
           </div>
-          <div className="ms-auto flex min-w-0 items-center gap-1 py-1 text-xs">
+          <div className="ms-auto flex shrink-0 items-center gap-1 py-1 text-xs">
             {sheet.fileType === "pdf" && (sheet.pdfTotalPages || 0) > 1 && (
               <div className="flex shrink-0 items-center gap-1 rounded-lg border border-border-subtle px-1" aria-label={tr("التنقل بين صفحات PDF")}>
                 <button onClick={() => void changePdfPage(pageNumber - 1)} disabled={pageNumber <= 1 || isChangingPdfPage} className="grid h-7 w-7 place-items-center rounded-md text-text-muted hover:bg-surface-panel disabled:opacity-40" aria-label={tr("الصفحة السابقة")}><ChevronLeft className="w-4 h-4" /></button>
@@ -2449,8 +2466,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         {(hover || loupe)?.kind && <span className="shrink-0 font-sans font-bold text-green-600">{SNAP_NAME[(hover || loupe)!.kind!]}</span>}
         {showCommandLine && <span className="shrink-0 font-sans font-bold text-amber-600">{tr("أمر:")} <kbd className="text-[10px] px-1 py-0.5 rounded bg-amber-100">:</kbd></span>}
         <span className="shrink-0 font-mono text-text">{Math.round(zoom * 100)}%</span>
-        <span className="hidden sm:inline shrink-0 font-mono text-text-muted">{dxfSummary ? `unit: ${(dxfSummary.unitInfo?.name ?? "?") as string}` : scaleState === "none" ? "no scale" : `1 px = ${metersPerPixel.toPrecision(3)} m`}</span>
-        {sheet.dxfLayers && sheet.dxfLayers.length > 0 && <span className="hidden sm:inline shrink-0 font-mono text-text-muted">layers {sheet.dxfLayers.filter((l) => renderDxfLayerState[l.name] !== false).length}/{sheet.dxfLayers.length}</span>}
+        <span className="hidden sm:inline shrink-0 font-mono text-text-muted">{dxfSummary ? `${tr("الوحدة")}: ${dxfUnitShort(dxfSummary)}` : scaleState === "none" ? tr("المقياس غير معاير") : tr("1 بكسل = {0} م", [metersPerPixel.toPrecision(3)])}</span>
+        {sheet.dxfLayers && sheet.dxfLayers.length > 0 && <span className="hidden sm:inline shrink-0 font-mono text-text-muted">{tr("الطبقات ({0}/{1})", [sheet.dxfLayers.filter((l) => renderDxfLayerState[l.name] !== false).length, sheet.dxfLayers.length])}</span>}
         <span className="ml-auto shrink-0 font-sans font-bold text-text" dir={dir()}>{String(toolMode === "markup" ? tr("تعليق: {0}", [MARKUP_TOOLS.find((t) => t[0] === markupKind)?.[1] ?? ""]) : (({ select: tr("تصفح"), calibrate: tr("معايرة"), count: tr("عدّ"), length: tr("مسافة"), area: tr("مساحة"), angle: tr("زاوية"), radius: tr("نصف قطر"), point: tr("إحداثيات"), zoomWindow: tr("تكبير نافذة"), symbols: tr("عدّ المتشابه"), lines: tr("أطوال متشابهة"), shape: tr("مساحة شكل"), text: tr("عدّ نص") } as Record<string, string>)[toolMode] ?? ""))}</span>
       </div>
     </div>

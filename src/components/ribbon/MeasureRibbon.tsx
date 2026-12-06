@@ -1,6 +1,6 @@
 import React from "react";
 import { MousePointer, Ruler, Square, Hash, Triangle, Crosshair, Copy, Spline, Pentagon, Type, Magnet, CornerDownLeft } from "lucide-react";
-import { t as tr } from "../../i18n";
+import { t as tr, td } from "../../i18n";
 
 interface MeasureRibbonProps {
   toolMode: string;
@@ -104,7 +104,7 @@ export const MeasureRibbon: React.FC<MeasureRibbonProps> = ({
                   <div className="flex items-center gap-2 h-8 px-2">
                     <label className="text-xs font-bold text-text-muted">{tr("الطول المرجعي")}</label>
                     <input type="number" step="0.01" value={refLength} onChange={(e) => onRefLengthChange(e.target.value)} placeholder={tr("مثال: 5.0")} className="flex-1 h-8 rounded-lg border border-border-subtle px-2 text-sm text-text qto-input-surface" />
-                    <span className="text-xs font-bold text-text-muted w-[48px] text-right">م</span>
+                    <span className="text-xs font-bold text-text-muted w-[48px] text-right">{td("م")}</span>
                   </div>
                 )}
                 <button onClick={onCancelSmart} className="h-8 rounded-lg border border-amber-300 px-2 text-xs font-bold text-amber-800 hover:bg-amber-100">{tr("إلغاء")}</button>

@@ -1,9 +1,23 @@
-import * as e from "./i18n/en";
-const d: any = (e as any).en || (e as any).default || e || {};
-export const isEn = () => false;
-export const dir = () => "rtl";
-export const inLang = (lang: string) => lang === "ar";
-export const t = (k: string, p?: Record<string, any>) => { let s = String(d[k] ?? k); if (p) { for (const [pk, pv] of Object.entries(p)) s = s.replace(new RegExp(`\\{${pk}\\}`, "g"), String(pv)); } return s; };
-export const td = (ar: string, en?: string) => (isEn() && en ? en : ar);
+import {
+  applyLang,
+  dateLocale,
+  dir,
+  getLang,
+  inLang,
+  isEn,
+  setLang,
+  t as translate,
+  td as translateData,
+} from "../i18n";
+
+type Params = Record<string, string | number> | (string | number)[];
+
+export { applyLang, dateLocale, dir, getLang, inLang, isEn, setLang };
+
+export const t = (key: string, params?: Params) => translate(key, params);
 export const tr = t;
+export const td = (value: string | null | undefined, english?: string) =>
+  isEn() && english ? english : translateData(value);
+export const arNumLocale = () => "en-US";
+
 export default t;

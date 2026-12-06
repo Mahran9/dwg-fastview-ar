@@ -1,14 +1,52 @@
-// App language (Arabic, the default, or English).
+// App language (English by default, or Arabic).
 import { EN } from "./i18n/en";
+import type { ReviewStatus } from "./types";
 
 export type Lang = "ar" | "en";
 const KEY = "dwg-lang";
+export const LANGUAGE_CHANGE_EVENT = "dwg-language-change";
+
+const arabicByEnglish = new Map<string, string>();
+const ambiguousEnglish = new Set<string>();
+for (const [arabic, english] of Object.entries(EN)) {
+  if (ambiguousEnglish.has(english)) continue;
+  const previous = arabicByEnglish.get(english);
+  if (previous !== undefined && previous !== arabic) {
+    arabicByEnglish.delete(english);
+    ambiguousEnglish.add(english);
+  } else {
+    arabicByEnglish.set(english, arabic);
+  }
+}
+
+const ARABIC_UNITS_BY_ENGLISH: Record<string, string> = {
+  m: "م",
+  "m²": "م²",
+  "m³": "م³",
+  kg: "كجم",
+  ton: "طن",
+  pcs: "عدد",
+  count: "عدد",
+};
+
+const ARABIC_FILE_SIZE_UNITS: Record<string, string> = {
+  KB: "ك.ب",
+  MB: "م.ب",
+  GB: "ج.ب",
+  كيلوبايت: "ك.ب",
+  ميغابايت: "م.ب",
+  غيغابايت: "ج.ب",
+  "ك.ب": "ك.ب",
+  "م.ب": "م.ب",
+  "ج.ب": "ج.ب",
+};
 
 function readLang(): Lang {
   try {
     if (typeof window !== "undefined" && window.localStorage?.getItem(KEY) === "en") return "en";
+    if (typeof window !== "undefined" && window.localStorage?.getItem(KEY) === "ar") return "ar";
   } catch { /* private mode / node */ }
-  return "ar";
+  return "en";
 }
 
 let lang: Lang = readLang();
@@ -23,13 +61,20 @@ export function applyLang() {
   if (typeof document === "undefined") return;
   document.documentElement.setAttribute("lang", lang);
   document.documentElement.setAttribute("dir", dir());
+  document.title = lang === "en" ? "DWG FastView - Engineering Drawing Viewer" : "عارض المخططات الهندسية - DWG FastView";
+  document.querySelector<HTMLMetaElement>('meta[name="description"]')?.setAttribute(
+    "content",
+    lang === "en"
+      ? "Professional engineering drawing viewer and measurement tools for DWG, DXF and PDF files."
+      : "عارض ومقياس المخططات الهندسية (DWG/DXF/PDF) - واجهة عربية احترافية.",
+  );
 }
 
 export function setLang(l: Lang) {
-  try { localStorage.setItem(KEY, l); } catch { /* ignore */ }
+  try { if (typeof window !== "undefined") window.localStorage.setItem(KEY, l); } catch { /* private mode */ }
   lang = l;
   applyLang();
-  window.location.reload();
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(LANGUAGE_CHANGE_EVENT));
 }
 
 type Params = Record<string, string | number> | (string | number)[];
@@ -60,6 +105,19 @@ export function t(ar: string, params?: Params): string {
     if (en !== undefined) return fillEn(en, params);
   }
   return fill(ar, params);
+}
+
+const REVIEW_STATUS_TRANSLATION_KEYS: Record<ReviewStatus, string> = {
+  draft: "مسودة",
+  extracted: "مستخرج",
+  needs_review: "قيد المراجعة",
+  reviewed: "تمت مراجعته",
+  approved: "معتمد",
+  rejected: "مرفوض",
+};
+
+export function reviewStatusLabel(status: ReviewStatus): string {
+  return t(REVIEW_STATUS_TRANSLATION_KEYS[status]);
 }
 
 const AR_LETTER = /[ء-ي]/;
@@ -123,8 +181,12 @@ function enOf(value: string, depth = 0): string {
 
 export function td(value: string | undefined | null): string {
   if (value == null) return "";
-  if (lang !== "en") return value;
-  return enOf(value);
+  if (lang === "en") return enOf(value);
+  const fileSize = /^(\d+(?:\.\d+)?)\s+(KB|MB|GB|كيلوبايت|ميغابايت|غيغابايت|ك\.ب|م\.ب|ج\.ب)$/.exec(value);
+  if (fileSize) {
+    return `${fileSize[1]} ${ARABIC_FILE_SIZE_UNITS[fileSize[2]]}`;
+  }
+  return ARABIC_UNITS_BY_ENGLISH[value] ?? arabicByEnglish.get(value) ?? value;
 }
 
 export function inLang(docLang: Lang, value: string | undefined | null): string {
@@ -133,3 +195,4 @@ export function inLang(docLang: Lang, value: string | undefined | null): string 
 }
 
 export const dateLocale = () => (lang === "en" ? "en-GB" : "ar-SA-u-nu-latn");
+export const arNumLocale = () => "en-US";

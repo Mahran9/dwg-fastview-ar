@@ -16,7 +16,7 @@ import {
   Info,
   MessageSquare,
 } from "lucide-react";
-import { t as tr, dir, td } from "../i18n";
+import { t as tr, dir, td, getLang } from "../i18n";
 import type { BlueprintSheet, DrawingEntityProperties, MeasurementPin, TakeoffItem, DxfLayerInfo } from "../types";
 import {
   answerEngineeringQuestion,
@@ -70,10 +70,16 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
 }) => {
   const activeSheet = sheets.find((s) => s.id === activeSheetId);
   const isDark = dark;
+  const language = getLang();
   const [question, setQuestion] = useState("");
   const [chatMessages, setChatMessages] = useState<{ id: string; role: "assistant" | "user"; text: string }[]>([
     { id: "welcome", role: "assistant", text: tr("مرحباً، أراجع البيانات الفعلية للمخطط والقياسات وبنود الحصر. اسأل عن النواقص أو اطلب تدقيقاً.") },
   ]);
+  useEffect(() => {
+    setChatMessages((messages) => messages.map((message) => message.id === "welcome"
+      ? { ...message, text: tr("مرحباً، أراجع البيانات الفعلية للمخطط والقياسات وبنود الحصر. اسأل عن النواقص أو اطلب تدقيقاً.") }
+      : message));
+  }, [language]);
   const [modelStage, setModelStage] = useState<ModelStage>("checking");
   const [modelSupport, setModelSupport] = useState<AgentSupport | null>(null);
   const [modelProgress, setModelProgress] = useState({ fraction: 0, text: "" });
@@ -134,7 +140,7 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
     const parsed = activeSheet.dxfRawSummary as ParsedDxfResult;
     const quantities = extractEngineeringQuantitiesFromDxf(parsed);
     return { quantities, audit: auditExtraction(parsed, quantities) };
-  }, [activeSheet]);
+  }, [activeSheet, language]);
   const cadDrafts = useMemo(() => {
     if (!activeSheet || !dxfExtraction) return [];
     const existing = new Set(takeoffItems.map((item) => item.sourceDetails?.sourceKey).filter(Boolean));
@@ -149,7 +155,7 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
       severity: check.level === "error" ? "error" as const : check.level === "warn" ? "warning" as const : "info" as const,
       message: check.message,
     })) || []),
-  ], [assistantContext, dxfExtraction]);
+  ], [assistantContext, dxfExtraction, language]);
   const unlinkedPins = (activeSheet?.measurementPins || []).filter((pin) =>
     !pin.linkedItemId && !takeoffItems.some((item) => item.sourceDetails?.measurementPinId === pin.id)
   );
@@ -167,7 +173,7 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
       volume: groupByUnit(allMeasurements.filter((item) => item.dimensionType === "volume")),
       count: groupByUnit(allMeasurements.filter((item) => item.dimensionType === "count")),
     };
-  }, [allMeasurements]);
+  }, [allMeasurements, language]);
 
   const dxfStats = useMemo(() => {
     if (!dxfLayers.length) return null;
@@ -414,7 +420,7 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <StatCard icon={Ruler} label={tr("إجمالي أطوال الخطوط")} value={dxfStats.totalLineLength} unit={unit} color="#6366F1" />
                 <StatCard icon={Square} label={tr("إجمالي المساحات")} value={dxfStats.totalArea} unit={`${unit}²`} color="#4F46E5" />
-                <StatCard icon={Hash} label={tr("الأشكال المغلقة")} value={dxfStats.closedPolylines} unit="قطعة" color="#4338CA" highlight />
+                <StatCard icon={Hash} label={tr("الأشكال المغلقة")} value={dxfStats.closedPolylines} unit="عدد" color="#4338CA" highlight />
                 <StatCard icon={Ruler} label={tr("محيط الأشكال المغلقة")} value={dxfStats.closedPerimeter} unit={unit} color="#3730A3" />
               </div>
             </div>

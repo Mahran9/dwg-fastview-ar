@@ -17,15 +17,16 @@ import {
   AlertTriangle,
   Info,
   ExternalLink,
+  Globe,
 } from "lucide-react";
 import { BlueprintViewer } from "./components/BlueprintViewer";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { BOQAssistantPanel } from "./components/BOQAssistantPanel";
 import { TakeoffTable } from "./components/TakeoffTable";
 import { toggleTheme, effectiveTheme, initTheme } from "./theme";
-import { t as tr, getLang, setLang, dir, applyLang } from "./i18n";
+import { t as tr, td, getLang, setLang, dir, applyLang, dateLocale, LANGUAGE_CHANGE_EVENT } from "./i18n";
 import type { BlueprintSheet, DisciplineType, DrawingEntityProperties, MeasurementPin, SheetMarkup, TakeoffItem } from "./types";
-import { parseDxfContent } from "./utils/dxfParser";
+import { dxfUnitSymbol, parseDxfContent } from "./utils/dxfParser";
 import { decodeDxfBuffer, explainUnreadableDxf } from "./claude_merged/utils/dxfDecode";
 import { measurementPinToTakeoffItem } from "./utils/measurementToTakeoff";
 import { FileRibbon } from "./components/ribbon/FileRibbon";
@@ -229,12 +230,15 @@ type RibbonTab = "file" | "view";
 type SidebarPanel = "layers" | "measurements" | "notes" | "properties" | null;
 
 export default function App() {
+  const appShellRef = useRef<HTMLDivElement>(null);
+  const languageMenuRef = useRef<HTMLDivElement>(null);
   const sheetStateInputRef = useRef<HTMLInputElement>(null);
   const [sheets, setSheets] = useState<BlueprintSheet[]>([]);
   const [activeSheetId, setActiveSheetId] = useState<string>("");
   const [dragActive, setDragActive] = useState(false);
   const [dark, setDark] = useState(() => effectiveTheme() === "dark");
   const [langEn, setLangEn] = useState(getLang() === "en");
+  const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
   const [toast, setToast] = useState<{ msg: string; type: "info" | "success" | "error" } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 1440);
   const [activeNav, setActiveNav] = useState<NavSection>("home");
@@ -265,6 +269,45 @@ export default function App() {
   const activePageNumber = activeSheet?.pdfPageNumber || 1;
   const activePagePins = activeSheet?.measurementPins?.filter((pin) => (pin.pageNumber || 1) === activePageNumber) || [];
   const pinCount = activePagePins.length;
+
+  useEffect(() => {
+    const shell = appShellRef.current;
+    const topBar = shell?.querySelector<HTMLElement>(".top-bar");
+    const ribbon = shell?.querySelector<HTMLElement>(".ribbon-bar");
+    if (!shell || !topBar || !ribbon) return;
+    const updateChromeHeight = () => {
+      shell.style.setProperty("--chrome-height", `${topBar.getBoundingClientRect().height + ribbon.getBoundingClientRect().height}px`);
+    };
+    const observer = new ResizeObserver(updateChromeHeight);
+    observer.observe(topBar);
+    observer.observe(ribbon);
+    updateChromeHeight();
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!languageMenuOpen) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (event.target instanceof Node && !languageMenuRef.current?.contains(event.target)) {
+        setLanguageMenuOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setLanguageMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [languageMenuOpen]);
+
+  useEffect(() => {
+    const syncLanguage = () => setLangEn(getLang() === "en");
+    window.addEventListener(LANGUAGE_CHANGE_EVENT, syncLanguage);
+    return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, syncLanguage);
+  }, []);
 
   useEffect(() => {
     try { localStorage.setItem("qto-takeoff-items", JSON.stringify(takeoffItems)); } catch { /* private mode / quota */ }
@@ -322,7 +365,11 @@ export default function App() {
   };
 
   const handleThemeToggle = () => { toggleTheme(); setDark(effectiveTheme() === "dark"); };
-  const handleLangToggle = () => { const next = langEn ? "ar" : "en"; setLang(next); setLangEn(next !== "en"); };
+  const handleLanguageSelect = (next: "ar" | "en") => {
+    setLang(next);
+    setLangEn(next === "en");
+    setLanguageMenuOpen(false);
+  };
 
   const showToast = (msg: string, type: "info" | "success" | "error" = "info") => {
     setToast({ msg, type });
@@ -446,7 +493,7 @@ export default function App() {
       ...sheet,
       measurementPins: sheet.measurementPins.map((savedPin) => savedPin.id === pin.id ? { ...savedPin, linkedItemId: item.id } : savedPin),
     } : sheet));
-    showToast(tr("تم ربط القياس ببند حصر يحتاج إلى مراجعة وتسعير: {0}", [pin.label]), "success");
+    showToast(tr("تم ربط القياس ببند حصر يحتاج إلى مراجعة وتسعير: {0}", [td(pin.label)]), "success");
   };
 
   const handleUpdateTakeoffItem = (id: string, patch: Partial<TakeoffItem>) => {
@@ -714,12 +761,12 @@ export default function App() {
 
   const ribbonTabs: { id: RibbonTab; label: string }[] = [
     { id: "file", label: tr("ملف") },
-    { id: "view", label: tr("عرض") },
+    { id: "view", label: tr("عرض اللوحة") },
   ];
 
   return (
     <ErrorBoundary>
-      <div className={`app-shell ${sidebarCollapsed ? "nav-collapsed" : ""} ${activeSidebar ? "has-side-panel" : ""}`} dir={dir()} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
+      <div ref={appShellRef} className={`app-shell ${sidebarCollapsed ? "nav-collapsed" : ""} ${activeSidebar ? "has-side-panel" : ""}`} dir={dir()} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
         {/* Drag & Drop Overlay */}
         {dragActive && (
           <div className="drag-overlay" onClick={(e) => e.stopPropagation()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => e.preventDefault()}>
@@ -762,9 +809,46 @@ export default function App() {
             <button onClick={handleThemeToggle} aria-label={dark ? tr("الوضع النهاري") : tr("الوضع الليلي")} title={dark ? tr("الوضع النهاري") : tr("الوضع الليلي")} className="btn btn-icon">
               {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
-            <button onClick={handleLangToggle} aria-label={tr("تغيير اللغة")} title={tr("تغيير اللغة")} className="btn btn-icon">
-              {langEn ? <span className="text-xs font-bold" lang="ar">العربية</span> : <span className="text-xs font-bold" lang="en">EN</span>}
-            </button>
+            <div className="relative" ref={languageMenuRef}>
+              <button
+                type="button"
+                onClick={() => setLanguageMenuOpen((open) => !open)}
+                aria-label={tr("تغيير اللغة")}
+                aria-haspopup="menu"
+                aria-expanded={languageMenuOpen}
+                title={tr("تغيير اللغة")}
+                className="btn btn-icon"
+              >
+                <Globe className="h-4 w-4" aria-hidden="true" />
+              </button>
+              {languageMenuOpen && (
+                <div role="menu" aria-label={tr("اللغة")} className="absolute end-0 top-full z-[100] mt-2 min-w-40 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={langEn}
+                    onClick={() => handleLanguageSelect("en")}
+                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm ${langEn ? "bg-teal-50 font-bold text-teal-800" : "text-slate-700 hover:bg-slate-50"}`}
+                    dir="ltr"
+                  >
+                    <span>English</span>
+                    <span className="text-xs font-semibold">EN</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={!langEn}
+                    onClick={() => handleLanguageSelect("ar")}
+                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm ${!langEn ? "bg-teal-50 font-bold text-teal-800" : "text-slate-700 hover:bg-slate-50"}`}
+                    dir="rtl"
+                    lang="ar"
+                  >
+                    <span>العربية</span>
+                    <span className="text-xs font-semibold">AR</span>
+                  </button>
+                </div>
+              )}
+            </div>
             <button onClick={handleNewFile} className="btn btn-primary">
               <Plus className="w-4 h-4" /><span className="hidden sm:inline">{tr("فتح ملف")}</span>
             </button>
@@ -930,7 +1014,7 @@ export default function App() {
             <PropertiesSidebar
               entity={selectedEntity}
               onClose={() => setActiveSidebar(null)}
-              unit="م"
+              unit={td("م")}
               dark={dark}
             />
           )}
@@ -989,7 +1073,7 @@ export default function App() {
                           <div className="recent-icon"><FileText className="w-5 h-5" /></div>
                           <div className="recent-info">
                             <div className="recent-name">{sheet.title}</div>
-                            <div className="recent-meta">{sheet.fileSize} • {new Date(sheet.createdAt).toLocaleDateString(dir() === "rtl" ? "ar-SA" : "en-GB")}</div>
+                            <div className="recent-meta">{td(sheet.fileSize)} • {new Date(sheet.createdAt).toLocaleDateString(dateLocale())}</div>
                           </div>
                           <ExternalLink className="w-4 h-4 text-text-muted" />
                         </button>
@@ -1026,7 +1110,7 @@ export default function App() {
                         <div className="recent-icon"><FileText className="w-5 h-5" /></div>
                         <div className="recent-info">
                           <div className="recent-name">{sheet.title}</div>
-                          <div className="recent-meta">{sheet.fileSize} • {tr("القياسات")}: {sheet.measurementPins?.length || 0}</div>
+                          <div className="recent-meta">{td(sheet.fileSize)} • {tr("القياسات")}: <span dir="ltr">{sheet.measurementPins?.length || 0}</span></div>
                         </div>
                         <ExternalLink className="w-4 h-4 text-text-muted" />
                       </button>
@@ -1080,7 +1164,7 @@ export default function App() {
                 onConvertPinToItem={handleConvertPinToItem}
                 onAddTakeoffItems={handleAddTakeoffItems}
                 onClose={() => setActiveNav("viewer")}
-                unit={activeSheet?.dxfRawSummary?.unitInfo?.name || "وحدة الرسم"}
+                unit={dxfUnitSymbol(activeSheet?.dxfRawSummary?.unitInfo?.code ?? 0)}
                 selectedEntity={selectedEntity}
                 dark={dark}
               />

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { X, Plus, Trash2, Edit3, ChevronDown, MessageSquare } from "lucide-react";
-import { t as tr, dir } from "../../i18n";
+import { t as tr, dir, dateLocale } from "../../i18n";
 
 interface NoteItem {
   id: string;
@@ -95,7 +95,7 @@ export const NotesPanel: React.FC<NotesPanelProps> = ({
                   <div className="flex items-start gap-2">
                     <div className="flex-1 min-w-0">
                       <p className="text-sm text-text whitespace-pre-wrap">{note.text}</p>
-                      <p className="text-[10px] text-text-muted mt-1">{new Date(note.createdAt).toLocaleString(dir() === "rtl" ? "ar-SA" : "en-GB")}</p>
+                      <p className="text-[10px] text-text-muted mt-1">{new Date(note.createdAt).toLocaleString(dateLocale())}</p>
                     </div>
                     <div className="flex gap-1">
                       <button onClick={() => handleEdit(note)} className="h-7 w-7 rounded-lg hover:bg-surface-hover text-text-muted"><Edit3 className="w-3.5 h-3.5" /></button>

@@ -1,6 +1,6 @@
 import React from "react";
 import { FileSpreadsheet, Plus } from "lucide-react";
-import { t as tr, td, dir } from "../i18n";
+import { t as tr, td, dir, reviewStatusLabel } from "../i18n";
 import type { TakeoffItem } from "../types";
 
 interface TakeoffTableProps {
@@ -98,7 +98,7 @@ export const TakeoffTable: React.FC<TakeoffTableProps> = ({ items, mode, onOpenV
                     )}
                   </td>
                   <td className="px-3 py-3 font-mono font-bold text-text" dir="ltr">{formatNumber(item.totalPrice)}</td>
-                  <td className="px-3 py-3 text-text">{tr(item.reviewStatus || "draft")}</td>
+                  <td className="px-3 py-3 text-text">{reviewStatusLabel(item.reviewStatus || "draft")}</td>
                 </tr>
               ))}
             </tbody>

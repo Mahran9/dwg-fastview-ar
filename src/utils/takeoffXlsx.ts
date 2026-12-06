@@ -1,7 +1,7 @@
 import { buildXlsx, type CellInput, type CellStyle, type SheetSpec } from "../claude_merged/utils/xlsxWriter";
 import type { BlueprintSheet, TakeoffItem } from "../types";
 import type { EngineeringAuditFinding } from "../agents";
-import { t, dir, td } from "../i18n";
+import { t, dir, td, reviewStatusLabel } from "../i18n";
 
 const headerStyle: CellStyle = {
   bold: true,
@@ -49,7 +49,7 @@ export function downloadTakeoffXlsx(
       td(item.unit),
       { v: item.unitPrice, s: numberStyle },
       { v: item.totalPrice, f: `E${rowNumber}*G${rowNumber}`, s: numberStyle },
-      t(item.reviewStatus || "draft"),
+      reviewStatusLabel(item.reviewStatus || "draft"),
       item.sourceEvidence || item.sourceDetails?.layer || "",
     ]);
   });

@@ -1,6 +1,6 @@
 import React from "react";
 import { X, Copy, Layers, Ruler, Square, Minus, Hash, FileText } from "lucide-react";
-import { t as tr, dir } from "../../i18n";
+import { t as tr, td, dir } from "../../i18n";
 import type { DrawingEntityProperties } from "../../types";
 
 interface PropertiesSidebarProps {
@@ -38,8 +38,8 @@ export const PropertiesSidebar: React.FC<PropertiesSidebarProps> = ({ entity, on
     { label: tr("النوع"), value: entity.type, icon: <TypeIcon className="w-4 h-4" /> },
     { label: tr("الطبقة"), value: entity.layer, color: entity.color },
     { label: tr("اللون"), value: entity.color, isColor: true },
-    { label: tr("نوع الخط"), value: entity.lineType },
-    { label: tr("سماكة الخط"), value: entity.lineWeight },
+    { label: tr("نوع الخط"), value: td(entity.lineType) },
+    { label: tr("سماكة الخط"), value: td(entity.lineWeight) },
     ...(entity.length != null ? [{ label: tr("الطول"), value: `${formatNumber(entity.length)} ${unit}`, icon: <Ruler className="w-4 h-4" /> }] : []),
     ...(entity.area != null ? [{ label: tr("المساحة"), value: `${formatNumber(entity.area)} ${unit}²`, icon: <Square className="w-4 h-4" /> }] : []),
     ...(entity.closed != null ? [{ label: tr("مغلق"), value: entity.closed ? tr("نعم") : tr("لا") }] : []),

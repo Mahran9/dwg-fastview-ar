@@ -631,6 +631,17 @@ export interface DxfUnitInfo {
   guessed?: boolean;
 }
 
+export function dxfUnitSymbol(code: number): string {
+  switch (code) {
+    case 1: return tr("بوصة");
+    case 2: return tr("قدم");
+    case 4: return tr("مم");
+    case 5: return tr("سم");
+    case 6:
+    default: return tr("م");
+  }
+}
+
 export function detectDxfUnits(parsed: any): DxfUnitInfo {
   const code = Number(parsed?.header?.$INSUNITS ?? 0);
   switch (code) {
@@ -1305,7 +1316,7 @@ export function extractEngineeringQuantitiesFromDxf(
   const effectiveScale = typeof unitScaleFactor === "number" && unitScaleFactor > 0 ? unitScaleFactor : (parsedDxf.unitInfo?.toMeters ?? 1);
   const results: ExtractedCadQuantity[] = [];
   // Every quantity says which drawing unit it was converted from, so a wrong unit is visible on the line itself.
-  const unitNote = tr(" (وحدة الرسم: {0}، الطول × {1}، المساحة × {2}²)", [typeof unitScaleFactor === "number" && unitScaleFactor > 0 ? tr("معامل {0} م", [unitScaleFactor]) : parsedDxf.unitInfo?.name || tr("متر"), effectiveScale, effectiveScale]);
+  const unitNote = tr(" (وحدة الرسم: {0}، الطول × {1}، المساحة × {2}²)", [typeof unitScaleFactor === "number" && unitScaleFactor > 0 ? tr("معامل {0} م", [unitScaleFactor]) : dxfUnitSymbol(parsedDxf.unitInfo?.code ?? 0), effectiveScale, effectiveScale]);
 
   // Read only explicit thickness annotations from CAD text. Do not infer missing
   // dimensions from drawing appearance or use generic construction defaults.
@@ -1756,7 +1767,7 @@ export function auditExtraction(
 
   // --- units ---
   if (parsed.unitInfo?.guessed && !unitConfirmed) {
-    add("unit_guessed", "warn", tr("وحدة الرسم مُخمَّنة ({0}) ولم تُؤكَّد. خطأ الوحدة يضرب الكميات بعشرة أو ألف.", [parsed.unitInfo.name]));
+    add("unit_guessed", "warn", tr("وحدة الرسم مُخمَّنة ({0}) ولم تُؤكَّد. خطأ الوحدة يضرب الكميات بعشرة أو ألف.", [dxfUnitSymbol(parsed.unitInfo.code)]));
   }
   if (parsed.insunitsMissing) {
     add("insunits_missing", "info", tr("الملف لا يحدد وحدة الرسم ($INSUNITS غير موجود)."));

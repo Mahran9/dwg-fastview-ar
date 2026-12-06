@@ -71,7 +71,7 @@ export const ViewRibbon: React.FC<ViewRibbonProps> = ({
   );
 
   return (
-    <div className="flex items-stretch overflow-x-auto px-1 py-1" role="toolbar" aria-label={tr("عرض")}>
+    <div className="flex items-stretch overflow-x-auto px-1 py-1" role="toolbar" aria-label={tr("عرض اللوحة")}>
       {rbGroup(tr("تنقل"), (
         <>
           <button onClick={() => onPickTool("select")} className={rbBtn(toolMode === "select")}><Hand className="w-5 h-5" />{tr("تحريك")}</button>

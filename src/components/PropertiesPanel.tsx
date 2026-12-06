@@ -1,6 +1,6 @@
 import React from "react";
 import { X, Copy, FileText, Layers, Ruler, Square, Palette, Minus, Hash } from "lucide-react";
-import { t as tr, dir } from "../i18n";
+import { t as tr, td, dir } from "../i18n";
 import type { DrawingEntityProperties } from "../types";
 
 interface PropertiesPanelProps {
@@ -85,13 +85,13 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ entity, onClos
 
           <PropertyRow
             label={tr("نوع الخط")}
-            value={entity.lineType || tr("ByLayer")}
+            value={entity.lineType ? td(entity.lineType) : tr("حسب الطبقة")}
             icon={<Minus className="w-4 h-4" />}
           />
 
           <PropertyRow
             label={tr("سمك الخط")}
-            value={entity.lineWeight || tr("ByLayer")}
+            value={entity.lineWeight ? td(entity.lineWeight) : tr("حسب الطبقة")}
             icon={<Ruler className="w-4 h-4" />}
           />
 
@@ -120,7 +120,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ entity, onClos
           {entity.textHeight && (
             <PropertyRow
               label={tr("ارتفاع النص")}
-              value={`${formatNumber(entity.textHeight)} ${unit}`}
+              value={<span dir="ltr">{formatNumber(entity.textHeight)} {unit}</span>}
               icon={<Ruler className="w-4 h-4" />}
             />
           )}
@@ -128,7 +128,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ entity, onClos
           {entity.rotation !== undefined && (
             <PropertyRow
               label={tr("الدوران")}
-              value={`${formatNumber(entity.rotation, 1)}°`}
+              value={<span dir="ltr">{formatNumber(entity.rotation, 1)}°</span>}
               icon={<Ruler className="w-4 h-4" />}
             />
           )}
@@ -138,7 +138,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ entity, onClos
           {entity.length !== undefined && (
             <PropertyRow
               label={tr("الطول")}
-              value={`${formatNumber(entity.length)} ${unit}`}
+              value={<span dir="ltr">{formatNumber(entity.length)} {unit}</span>}
               icon={<Ruler className="w-4 h-4" />}
               highlight
             />
@@ -147,7 +147,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ entity, onClos
           {entity.area !== undefined && (
             <PropertyRow
               label={tr("المساحة")}
-              value={`${formatNumber(entity.area)} ${unit}²`}
+              value={<span dir="ltr">{formatNumber(entity.area)} {unit}²</span>}
               icon={<Square className="w-4 h-4" />}
               highlight
             />
@@ -164,7 +164,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ entity, onClos
           {entity.vertices !== undefined && (
             <PropertyRow
               label={tr("الرؤوس")}
-              value={entity.vertices.toString()}
+              value={<span dir="ltr">{entity.vertices.toString()}</span>}
               icon={<Hash className="w-4 h-4" />}
             />
           )}
@@ -173,13 +173,13 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ entity, onClos
             <div className="space-y-1 text-xs">
               <div className="font-medium text-text-muted">{tr("الحدود")}</div>
               <PropertyRow
-                label={tr("X min / max")}
-                value={`${formatNumber(entity.bounds.minX)} / ${formatNumber(entity.bounds.maxX)} ${unit}`}
+                label={tr("X: الحد الأدنى / الأقصى")}
+                value={<span dir="ltr">{formatNumber(entity.bounds.minX)} / {formatNumber(entity.bounds.maxX)} {unit}</span>}
                 icon={<Ruler className="w-4 h-4" />}
               />
               <PropertyRow
-                label={tr("Y min / max")}
-                value={`${formatNumber(entity.bounds.minY)} / ${formatNumber(entity.bounds.maxY)} ${unit}`}
+                label={tr("Y: الحد الأدنى / الأقصى")}
+                value={<span dir="ltr">{formatNumber(entity.bounds.minY)} / {formatNumber(entity.bounds.maxY)} {unit}</span>}
                 icon={<Ruler className="w-4 h-4" />}
               />
             </div>

@@ -10,17 +10,6 @@ interface StatisticsPanelProps {
   position?: "top-right" | "top-left" | "bottom-right" | "bottom-left";
 }
 
-const STAT_ITEMS: { key: keyof DxfStatistics; label: string; icon: React.ComponentType<{ className?: string }>; color: string }[] = [
-  { key: "lines", label: tr("خطوط"), icon: Minus, color: "#8AB4F8" },
-  { key: "polylines", label: tr("خطوط متعددة"), icon: Box, color: "#A8C7FA" },
-  { key: "circles", label: tr("دوائر"), icon: Circle, color: "#4ADE80" },
-  { key: "arcs", label: tr("أقواس"), icon: Circle, color: "#FBBF24" },
-  { key: "hatches", label: tr("تهشير"), icon: Hash, color: "#F87171" },
-  { key: "texts", label: tr("نصوص أحادية"), icon: Type, color: "#FB923C" },
-  { key: "mtexts", label: tr("نصوص متعددة"), icon: FileText, color: "#A78BFA" },
-  { key: "inserts", label: tr("بلوكات"), icon: Layers, color: "#22D3EE" },
-];
-
 export const StatisticsPanel: React.FC<StatisticsPanelProps> = ({
   stats,
   dark = false,
@@ -30,6 +19,16 @@ export const StatisticsPanel: React.FC<StatisticsPanelProps> = ({
   if (!stats) return null;
 
   const total = stats.totalEntities || Object.values(stats).reduce((a, b) => a + (typeof b === "number" ? b : 0), 0);
+  const statItems: { key: keyof DxfStatistics; label: string; icon: React.ComponentType<{ className?: string }>; color: string }[] = [
+    { key: "lines", label: tr("خطوط"), icon: Minus, color: "#8AB4F8" },
+    { key: "polylines", label: tr("خطوط متعددة"), icon: Box, color: "#A8C7FA" },
+    { key: "circles", label: tr("دوائر"), icon: Circle, color: "#4ADE80" },
+    { key: "arcs", label: tr("أقواس"), icon: Circle, color: "#FBBF24" },
+    { key: "hatches", label: tr("تهشير"), icon: Hash, color: "#F87171" },
+    { key: "texts", label: tr("نصوص أحادية"), icon: Type, color: "#FB923C" },
+    { key: "mtexts", label: tr("نصوص متعددة"), icon: FileText, color: "#A78BFA" },
+    { key: "inserts", label: tr("بلوكات"), icon: Layers, color: "#22D3EE" },
+  ];
 
   return (
     <div
@@ -68,7 +67,7 @@ export const StatisticsPanel: React.FC<StatisticsPanelProps> = ({
 
         <div className="p-3 space-y-2 max-h-[60vh] overflow-y-auto">
           <div className="grid grid-cols-2 gap-2">
-            {STAT_ITEMS.map((item) => {
+            {statItems.map((item) => {
               const count = stats[item.key] || 0;
               if (count === 0) return null;
               return (
@@ -84,7 +83,7 @@ export const StatisticsPanel: React.FC<StatisticsPanelProps> = ({
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-xs font-medium text-text-muted truncate">{item.label}</div>
-                    <div className="text-lg font-bold text-text font-mono">{count.toLocaleString()}</div>
+                    <div className="text-lg font-bold text-text font-mono">{count.toLocaleString("en-US")}</div>
                   </div>
                 </div>
               );
@@ -98,7 +97,7 @@ export const StatisticsPanel: React.FC<StatisticsPanelProps> = ({
                   <Layers className="w-5 h-5 text-amber-400" />
                   <div>
                     <div className="text-xs font-medium text-text-muted">{tr("الطبقات")}</div>
-                    <div className="text-lg font-bold text-text font-mono">{stats.layers.toLocaleString()}</div>
+                    <div className="text-lg font-bold text-text font-mono">{stats.layers.toLocaleString("en-US")}</div>
                   </div>
                 </div>
               )}
@@ -107,7 +106,7 @@ export const StatisticsPanel: React.FC<StatisticsPanelProps> = ({
                   <Box className="w-5 h-5 text-purple-400" />
                   <div>
                     <div className="text-xs font-medium text-text-muted">{tr("البلوكات")}</div>
-                    <div className="text-lg font-bold text-text font-mono">{stats.blocks.toLocaleString()}</div>
+                    <div className="text-lg font-bold text-text font-mono">{stats.blocks.toLocaleString("en-US")}</div>
                   </div>
                 </div>
               )}
@@ -128,7 +127,7 @@ export const StatisticsPanel: React.FC<StatisticsPanelProps> = ({
 
           <div className="pt-2 border-t border-border-subtle flex items-center justify-between">
             <div className="text-xs text-text-muted">{tr("إجمالي الكيانات")}</div>
-            <div className="text-lg font-bold text-text font-mono">{total.toLocaleString()}</div>
+            <div className="text-lg font-bold text-text font-mono">{total.toLocaleString("en-US")}</div>
           </div>
         </div>
       </div>

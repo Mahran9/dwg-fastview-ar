@@ -459,7 +459,7 @@ canvas, svg {
   border-bottom: 1px solid var(--border-subtle);
   backdrop-filter: blur(20px);
   position: relative;
-  z-index: 100;
+  z-index: 220;
 }
 
 /* Brand/Logo */

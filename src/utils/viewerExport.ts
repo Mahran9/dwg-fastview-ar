@@ -8,6 +8,19 @@ import { markupPath } from "./markups";
 
 const W = 1000, H = 700;
 
+function circleThrough(points: { x: number; y: number }[]) {
+  if (points.length < 3) return null;
+  const [a, b, d] = points;
+  const determinant = 2 * (a.x * (b.y - d.y) + b.x * (d.y - a.y) + d.x * (a.y - b.y));
+  if (Math.abs(determinant) < 1e-6) return null;
+  const aa = a.x * a.x + a.y * a.y;
+  const bb = b.x * b.x + b.y * b.y;
+  const dd = d.x * d.x + d.y * d.y;
+  const x = (aa * (b.y - d.y) + bb * (d.y - a.y) + dd * (a.y - b.y)) / determinant;
+  const y = (aa * (d.x - b.x) + bb * (a.x - d.x) + dd * (b.x - a.x)) / determinant;
+  return { x, y, radius: Math.hypot(x - a.x, y - a.y) };
+}
+
 export interface ExportInput {
   dark: boolean;
   dxf?: ParsedDxfResult;
@@ -59,14 +72,29 @@ export function renderSheetForExport(o: ExportInput): HTMLCanvasElement | null {
     const pts = pin.points.map(map);
     if (!pts.length) continue;
     ctx.strokeStyle = ctx.fillStyle = pin.color || "#0d9488";
+    if (pin.type === "point") {
+      ctx.beginPath();
+      ctx.arc(pts[0].x, pts[0].y, 4 * k, 0, Math.PI * 2);
+      ctx.fill();
+      const coordinates = pin.coordinates ? `X ${pin.coordinates.x} · Y ${pin.coordinates.y} ${pin.coordinates.unit}` : pin.label;
+      ctx.font = `bold ${Math.round(10 * k)}px sans-serif`;
+      ctx.fillText(coordinates, pts[0].x + 6 * k, pts[0].y - 6 * k);
+      continue;
+    }
     if (pin.type === "count") {
       for (const p of pts) { ctx.beginPath(); ctx.arc(p.x, p.y, 4 * k, 0, Math.PI * 2); ctx.fill(); }
       continue;
     }
     ctx.lineWidth = lw;
     ctx.beginPath();
-    pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-    if (pin.type === "area") { ctx.closePath(); ctx.globalAlpha = 0.2; ctx.fill(); ctx.globalAlpha = 1; }
+    if (pin.type === "radius") {
+      const circle = circleThrough(pts);
+      if (circle) ctx.arc(circle.x, circle.y, circle.radius, 0, Math.PI * 2);
+      else pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    } else {
+      pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      if (pin.type === "area") { ctx.closePath(); ctx.globalAlpha = 0.2; ctx.fill(); ctx.globalAlpha = 1; }
+    }
     ctx.stroke();
     const a = pts[0];
     ctx.font = `bold ${Math.round(12 * k)}px sans-serif`;

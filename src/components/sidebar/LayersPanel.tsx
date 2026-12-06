@@ -1,12 +1,14 @@
 import React from "react";
-import { X, Eye, EyeOff, Search, Layers } from "lucide-react";
+import { X, Eye, EyeOff, Search, Layers, Snowflake } from "lucide-react";
 import { t as tr, dir } from "../../i18n";
 import { getLayerColor } from "../../utils/dxfParser";
 
 interface LayersPanelProps {
   layers: { name: string; entityCount: number; color?: string }[];
   layerState: Record<string, boolean>;
+  frozenState: Record<string, boolean>;
   onToggleLayer: (name: string) => void;
+  onToggleFreeze: (name: string) => void;
   onIsolateLayer: (name: string) => void;
   onShowAll: () => void;
   onHideAll: () => void;
@@ -20,7 +22,9 @@ interface LayersPanelProps {
 export const LayersPanel: React.FC<LayersPanelProps> = ({
   layers,
   layerState,
+  frozenState,
   onToggleLayer,
+  onToggleFreeze,
   onIsolateLayer,
   onShowAll,
   onHideAll,
@@ -65,6 +69,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
         <div className="flex-1 min-h-0 overflow-y-auto space-y-1">
           {filteredLayers.map((l) => {
             const on = layerState[l.name] !== false;
+            const frozen = frozenState[l.name] === true;
             return (
               <div key={l.name} className="group flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-surface-hover">
                 <button onClick={() => onToggleLayer(l.name)} aria-label={on ? tr("إخفاء {0}", [l.name]) : tr("إظهار {0}", [l.name])} className="grid h-7 w-7 shrink-0 place-items-center rounded-md">
@@ -73,6 +78,9 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                 <span className="h-3 w-3 shrink-0 rounded-sm border border-border-subtle" style={{ backgroundColor: getLayerColor(l.name, layers, cadDark) }} />
                 <span className={`flex-1 truncate font-mono ${on ? "text-text" : "text-text-muted"}`} dir="ltr" style={{ textAlign: "right" }} title={l.name}>{l.name}</span>
                 <span className="font-mono text-[10px] text-text-muted">{l.entityCount}</span>
+                <button onClick={() => onToggleFreeze(l.name)} aria-label={frozen ? tr("إلغاء تجميد {0}", [l.name]) : tr("تجميد {0}", [l.name])} aria-pressed={frozen} className={`grid h-7 w-7 shrink-0 place-items-center rounded-md ${frozen ? "bg-sky-100 text-sky-700" : "text-text-muted hover:bg-surface-hover"}`} title={frozen ? tr("إلغاء التجميد") : tr("تجميد الطبقة")}>
+                  <Snowflake className="w-3.5 h-3.5" />
+                </button>
                 <button onClick={() => onIsolateLayer(l.name)} className="h-7 rounded-md px-1.5 text-[11px] font-bold text-teal-700 hover:bg-teal-50" title={tr("إظهار هذه الطبقة وحدها")}>{tr("عزل")}</button>
               </div>
             );

@@ -36,6 +36,8 @@ import {
   Eraser,
   ChevronUp,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ImageDown,
   RectangleHorizontal,
   Hand,
@@ -53,6 +55,9 @@ import {
   AlertTriangle,
   MapPin as MiniMapIcon,
   BarChart3,
+  Snowflake,
+  Download,
+  Upload,
 } from "lucide-react";
 import {
   BlueprintSheet,
@@ -91,7 +96,7 @@ interface BlueprintViewerProps {
   onAddMeasurementPin: (pin: MeasurementPin) => void;
   onRemoveMeasurementPin: (pinId: string) => void;
   onConvertPinToItem: (pin: MeasurementPin) => void;
-  onCalibrateSheet: (calibration: SheetCalibration) => void;
+  onCalibrateSheet: (calibration: SheetCalibration, pageNumber?: number) => void;
   onOpenVisualSearch?: () => void;
   onOpenExtractionModal?: () => void;
   highlightedTokens?: VisualSearchToken[];
@@ -101,19 +106,24 @@ interface BlueprintViewerProps {
   onCloseFocusedItem?: () => void;
   onUpdateFocusedItemStatus?: (item: TakeoffItem, status: ReviewStatus, reason?: string) => void;
   /** Saves the sheet's markups (clouds, arrows, notes…) drawn in the viewer. */
-  onSaveMarkups?: (markups: SheetMarkup[]) => void;
+  onSaveMarkups?: (markups: SheetMarkup[], pageNumber?: number) => void;
+  onPdfPageChange?: (pageNumber: number) => Promise<void | boolean>;
+  onExportSheetState?: () => void;
+  onImportSheetState?: () => void;
   takeoffItems?: TakeoffItem[];
   layerState?: Record<string, boolean>;
   onLayerStateChange?: (state: Record<string, boolean>) => void;
+  frozenLayerState?: Record<string, boolean>;
+  onFrozenLayerStateChange?: (state: Record<string, boolean>) => void;
   selectedPinId?: string | null;
   onSelectedPinChange?: (id: string | null) => void;
   onSelectedEntityChange?: (entity: DrawingEntityProperties | null) => void;
 }
 
-type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "zoomWindow" | "markup" | SmartMode;
+type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | SmartMode;
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
-const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle"];
+const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point"];
 type Ribbon = "view" | "measure" | "markup" | "export";
 const RIBBONS: [Ribbon, string][] = [["view", tr("عرض اللوحة")], ["measure", tr("قياس")], ["markup", tr("تعليق")], ["export", tr("تصدير")]];
 const MARKUP_TOOLS: [MarkupKind | "eraser", string, React.ComponentType<{ className?: string }>][] = [
@@ -165,7 +175,7 @@ const STAGE_W = 1000;
 const STAGE_H = 700;
 
 /** Quick names for a measurement, with the BOQ section each one belongs to. */
-const QUICK: Record<"length" | "area" | "count" | "angle", { name: string; category: string }[]> = {
+const QUICK: Record<"length" | "area" | "count" | "angle" | "radius", { name: string; category: string }[]> = {
   length: [
     { name: tr("جدار بلوك"), category: tr("أعمال المباني والبلوك") },
     { name: tr("ميدة خرسانية"), category: "أعمال خرسانية مسلحة وعادية" },
@@ -190,6 +200,11 @@ const QUICK: Record<"length" | "area" | "count" | "angle", { name: string; categ
     { name: tr("انحدار صرف"), category: tr("أعمال التغذية والصرف الصحي") },
     { name: tr("زاوية تمديد"), category: "أعمال التمديدات الكهربائية والإنارة" },
   ],
+  radius: [
+    { name: tr("أنبوب صرف"), category: tr("أعمال التغذية والصرف الصحي") },
+    { name: tr("قوس معماري"), category: tr("أعمال متنوعة أخرى") },
+    { name: tr("عنصر دائري"), category: tr("أعمال متنوعة أخرى") },
+  ],
 };
 export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   sheet,
@@ -203,9 +218,14 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   focusedItem = null,
   onCloseFocusedItem,
   onSaveMarkups,
+  onPdfPageChange,
+  onExportSheetState,
+  onImportSheetState,
   takeoffItems = [],
   layerState,
   onLayerStateChange,
+  frozenLayerState = {},
+  onFrozenLayerStateChange,
   selectedPinId: selectedPinIdProp,
   onSelectedPinChange,
   onSelectedEntityChange,
@@ -224,7 +244,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   // Aspect of the page image as drawn: tells a rotated page apart on sheets read before the rotation was kept.
   const [loadedImage, setLoadedImage] = useState<{ url?: string; aspect: number } | null>(null);
   const imageAspect = loadedImage && loadedImage.url === sheet.imageUrl ? loadedImage.aspect : undefined;
-  const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle"; value: number; unit: string; points: { x: number; y: number }[] } | null>(null);
+  const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle" | "radius"; value: number; unit: string; points: { x: number; y: number }[] } | null>(null);
   const [draftName, setDraftName] = useState("");
   const [draftCat, setDraftCat] = useState("");
   const [localSelectedPinId, setLocalSelectedPinId] = useState<string | null>(null);
@@ -241,10 +261,22 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     } catch { return {}; }
   });
   const dxfLayerState = layerState ?? localDxfLayerState;
+  const renderDxfLayerState = useMemo(() => {
+    const state = { ...dxfLayerState };
+    for (const [name, frozen] of Object.entries(frozenLayerState)) {
+      if (frozen) state[name] = false;
+    }
+    return state;
+  }, [dxfLayerState, frozenLayerState]);
   const updateDxfLayerState = (nextOrUpdater: Record<string, boolean> | ((current: Record<string, boolean>) => Record<string, boolean>)) => {
     const next = typeof nextOrUpdater === "function" ? nextOrUpdater(dxfLayerState) : nextOrUpdater;
     if (layerState === undefined) setLocalDxfLayerState(next);
     onLayerStateChange?.(next);
+  };
+  const updateFrozenLayerState = (name: string) => {
+    const next = { ...frozenLayerState, [name]: !frozenLayerState[name] };
+    if (!next[name]) delete next[name];
+    onFrozenLayerStateChange?.(next);
   };
   useEffect(() => {
     try { localStorage.setItem(`qto-layers-${sheet.id}`, JSON.stringify(dxfLayerState)); } catch { /* private mode */ }
@@ -336,15 +368,31 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   useEffect(() => { try { localStorage.setItem("qto-show-minimap", showMiniMap ? "1" : "0"); } catch { } }, [showMiniMap]);
   useEffect(() => { try { localStorage.setItem("qto-cmd-history", JSON.stringify(commandHistory.slice(-50))); } catch { } }, [commandHistory]);
 
-  const markups = sheet.markups || [];
-  const saveMarkups = (list: SheetMarkup[]) => onSaveMarkups?.(list);
+  const pageNumber = sheet.pdfPageNumber || 1;
+  const visiblePins = (sheet.measurementPins || []).filter((pin) => (pin.pageNumber || 1) === pageNumber);
+  const activeCalibration = sheet.fileType === "pdf"
+    ? sheet.calibrationByPage && Object.prototype.hasOwnProperty.call(sheet.calibrationByPage, String(pageNumber))
+      ? sheet.calibrationByPage[String(pageNumber)] || undefined
+      : pageNumber === 1 ? sheet.calibration : undefined
+    : sheet.calibration;
+  const markups = sheet.markupsByPage
+    ? sheet.markupsByPage[String(pageNumber)] || []
+    : pageNumber === 1 ? sheet.markups || [] : [];
+  const saveMarkups = (list: SheetMarkup[]) => onSaveMarkups?.(list, sheet.fileType === "pdf" ? pageNumber : undefined);
+  const [isChangingPdfPage, setIsChangingPdfPage] = useState(false);
+  const changePdfPage = async (nextPage: number) => {
+    if (!onPdfPageChange || isChangingPdfPage || nextPage < 1 || nextPage > (sheet.pdfTotalPages || 1)) return;
+    setIsChangingPdfPage(true);
+    try { await onPdfPageChange(nextPage); }
+    finally { setIsChangingPdfPage(false); }
+  };
 
   // Agent System - links AGENT_INSTRUCTIONS.md roles to runtime agents
   const agentContext: AgentContext = useMemo(() => ({
     sheet,
-    measurementPins: sheet.measurementPins || [],
+    measurementPins: visiblePins.filter((pin) => pin.type !== "point"),
     takeoffItems,
-    calibration: sheet.calibration,
+    calibration: activeCalibration,
     visualTokens: sheet.visualTokens || [],
     markups,
     layers: sheet.dxfLayers?.map((l) => l.name) || [],
@@ -390,7 +438,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (sheet.fileType !== "pdf" || !sheet.pdfPageNumber) { setGeom(null); return; }
     loadGeometry(pageGeometryKey(sheet.pdfPageNumber, sheet.pdfVector, sheet.visualTokens)).then((g) => { if (!off) setGeom(g); });
     return () => { off = true; };
-  }, [sheet.id]);
+  }, [sheet.id, sheet.pdfPageNumber, sheet.pdfVector, sheet.visualTokens]);
 
   // Save current zoom & pan whenever changed
   useEffect(() => {
@@ -429,14 +477,14 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   /** Convert a square-metres value into the drawing's native area unit. */
   const metresSqToNative = (m2: number) => m2 * (UNIT_AREA_FACTOR[drawingUnitCode() ?? 0] || 1);
   /** Convert a measurement value to native units (count is left as-is). */
-  const valueToNative = (type: "length" | "area" | "count" | "angle", value: number) => {
+  const valueToNative = (type: "length" | "area" | "count" | "angle" | "radius", value: number) => {
     if (type === "count") return value;
     if (type === "area") return metresSqToNative(value);
     if (type === "angle") return value; // Angle is in degrees, no conversion needed
     return metresToNative(value);
   };
   /** Native unit label for a measurement type. */
-  const nativeUnitLabel = (type: "length" | "area" | "count" | "angle") => {
+  const nativeUnitLabel = (type: "length" | "area" | "count" | "angle" | "radius") => {
     if (type === "count") return tr("عدد");
     if (type === "area") return tr("م²");
     if (type === "angle") return tr("°");
@@ -446,9 +494,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   // A DXF/DWG carries its lines, texts and blocks: the smart tools read them directly (hidden layers left out).
   const dxfTool = useMemo(() => {
     if (!dxfSummary) return null;
-    const hidden = new Set(Object.keys(dxfLayerState).filter((k) => dxfLayerState[k] === false));
+    const hidden = new Set(Object.keys(renderDxfLayerState).filter((k) => renderDxfLayerState[k] === false));
     return buildDxfToolData(dxfSummary as any, hidden);
-  }, [dxfSummary, dxfLayerState]);
+  }, [dxfSummary, renderDxfLayerState]);
   const dxfStats = useMemo(() => dxfTool ? computeDxfStatistics(dxfTool) : null, [dxfTool]);
   const toolGeom = dxfTool ? dxfTool.geom : geom;
   const autoMpp = (() => {
@@ -458,8 +506,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (!v || !den || !v.pageWidthPt || !v.pageHeightPt) return 0;
     return ptToMetres(1, den, v.userUnit || 1) / stagePxPerPt(v, STAGE_W, STAGE_H, imageAspect);
   })();
-  const metersPerPixel = sheet.calibration?.metersPerPixel ?? (autoMpp || 0.02);
-  const scaleState: "manual" | "auto" | "none" = sheet.calibration ? "manual" : autoMpp ? "auto" : "none";
+  const metersPerPixel = activeCalibration?.metersPerPixel ?? (autoMpp || 0.02);
+  const scaleState: "manual" | "auto" | "none" = activeCalibration ? "manual" : autoMpp ? "auto" : "none";
 
   // The stage is centred in the viewport; overlays live in a stage-sized layer at this offset.
   useEffect(() => {
@@ -489,15 +537,18 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       const w = Math.max(1, Math.round(size.w * dpr)), h = Math.max(1, Math.round(size.h * dpr));
       if (c.width !== w) c.width = w;
       if (c.height !== h) c.height = h;
-      renderDxfToCanvas(c, sheet.dxfRawSummary as ParsedDxfResult, dxfLayerState, focusedItem?.sourceDetails?.layer, {
+      renderDxfToCanvas(c, sheet.dxfRawSummary as ParsedDxfResult, renderDxfLayerState, focusedItem?.sourceDetails?.layer, {
         dark: cadDark,
         view: { stageW: STAGE_W, stageH: STAGE_H, zoom, panX: pan.x, panY: pan.y, stageOx, stageOy, dpr, rot },
       });
     });
     return () => cancelAnimationFrame(id);
-  }, [sheet, dxfView, dxfLayerState, focusedItem, zoom, pan, size, cadDark, stageOx, stageOy, rot]);
+  }, [sheet, dxfView, renderDxfLayerState, focusedItem, zoom, pan, size, cadDark, stageOx, stageOy, rot]);
 
-  const setAllLayers = (on: boolean) => updateDxfLayerState(Object.fromEntries((sheet.dxfLayers || []).map((l) => [l.name, on])));
+  const setAllLayers = (on: boolean) => {
+    updateDxfLayerState(Object.fromEntries((sheet.dxfLayers || []).map((l) => [l.name, on])));
+    if (on) onFrozenLayerStateChange?.({});
+  };
   const isolateLayer = (name: string) => updateDxfLayerState(Object.fromEntries((sheet.dxfLayers || []).map((l) => [l.name, l.name === name])));
 
   // Initialize layer visibility when DXF layers are loaded (all visible by default)
@@ -850,13 +901,29 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     return angle;
   };
 
+  const circleThroughThreePoints = (points: { x: number; y: number }[]) => {
+    if (points.length < 3) return null;
+    const [a, b, c] = points.slice(0, 3).map((p) => ({ x: p.x * STAGE_W, y: p.y * STAGE_H }));
+    const determinant = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+    if (Math.abs(determinant) < 1e-6) return null;
+    const aa = a.x * a.x + a.y * a.y;
+    const bb = b.x * b.x + b.y * b.y;
+    const cc = c.x * c.x + c.y * c.y;
+    const center = {
+      x: (aa * (b.y - c.y) + bb * (c.y - a.y) + cc * (a.y - b.y)) / determinant,
+      y: (aa * (c.x - b.x) + bb * (a.x - c.x) + cc * (b.x - a.x)) / determinant,
+    };
+    return { ...center, radius: Math.hypot(center.x - a.x, center.y - a.y) };
+  };
+
   /** Live value of the measurement being drawn. */
   const liveValue = () =>
     toolMode === "length" ? polyLengthM(activePoints) :
     toolMode === "area" ? polyAreaM2(activePoints) :
     toolMode === "angle" && activePoints.length >= 3 ? calculateAngle(activePoints[0], activePoints[1], activePoints[2]) :
+    toolMode === "radius" ? (circleThroughThreePoints(activePoints)?.radius || 0) * metersPerPixel :
     activePoints.length;
-  const minPoints = toolMode === "area" ? 3 : toolMode === "angle" ? 3 : toolMode === "length" ? 2 : 1;
+  const minPoints = toolMode === "area" || toolMode === "angle" || toolMode === "radius" ? 3 : toolMode === "length" ? 2 : 1;
 
   // Page image inside the 1000×700 stage (object-fit: contain): page fraction <-> stage fraction.
   const pageAspect = dxfTool ? STAGE_W / STAGE_H : imageAspect || (geom ? geom.vpW / geom.vpH : STAGE_W / STAGE_H);
@@ -939,9 +1006,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
 
   const finishMeasure = () => {
-    if ((toolMode !== "length" && toolMode !== "area" && toolMode !== "count" && toolMode !== "angle") || activePoints.length < minPoints) return;
+    if ((toolMode !== "length" && toolMode !== "area" && toolMode !== "count" && toolMode !== "angle" && toolMode !== "radius") || activePoints.length < minPoints) return;
+    if (toolMode === "radius" && !circleThroughThreePoints(activePoints)) {
+      setNote(tr("النقاط على استقامة واحدة؛ اختر ثلاث نقاط غير مستقيمة لقياس نصف القطر."));
+      return;
+    }
     const v = liveValue();
-    setDraft({ type: toolMode, value: Number(v.toFixed(2)), unit: nativeUnitLabel(toolMode as "length" | "area" | "count" | "angle"), points: activePoints });
+    setDraft({ type: toolMode, value: Number(v.toFixed(2)), unit: nativeUnitLabel(toolMode as "length" | "area" | "count" | "angle" | "radius"), points: activePoints });
     setDraftName("");
     setDraftCat("");
   };
@@ -958,6 +1029,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       points: draft.points,
       calculatedValue: valueToNative(draft.type, draft.value),
       unit: nativeUnitLabel(draft.type),
+      pageNumber: sheet.fileType === "pdf" ? pageNumber : undefined,
       category: draftCat || undefined,
     };
     onAddMeasurementPin(pin);
@@ -982,7 +1054,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       p1: pendingCalibPts[0],
       p2: pendingCalibPts[1],
       calibratedAt: new Date().toISOString(),
-    });
+    }, sheet.fileType === "pdf" ? pageNumber : undefined);
     setPendingCalibPts(null);
     setActivePoints([]);
     setToolMode("length");
@@ -1092,6 +1164,32 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const normX = Math.max(0, Math.min(1, p.x / STAGE_W));
     const normY = Math.max(0, Math.min(1, p.y / STAGE_H));
 
+    if (toolMode === "point") {
+      const pageX = Math.max(0, Math.min(1, (p.x - imgOx) / imgW));
+      const pageY = Math.max(0, Math.min(1, (p.y - imgOy) / imgH));
+      const coordinates = dxfTool
+        ? { ...dxfTool.toWorld(p.x, p.y), unit: UNIT_LABEL[drawingUnitCode() ?? 0] || td("وحدة الرسم") }
+        : sheet.fileType === "pdf" && sheet.pdfVector
+          ? { x: pageX * sheet.pdfVector.pageWidthPt, y: pageY * sheet.pdfVector.pageHeightPt, unit: "pt" }
+          : { x: pageX * imgW, y: pageY * imgH, unit: "px" };
+      onAddMeasurementPin({
+        id: `pin-${Date.now()}`,
+        sheetId: sheet.id,
+        type: "point",
+        label: tr("إحداثيات"),
+        color: "#2563eb",
+        points: [{ x: normX, y: normY }],
+        calculatedValue: 0,
+        unit: coordinates.unit,
+        coordinates,
+        pageNumber: sheet.fileType === "pdf" ? pageNumber : undefined,
+      });
+      setSelectedPinId(null);
+      setActivePoints([]);
+      setPreviewPt(null);
+      return;
+    }
+
     if (toolMode === "calibrate") {
       const nextPoints = [...activePoints, { x: normX, y: normY }];
       if (nextPoints.length === 2) {
@@ -1104,7 +1202,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
 
-    if (toolMode === "count" || toolMode === "length" || toolMode === "area" || toolMode === "angle") {
+    if (toolMode === "count" || toolMode === "length" || toolMode === "area" || toolMode === "angle" || toolMode === "radius") {
       setSelectedPinId(null);
       setActivePoints((prev) => [...prev, { x: normX, y: normY }]);
       setPreviewPt(null);
@@ -1233,10 +1331,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const c = renderSheetForExport({
       dark: how === "print" ? false : cadDark,
       dxf: dxfView ? (sheet.dxfRawSummary as ParsedDxfResult) : undefined,
-      layerState: dxfLayerState,
+      layerState: renderDxfLayerState,
       img: imgRef.current,
       imgBox: { ox: imgOx, oy: imgOy, w: imgW, h: imgH },
-      pins: sheet.measurementPins || [],
+      pins: visiblePins.filter((pin) => pin.type !== "point"),
       markups,
     });
     if (!c) { setNote(tr("هذه لوحة عرض تجريبي: ارفع ملفاً لتصديره")); return; }
@@ -1249,7 +1347,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
   // Generate quantities summary for export
   const getQuantitiesSummary = () => {
-    const pins = sheet.measurementPins || [];
+    const pins = visiblePins.filter((pin) => pin.type !== "point");
     const hasCalibration = scaleState !== "none";
     const itemsByCategory: Record<string, Array<{ label: string; value: number; unit: string; type: string; color: string }>> = {};
     
@@ -1260,7 +1358,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         label: pin.label,
         value: pin.calculatedValue ?? 0,
         unit: pin.unit,
-        type: TYPE_LABEL[pin.type as "length" | "area" | "count" | "angle"],
+        type: TYPE_LABEL[pin.type],
         color: pin.color || "#0d9488",
       });
     }
@@ -1453,14 +1551,22 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
           {/* Measurements: saved ones and the one being drawn */}
           <svg className="absolute inset-0 z-10 pointer-events-none" width={STAGE_W} height={STAGE_H} viewBox={`0 0 ${STAGE_W} ${STAGE_H}`}>
-            {sheet.measurementPins?.map((pin) => {
+            {visiblePins.map((pin) => {
               if (pin.type === "count") return null;
               if (pin.type === "angle" && pin.points.length < 3) return null;
               if ((pin.type === "length" || pin.type === "area") && pin.points.length < 2) return null;
+              if (pin.type === "radius" && pin.points.length < 3) return null;
               const pts = pin.points.map((q) => `${q.x * STAGE_W},${q.y * STAGE_H}`).join(" ");
               const on = pin.id === selectedPinId;
               return pin.type === "area"
                 ? <polygon key={pin.id} points={pts} fill={pin.color} fillOpacity={on ? 0.35 : 0.2} stroke={pin.color} strokeWidth={(on ? 4 : 2.5) / zoom} vectorEffect="non-scaling-stroke" />
+                : pin.type === "radius"
+                  ? (() => {
+                      const circle = circleThroughThreePoints(pin.points);
+                      return circle ? <circle key={pin.id} cx={circle.x} cy={circle.y} r={circle.radius} fill="none" stroke={pin.color} strokeWidth={(on ? 5 : 3.5) / zoom} vectorEffect="non-scaling-stroke" /> : null;
+                    })()
+                : pin.type === "point"
+                  ? <circle key={pin.id} cx={pin.points[0].x * STAGE_W} cy={pin.points[0].y * STAGE_H} r={(on ? 7 : 5) / zoom} fill={pin.color} stroke="white" strokeWidth={2 / zoom} vectorEffect="non-scaling-stroke" />
                 : pin.type === "angle"
                   ? <React.Fragment key={pin.id}>
                       <polyline points={pin.points.slice(0, 3).map((q) => `${q.x * STAGE_W},${q.y * STAGE_H}`).join(" ")} fill="none" stroke={pin.color} strokeWidth={(on ? 5 : 3.5) / zoom} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
@@ -1472,6 +1578,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               ? <polygon points={activePoints.map((q) => `${q.x * STAGE_W},${q.y * STAGE_H}`).join(" ")} fill="#14b8a6" fillOpacity={0.18} stroke="#0d9488" strokeWidth={(3) / zoom} strokeDasharray={`${8 / zoom} ${5 / zoom}`} vectorEffect="non-scaling-stroke" />
               : toolMode === "length"
                 ? <polyline points={activePoints.map((q) => `${q.x * STAGE_W},${q.y * STAGE_H}`).join(" ")} fill="none" stroke="#0d9488" strokeWidth={(3.5) / zoom} strokeDasharray={`${8 / zoom} ${5 / zoom}`} vectorEffect="non-scaling-stroke" />
+                : toolMode === "radius" && activePoints.length >= 3
+                  ? (() => {
+                      const circle = circleThroughThreePoints(activePoints);
+                      return circle ? <circle cx={circle.x} cy={circle.y} r={circle.radius} fill="none" stroke="#0d9488" strokeWidth={3 / zoom} strokeDasharray={`${8 / zoom} ${5 / zoom}`} vectorEffect="non-scaling-stroke" /> : null;
+                    })()
                 : toolMode === "angle" && activePoints.length >= 3
                   ? <>
                       <polyline points={activePoints.slice(0, 3).map((q) => `${q.x * STAGE_W},${q.y * STAGE_H}`).join(" ")} fill="none" stroke="#d97706" strokeWidth={(3.5) / zoom} strokeDasharray={`${8 / zoom} ${5 / zoom}`} vectorEffect="non-scaling-stroke" />
@@ -1553,7 +1664,14 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           {previewPt && toolMode !== "count" && activePoints.length > 0 && (
             <div className="absolute z-10 pointer-events-none" style={{ left: previewPt.x * STAGE_W, top: previewPt.y * STAGE_H, transform: `translate(-50%, -50%) rotate(${-rot * 90}deg) scale(${1 / zoom})` }}>
               <svg width={STAGE_W} height={STAGE_H} viewBox={`0 0 ${STAGE_W} ${STAGE_H}`} className="absolute inset-0 pointer-events-none">
-                {toolMode === "angle" && activePoints.length === 2
+                {toolMode === "radius" && activePoints.length === 2
+                  ? (() => {
+                      const circle = circleThroughThreePoints([...activePoints, previewPt]);
+                      return circle
+                        ? <circle cx={circle.x} cy={circle.y} r={circle.radius} fill="none" stroke="#0d9488" strokeWidth={2.5 / zoom} strokeDasharray={`${6 / zoom} ${4 / zoom}`} vectorEffect="non-scaling-stroke" />
+                        : <polyline points={[activePoints[activePoints.length - 1], previewPt].map((q) => `${q.x * STAGE_W},${q.y * STAGE_H}`).join(" ")} fill="none" stroke="#0d9488" strokeWidth={2.5 / zoom} strokeDasharray={`${6 / zoom} ${4 / zoom}`} vectorEffect="non-scaling-stroke" />;
+                    })()
+                  : toolMode === "angle" && activePoints.length === 2
                   ? <>
                       <polyline points={[
                         { x: activePoints[0].x * STAGE_W, y: activePoints[0].y * STAGE_H },
@@ -1568,25 +1686,35 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           )}
 
           {/* Value labels for saved measurement pins on canvas */}
-          {sheet.measurementPins?.map((pin) => {
+          {visiblePins.map((pin) => {
             if (!pin.points?.length) return null;
             if (pin.type === "angle" && pin.points.length < 3) return null;
+            if (pin.type === "point" && pin.coordinates) {
+              const labelPoint = pin.points[0];
+              return (
+                <div key={`val-${pin.id}`} className="absolute z-20 pointer-events-none" style={{ left: labelPoint.x * STAGE_W, top: (labelPoint.y * STAGE_H - 22), transform: `translate(-50%, 0) rotate(${-rot * 90}deg) scale(${1 / zoom})`, whiteSpace: "nowrap" }}>
+                  <div className="bg-surface/95 backdrop-blur border border-border-subtle rounded-lg px-1.5 py-0.5 shadow-sm text-[10px] font-bold text-text font-mono qto-nums" dir="ltr">
+                    X {pin.coordinates.x.toLocaleString("en-US", { maximumFractionDigits: 2 })} · Y {pin.coordinates.y.toLocaleString("en-US", { maximumFractionDigits: 2 })} {pin.coordinates.unit}
+                  </div>
+                </div>
+              );
+            }
             // For angle, show label at the vertex (second point), otherwise at first point
             const labelPoint = pin.type === "angle" ? pin.points[1] : pin.points[0];
             const val = pin.calculatedValue != null ? pin.calculatedValue.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "0";
             return (
               <div key={`val-${pin.id}`} className="absolute z-20 pointer-events-none" style={{ left: labelPoint.x * STAGE_W, top: (labelPoint.y * STAGE_H - 22), transform: `translate(-50%, 0) rotate(${-rot * 90}deg) scale(${1 / zoom})`, whiteSpace: "nowrap" }}>
                 <div className="bg-surface/95 backdrop-blur border border-border-subtle rounded-lg px-1.5 py-0.5 shadow-sm text-[10px] font-bold text-text font-mono qto-nums">
-                  {val} <span className="text-xs text-text-muted">{nativeUnitLabel(pin.type as "length" | "area" | "count" | "angle")}</span>
+                  {val} <span className="text-xs text-text-muted">{nativeUnitLabel(pin.type as "length" | "area" | "count" | "angle" | "radius")}</span>
                 </div>
               </div>
             );
           })}
 
-          {sheet.measurementPins?.map((pin) => {
+          {visiblePins.map((pin) => {
             if (!pin.points?.length) return null;
             // For angle, show all 3 points as clickable pins; for others, just the first point (or all for count)
-            const pts = pin.type === "count" ? pin.points : pin.type === "angle" ? pin.points.slice(0, 3) : [pin.points[0]];
+            const pts = pin.type === "count" ? pin.points : pin.type === "angle" || pin.type === "radius" ? pin.points.slice(0, 3) : [pin.points[0]];
             return pts.map((q, i) => (
               <button
                 key={`${pin.id}-${i}`}
@@ -1697,7 +1825,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             <div className="qto-panel rounded-xl p-5 max-w-2xl w-full max-h-[80vh] overflow-y-auto shadow-xl" style={{ background: "var(--surface)" }}>
               {(() => {
                 const summary = getQuantitiesSummary();
-                const pins = sheet.measurementPins || [];
+                const pins = visiblePins.filter((pin) => pin.type !== "point");
                 
                 if (!summary.hasCalibration) {
                   return (
@@ -1836,7 +1964,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         <div className="absolute inset-x-0 bottom-0 md:inset-x-auto md:start-0 md:w-[440px] z-30 flex flex-col gap-2 p-2.5 pointer-events-none" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
           {(() => {
             const card = "pointer-events-auto rounded-2xl border border-slate-200 p-3.5 shadow-xl text-start";
-            const pin = sheet.measurementPins?.find((q) => q.id === selectedPinId);
+            const pin = visiblePins.find((q) => q.id === selectedPinId);
             if (draft) {
               const quick = QUICK[draft.type];
               return (
@@ -1930,7 +2058,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                       <span className="flex-1 text-sm text-amber-700 truncate">
                         {dxfSummary ? tr("الوحدة: {0}", [dxfUnitShort(dxfSummary)]) : tr("المقياس 1:{0}", [Number((pdfScaleDenominator(sheet.pdfVector) || 0).toFixed(1))])}
                       </span>
-                      <button onClick={() => { setToolMode("select"); setActivePoints([]); onCalibrateSheet({ metersPerPixel: autoMpp, referenceMeters: autoMpp * STAGE_W, p1: { x: 0, y: 0 }, p2: { x: 1, y: 0 }, calibratedAt: new Date().toISOString() }); }} className="h-8 rounded-lg border border-amber-300 px-2 text-xs font-bold text-amber-800 hover:bg-amber-100">{tr("استخدمه")}</button>
+                      <button onClick={() => { setToolMode("select"); setActivePoints([]); onCalibrateSheet({ metersPerPixel: autoMpp, referenceMeters: autoMpp * STAGE_W, p1: { x: 0, y: 0 }, p2: { x: 1, y: 0 }, calibratedAt: new Date().toISOString() }, sheet.fileType === "pdf" ? pageNumber : undefined); }} className="h-8 rounded-lg border border-amber-300 px-2 text-xs font-bold text-amber-800 hover:bg-amber-100">{tr("استخدمه")}</button>
                     </div>
                   )}
                   <button onClick={() => { setToolMode("select"); setActivePoints([]); }} className="h-10 rounded-xl border border-slate-300 px-3.5 text-sm font-bold text-slate-700">{tr("إلغاء")}</button>
@@ -2013,22 +2141,25 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <div className={`${card} flex items-center gap-2`} style={{ background: "var(--surface)" }}>
                 <div className="flex-1 min-w-0">
                   <div className="text-[13px] font-bold text-slate-600 leading-5">
-                    {n === 0
+                    {toolMode === "point"
+                      ? tr("اضغط نقطة لعرض إحداثياتها وحفظها")
+                      : n === 0
                       ? toolMode === "length" ? tr("اضغط نقاط الخط على اللوحة (يمكن أن ينعطف)")
                       : toolMode === "area" ? tr("اضغط زوايا المساحة بالترتيب")
                       : toolMode === "angle" ? tr("اضغط 3 نقاط: البداية، الرأس، النهاية")
+                      : toolMode === "radius" ? tr("اضغط 3 نقاط على الدائرة أو القوس")
                       : tr("اضغط على كل عنصر لتعدّه")
                       : toolMode === "count" ? tr("{0} عنصر", [n])
-                      : toolMode === "angle" && n < 3 ? tr("{0} نقطة من 3", [n])
+                      : (toolMode === "angle" || toolMode === "radius") && n < 3 ? tr("{0} نقطة من 3", [n])
                       : tr("{0} نقطة", [n])}
                   </div>
-                  {n >= minPoints && <div className="font-mono text-lg font-extrabold text-slate-900">{valueToNative(toolMode as "length" | "area" | "count" | "angle", liveValue()).toLocaleString("en-US", { maximumFractionDigits: 2 })} <span className="text-xs text-slate-500">{nativeUnitLabel(toolMode as "length" | "area" | "count" | "angle")}</span></div>}
-                  {(toolMode !== "count" && toolMode !== "angle") && scaleState === "none" && (
+                  {n >= minPoints && <div className="font-mono text-lg font-extrabold text-slate-900">{valueToNative(toolMode as "length" | "area" | "count" | "angle" | "radius", liveValue()).toLocaleString("en-US", { maximumFractionDigits: 2 })} <span className="text-xs text-slate-500">{nativeUnitLabel(toolMode as "length" | "area" | "count" | "angle" | "radius")}</span></div>}
+                  {(toolMode !== "count" && toolMode !== "angle" && toolMode !== "point") && scaleState === "none" && (
                     <button onClick={() => { setToolMode("calibrate"); setActivePoints([]); }} className="text-[12px] font-bold text-amber-800 underline">{tr("المقياس غير معاير: عايره أولاً")}</button>
                   )}
                 </div>
                 {n > 0 && <button onClick={() => setActivePoints((p) => p.slice(0, -1))} aria-label={tr("تراجع")} className="grid h-11 w-11 place-items-center rounded-xl border border-slate-300 text-slate-700"><Undo2 className="w-5 h-5" /></button>}
-                <button disabled={n < minPoints} onClick={finishMeasure} className="qto-cta h-11 rounded-xl px-4 text-sm disabled:opacity-40">{tr("إنهاء")}</button>
+                {toolMode !== "point" && <button disabled={n < minPoints} onClick={finishMeasure} className="qto-cta h-11 rounded-xl px-4 text-sm disabled:opacity-40">{tr("إنهاء")}</button>}
               </div>
             );
           })()}
@@ -2038,7 +2169,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         {showLayersDropdown && sheet.dxfLayers && sheet.dxfLayers.length > 0 && (
           <div className="absolute top-2 bottom-2 end-2 z-40 w-[min(300px,calc(100%-16px))] flex flex-col rounded-2xl border border-slate-200 shadow-xl text-xs" style={{ background: "var(--surface)" }} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2.5">
-              <span className="text-[13px] font-extrabold text-slate-900">{tr("الطبقات ({0}/{1})", [sheet.dxfLayers.filter((l) => dxfLayerState[l.name] !== false).length, sheet.dxfLayers.length])}</span>
+              <span className="text-[13px] font-extrabold text-slate-900">{tr("الطبقات ({0}/{1})", [sheet.dxfLayers.filter((l) => renderDxfLayerState[l.name] !== false).length, sheet.dxfLayers.length])}</span>
               <button onClick={() => setShowLayersDropdown(false)} aria-label={tr("إغلاق")} className="grid h-8 w-8 place-items-center rounded-lg text-slate-600 hover:bg-slate-100"><X className="w-4 h-4" /></button>
             </div>
             <div className="flex items-center gap-1.5 px-2.5 pt-2.5">
@@ -2055,6 +2186,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             <div className="flex-1 min-h-0 overflow-y-auto px-1.5 pb-1.5">
               {sheet.dxfLayers.filter((l) => !layerQuery.trim() || l.name.toLowerCase().includes(layerQuery.trim().toLowerCase())).map((l) => {
                 const on = dxfLayerState[l.name] !== false;
+                const frozen = frozenLayerState[l.name] === true;
                 return (
                   <div key={l.name} className="group flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-slate-100">
                     <button onClick={() => toggleLayer(l.name)} aria-label={on ? tr("إخفاء {0}", [l.name]) : tr("إظهار {0}", [l.name])} className="grid h-7 w-7 shrink-0 place-items-center rounded-md">
@@ -2063,6 +2195,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                     <span className="h-3 w-3 shrink-0 rounded-sm border border-slate-300" style={{ backgroundColor: getLayerColor(l.name, sheet.dxfLayers || [], cadDark) }} />
                     <span className={`flex-1 truncate font-mono ${on ? "text-slate-800" : "text-slate-400"}`} dir="ltr" style={{ textAlign: "right" }} title={l.name}>{l.name}</span>
                     <span className="font-mono text-[10px] text-slate-400">{l.entityCount}</span>
+                    <button onClick={() => updateFrozenLayerState(l.name)} aria-label={frozen ? tr("إلغاء تجميد {0}", [l.name]) : tr("تجميد {0}", [l.name])} aria-pressed={frozen} className={`grid h-7 w-7 shrink-0 place-items-center rounded-md ${frozen ? "bg-sky-100 text-sky-700" : "text-slate-400 hover:bg-slate-100"}`} title={frozen ? tr("إلغاء التجميد") : tr("تجميد الطبقة")}><Snowflake className="w-3.5 h-3.5" /></button>
                     <button onClick={() => isolateLayer(l.name)} className="h-7 rounded-md px-1.5 text-[11px] font-bold text-teal-800 hover:bg-teal-50" title={tr("إظهار هذه الطبقة وحدها")}>{tr("عزل")}</button>
                   </div>
                 );
@@ -2097,14 +2230,14 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             color: "#14b8a6",
             lineType: "Continuous",
             lineWeight: "Default",
-            length: sheet.measurementPins?.find(p => p.id === selectedPinId)?.calculatedValue,
+            length: visiblePins.find(p => p.id === selectedPinId)?.calculatedValue,
             area: undefined,
             closed: false,
-            vertices: sheet.measurementPins?.find(p => p.id === selectedPinId)?.points.length,
+            vertices: visiblePins.find(p => p.id === selectedPinId)?.points.length,
             bounds: undefined,
           } : null)}
           onClose={() => setShowProperties(false)}
-          unit={picked ? "م" : sheet.measurementPins?.find((pin) => pin.id === selectedPinId)?.unit || "م"}
+          unit={picked ? "م" : visiblePins.find((pin) => pin.id === selectedPinId)?.unit || "م"}
           dark={cadDark}
         />
       )}
@@ -2113,20 +2246,26 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       {showMeasurements && (
         <div className="absolute top-0 bottom-0 end-0 z-30 w-[min(320px,calc(100%-16px))] flex flex-col rounded-tl-2xl border-l border-slate-200 shadow-xl" style={{ background: "var(--surface)" }} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2.5">
-            <span className="text-[13px] font-extrabold text-slate-900">{tr("القياسات ({0})", [sheet.measurementPins?.length || 0])}</span>
+            <span className="text-[13px] font-extrabold text-slate-900">{tr("القياسات ({0})", [visiblePins.length])}</span>
             <button onClick={() => setShowMeasurements(false)} aria-label={tr("إغلاق")} className="grid h-8 w-8 place-items-center rounded-lg text-slate-600 hover:bg-slate-100"><PanelClose className="w-4 h-4" /></button>
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-2">
-            {sheet.measurementPins?.length ? (
-              sheet.measurementPins?.map((pin) => (
+            {visiblePins.length ? (
+              visiblePins.map((pin) => (
                 <div key={pin.id} className={`rounded-lg border p-2 ${pin.id === selectedPinId ? "border-teal-400 bg-teal-50" : "border-slate-200"}`} onClick={() => setSelectedPinId(pin.id === selectedPinId ? null : pin.id)}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-slate-900 truncate">{pin.label}</span>
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded" style={{ backgroundColor: pin.color + "20", color: pin.color }}>{TYPE_LABEL[pin.type as "length" | "area" | "count" | "angle"]}</span>
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded" style={{ backgroundColor: pin.color + "20", color: pin.color }}>{TYPE_LABEL[pin.type]}</span>
                   </div>
                   <div className="mt-1 flex items-baseline justify-between gap-2">
-                    <span className="font-mono text-lg font-extrabold text-slate-900">{pin.calculatedValue?.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>
-                    <span className="text-xs text-slate-500">{pin.unit}</span>
+                    {pin.type === "point" && pin.coordinates ? (
+                      <span className="font-mono text-[12px] font-bold text-slate-900" dir="ltr">X {pin.coordinates.x.toLocaleString("en-US", { maximumFractionDigits: 2 })} · Y {pin.coordinates.y.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>
+                    ) : (
+                      <>
+                        <span className="font-mono text-lg font-extrabold text-slate-900">{pin.calculatedValue?.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>
+                        <span className="text-xs text-slate-500">{pin.unit}</span>
+                      </>
+                    )}
                   </div>
                   {pin.category && <div className="mt-1 text-[11px] text-slate-500 truncate">{pin.category}</div>}
                 </div>
@@ -2136,7 +2275,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             )}
           </div>
           <div className="border-t border-slate-200 px-3 py-2">
-            <button onClick={() => { if (window.confirm(tr("حذف كل القياسات ({0})؟", [sheet.measurementPins?.length || 0]))) { onRemoveMeasurementPin("__all__"); setSelectedPinId(null); } }} className="w-full h-9 rounded-xl border border-rose-300 text-sm font-bold text-rose-700" disabled={!sheet.measurementPins?.length}>{tr("حذف جميع القياسات")}</button>
+            <button onClick={() => { if (window.confirm(tr("حذف كل القياسات ({0})؟", [visiblePins.length]))) { onRemoveMeasurementPin("__all__"); setSelectedPinId(null); } }} className="w-full h-9 rounded-xl border border-rose-300 text-sm font-bold text-rose-700" disabled={!visiblePins.length}>{tr("حذف جميع القياسات")}</button>
           </div>
         </div>
       )}
@@ -2186,6 +2325,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             ))}
           </div>
           <div className="ms-auto flex min-w-0 items-center gap-1 py-1 text-xs">
+            {sheet.fileType === "pdf" && (sheet.pdfTotalPages || 0) > 1 && (
+              <div className="flex shrink-0 items-center gap-1 rounded-lg border border-border-subtle px-1" aria-label={tr("التنقل بين صفحات PDF")}>
+                <button onClick={() => void changePdfPage(pageNumber - 1)} disabled={pageNumber <= 1 || isChangingPdfPage} className="grid h-7 w-7 place-items-center rounded-md text-text-muted hover:bg-surface-panel disabled:opacity-40" aria-label={tr("الصفحة السابقة")}><ChevronLeft className="w-4 h-4" /></button>
+                <span className="min-w-[58px] text-center font-mono text-text" dir="ltr">{pageNumber} / {sheet.pdfTotalPages}</span>
+                <button onClick={() => void changePdfPage(pageNumber + 1)} disabled={pageNumber >= (sheet.pdfTotalPages || 1) || isChangingPdfPage} className="grid h-7 w-7 place-items-center rounded-md text-text-muted hover:bg-surface-panel disabled:opacity-40" aria-label={tr("الصفحة التالية")}><ChevronRight className="w-4 h-4" /></button>
+              </div>
+            )}
             <button
               onClick={() => { setRibbon("measure"); pickTool("calibrate"); }}
               className={`flex h-7 min-w-0 items-center gap-1.5 rounded-lg border px-2 text-[11.5px] font-bold ${scaleState === "none" ? "border-amber-500 text-amber-800" : "border-border-subtle text-text-muted"}`}
@@ -2231,6 +2377,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 ["length", tr("مسافة"), Ruler],
                 ["area", tr("مساحة"), Square],
                 ["angle", tr("زاوية"), Triangle],
+                ["radius", tr("نصف قطر"), Circle],
+                ["point", tr("إحداثيات"), MapPin],
                 ["count", tr("عدّ"), Hash],
                 ["calibrate", tr("معايرة"), Crosshair],
               ] as [ToolMode, string, React.ComponentType<{ className?: string }>][])).map(([mode, label, Icon]) => (
@@ -2275,6 +2423,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={() => void exportSheet("print")} className={rbBtn(false)}><Printer className="w-5 h-5" />{tr("طباعة")}</button>
               <button onClick={() => void exportSheet("share")} className={rbBtn(false)}><Share2 className="w-5 h-5" />{tr("مشاركة")}</button>
             </>, "out"),
+            rbGroup(tr("حالة القياسات والتعليقات"), <>
+              <button onClick={onExportSheetState} disabled={!onExportSheetState} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-5 h-5" />{tr("تصدير الحالة")}</button>
+              <button onClick={onImportSheetState} disabled={!onImportSheetState} className={`${rbBtn(false)} disabled:opacity-40`}><Upload className="w-5 h-5" />{tr("استيراد الحالة")}</button>
+            </>, "state"),
             rbGroup(tr("تصدير الكميات"), <>
               <button onClick={() => setShowExportQuantities(true)} className={rbBtn(false)}><FileText className="w-5 h-5" />{tr("تصدير الكميات من المخطط")}</button>
             </>, "qty"),
@@ -2298,8 +2450,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         {showCommandLine && <span className="shrink-0 font-sans font-bold text-amber-600">{tr("أمر:")} <kbd className="text-[10px] px-1 py-0.5 rounded bg-amber-100">:</kbd></span>}
         <span className="shrink-0 font-mono text-text">{Math.round(zoom * 100)}%</span>
         <span className="hidden sm:inline shrink-0 font-mono text-text-muted">{dxfSummary ? `unit: ${(dxfSummary.unitInfo?.name ?? "?") as string}` : scaleState === "none" ? "no scale" : `1 px = ${metersPerPixel.toPrecision(3)} m`}</span>
-        {sheet.dxfLayers && sheet.dxfLayers.length > 0 && <span className="hidden sm:inline shrink-0 font-mono text-text-muted">layers {sheet.dxfLayers.filter((l) => dxfLayerState[l.name] !== false).length}/{sheet.dxfLayers.length}</span>}
-        <span className="ml-auto shrink-0 font-sans font-bold text-text" dir={dir()}>{String(toolMode === "markup" ? tr("تعليق: {0}", [MARKUP_TOOLS.find((t) => t[0] === markupKind)?.[1] ?? ""]) : (({ select: tr("تصفح"), calibrate: tr("معايرة"), count: tr("عدّ"), length: tr("مسافة"), area: tr("مساحة"), angle: tr("زاوية"), zoomWindow: tr("تكبير نافذة"), symbols: tr("عدّ المتشابه"), lines: tr("أطوال متشابهة"), shape: tr("مساحة شكل"), text: tr("عدّ نص") } as Record<string, string>)[toolMode] ?? ""))}</span>
+        {sheet.dxfLayers && sheet.dxfLayers.length > 0 && <span className="hidden sm:inline shrink-0 font-mono text-text-muted">layers {sheet.dxfLayers.filter((l) => renderDxfLayerState[l.name] !== false).length}/{sheet.dxfLayers.length}</span>}
+        <span className="ml-auto shrink-0 font-sans font-bold text-text" dir={dir()}>{String(toolMode === "markup" ? tr("تعليق: {0}", [MARKUP_TOOLS.find((t) => t[0] === markupKind)?.[1] ?? ""]) : (({ select: tr("تصفح"), calibrate: tr("معايرة"), count: tr("عدّ"), length: tr("مسافة"), area: tr("مساحة"), angle: tr("زاوية"), radius: tr("نصف قطر"), point: tr("إحداثيات"), zoomWindow: tr("تكبير نافذة"), symbols: tr("عدّ المتشابه"), lines: tr("أطوال متشابهة"), shape: tr("مساحة شكل"), text: tr("عدّ نص") } as Record<string, string>)[toolMode] ?? ""))}</span>
       </div>
     </div>
   );

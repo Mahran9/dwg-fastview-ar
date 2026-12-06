@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Upload,
   Plus,
@@ -55,20 +55,151 @@ function loadLayerState(sheetId: string): Record<string, boolean> {
   }
 }
 
+interface PersistedSheetState {
+  measurementPins?: MeasurementPin[];
+  markups?: SheetMarkup[];
+  markupsByPage?: Record<string, SheetMarkup[]>;
+  calibration?: BlueprintSheet["calibration"];
+  calibrationByPage?: BlueprintSheet["calibrationByPage"];
+  pdfPageNumber?: number;
+  layerState?: Record<string, boolean>;
+  frozenLayerState?: Record<string, boolean>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isMeasurementPin(value: unknown): value is MeasurementPin {
+  if (!isRecord(value)) return false;
+  const isPoint = (point: unknown) => isRecord(point)
+    && typeof point.x === "number" && Number.isFinite(point.x)
+    && typeof point.y === "number" && Number.isFinite(point.y);
+  const validCoordinates = value.coordinates === undefined
+    || (isRecord(value.coordinates) && isPoint(value.coordinates) && typeof value.coordinates.unit === "string");
+  return typeof value.id === "string" && typeof value.sheetId === "string"
+    && ["count", "length", "area", "angle", "radius", "point"].includes(String(value.type))
+    && typeof value.label === "string" && typeof value.calculatedValue === "number"
+    && Number.isFinite(value.calculatedValue) && typeof value.color === "string"
+    && typeof value.unit === "string" && Array.isArray(value.points) && value.points.every(isPoint)
+    && validCoordinates;
+}
+
+function isMarkup(value: unknown): value is SheetMarkup {
+  if (!isRecord(value)) return false;
+  const validPoint = (point: unknown) => isRecord(point)
+    && typeof point.x === "number" && Number.isFinite(point.x)
+    && typeof point.y === "number" && Number.isFinite(point.y);
+  return typeof value.id === "string" && typeof value.color === "string"
+    && ["cloud", "rect", "line", "arrow", "ellipse", "pen", "text"].includes(String(value.kind))
+    && Array.isArray(value.points) && value.points.every(validPoint);
+}
+
+function isCalibration(value: unknown): value is NonNullable<BlueprintSheet["calibration"]> {
+  if (!isRecord(value)) return false;
+  const validPoint = (point: unknown) => isRecord(point)
+    && typeof point.x === "number" && Number.isFinite(point.x)
+    && typeof point.y === "number" && Number.isFinite(point.y);
+  return typeof value.metersPerPixel === "number" && Number.isFinite(value.metersPerPixel) && value.metersPerPixel > 0
+    && typeof value.referenceMeters === "number" && Number.isFinite(value.referenceMeters) && value.referenceMeters > 0
+    && validPoint(value.p1) && validPoint(value.p2) && typeof value.calibratedAt === "string";
+}
+
+function validateImportedSheetState(state: Record<string, unknown>): void {
+  if (!Array.isArray(state.measurementPins) || state.measurementPins.some((pin) => !isMeasurementPin(pin))) {
+    throw new Error(tr("قائمة القياسات في ملف الحالة غير صالحة."));
+  }
+  if (state.markups !== undefined && (!Array.isArray(state.markups) || state.markups.some((markup) => !isMarkup(markup)))) {
+    throw new Error(tr("قائمة التعليقات في ملف الحالة غير صالحة."));
+  }
+  if (state.markupsByPage !== undefined && (!isRecord(state.markupsByPage)
+    || Object.entries(state.markupsByPage).some(([page, markups]) => !/^[1-9]\d*$/.test(page)
+      || !Array.isArray(markups) || markups.some((markup) => !isMarkup(markup))))) {
+    throw new Error(tr("تعليقات صفحات PDF في ملف الحالة غير صالحة."));
+  }
+  if (state.calibration !== undefined && !isCalibration(state.calibration)) {
+    throw new Error(tr("بيانات معايرة المقياس في ملف الحالة غير صالحة."));
+  }
+  if (state.calibrationByPage !== undefined && (!isRecord(state.calibrationByPage)
+    || Object.entries(state.calibrationByPage).some(([page, calibration]) => !/^[1-9]\d*$/.test(page)
+      || (calibration !== null && !isCalibration(calibration))))) {
+    throw new Error(tr("معايرة صفحات PDF في ملف الحالة غير صالحة."));
+  }
+  if (state.pdfPageNumber !== undefined
+    && (typeof state.pdfPageNumber !== "number" || !Number.isInteger(state.pdfPageNumber) || state.pdfPageNumber < 1)) {
+    throw new Error(tr("رقم صفحة PDF في ملف الحالة غير صالح."));
+  }
+  if ((state.layerState !== undefined && !isLayerState(state.layerState))
+    || (state.frozenLayerState !== undefined && !isLayerState(state.frozenLayerState))) {
+    throw new Error(tr("بيانات الطبقات في ملف الحالة غير صالحة."));
+  }
+}
+
+function parsePersistedSheetState(parsed: unknown): PersistedSheetState | null {
+  if (!isRecord(parsed)) return null;
+  const state: PersistedSheetState = {};
+  if (Array.isArray(parsed.measurementPins)) state.measurementPins = parsed.measurementPins.filter(isMeasurementPin);
+  if (Array.isArray(parsed.markups)) state.markups = parsed.markups.filter(isMarkup);
+  if (isRecord(parsed.markupsByPage)) {
+    state.markupsByPage = Object.fromEntries(Object.entries(parsed.markupsByPage)
+      .filter((entry): entry is [string, unknown[]] => Array.isArray(entry[1]))
+      .map(([page, list]) => [page, list.filter(isMarkup)]));
+  }
+  if (typeof parsed.pdfPageNumber === "number" && Number.isInteger(parsed.pdfPageNumber) && parsed.pdfPageNumber > 0) {
+    state.pdfPageNumber = parsed.pdfPageNumber;
+  }
+  if (isLayerState(parsed.layerState)) state.layerState = parsed.layerState;
+  if (isLayerState(parsed.frozenLayerState)) state.frozenLayerState = parsed.frozenLayerState;
+  if (isRecord(parsed.calibrationByPage)) {
+    const calibrations: NonNullable<BlueprintSheet["calibrationByPage"]> = {};
+    for (const [page, calibration] of Object.entries(parsed.calibrationByPage)) {
+      if (calibration === null) calibrations[page] = null;
+      else if (isCalibration(calibration)) calibrations[page] = calibration;
+    }
+    state.calibrationByPage = calibrations;
+  }
+  if (isCalibration(parsed.calibration)) state.calibration = parsed.calibration;
+  return state;
+}
+
+function readPersistedSheetState(sourceKey?: string): PersistedSheetState | null {
+  if (!sourceKey) return null;
+  try {
+    const raw = localStorage.getItem(`qto-sheet-state-${sourceKey}`);
+    return raw ? parsePersistedSheetState(JSON.parse(raw)) : null;
+  } catch (error) {
+    console.error("Could not read persisted drawing state.", error);
+    return null;
+  }
+}
+
+function loadFrozenLayerState(sheetId: string): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(`qto-layers-frozen-${sheetId}`);
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    return isLayerState(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 const CALIB_STORAGE_KEY = "qto-calib-";
 
-const loadPersistedCalibration = (fileName: string): any | null => {
+const loadPersistedCalibration = (fileName: string, pageNumber = 1): any | null => {
   try {
-    const raw = localStorage.getItem(`${CALIB_STORAGE_KEY}${fileName}`);
+    const raw = localStorage.getItem(`${CALIB_STORAGE_KEY}${fileName}:page:${pageNumber}`)
+      || (pageNumber === 1 ? localStorage.getItem(`${CALIB_STORAGE_KEY}${fileName}`) : null);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 };
 
-const savePersistedCalibration = (fileName: string, calibration: any): void => {
+const savePersistedCalibration = (fileName: string, calibration: any, pageNumber = 1): void => {
   try {
-    localStorage.setItem(`${CALIB_STORAGE_KEY}${fileName}`, JSON.stringify(calibration));
+    const value = JSON.stringify(calibration);
+    localStorage.setItem(`${CALIB_STORAGE_KEY}${fileName}:page:${pageNumber}`, value);
+    if (pageNumber === 1) localStorage.setItem(`${CALIB_STORAGE_KEY}${fileName}`, value);
   } catch {
     /* private mode */
   }
@@ -78,6 +209,7 @@ function createBlankSheet(file: File, type: "pdf" | "dxf" | "image"): BlueprintS
   const id = newSheetId();
   return {
     id,
+    sourceKey: `${file.name}:${file.size}:${file.lastModified}`,
     code: `S-${(Date.now() % 10000).toString().padStart(4, "0")}`,
     title: file.name,
     discipline: tr("معماري") as DisciplineType,
@@ -97,6 +229,7 @@ type RibbonTab = "file" | "view";
 type SidebarPanel = "layers" | "measurements" | "notes" | "properties" | null;
 
 export default function App() {
+  const sheetStateInputRef = useRef<HTMLInputElement>(null);
   const [sheets, setSheets] = useState<BlueprintSheet[]>([]);
   const [activeSheetId, setActiveSheetId] = useState<string>("");
   const [dragActive, setDragActive] = useState(false);
@@ -119,17 +252,41 @@ export default function App() {
   const [selectedEntity, setSelectedEntity] = useState<DrawingEntityProperties | null>(null);
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
   const [layerStatesBySheet, setLayerStatesBySheet] = useState<Record<string, Record<string, boolean>>>({});
+  const [frozenLayerStatesBySheet, setFrozenLayerStatesBySheet] = useState<Record<string, Record<string, boolean>>>({});
 
   const activeSheet = sheets.find((s) => s.id === activeSheetId) || sheets[0];
   const activeLayerState = activeSheet
     ? layerStatesBySheet[activeSheet.id] ?? loadLayerState(activeSheet.id)
     : {};
+  const activeFrozenLayerState = activeSheet
+    ? frozenLayerStatesBySheet[activeSheet.id] ?? loadFrozenLayerState(activeSheet.id)
+    : {};
   const sheetCount = sheets.length;
-  const pinCount = activeSheet?.measurementPins?.length || 0;
+  const activePageNumber = activeSheet?.pdfPageNumber || 1;
+  const activePagePins = activeSheet?.measurementPins?.filter((pin) => (pin.pageNumber || 1) === activePageNumber) || [];
+  const pinCount = activePagePins.length;
 
   useEffect(() => {
     try { localStorage.setItem("qto-takeoff-items", JSON.stringify(takeoffItems)); } catch { /* private mode / quota */ }
   }, [takeoffItems]);
+
+  useEffect(() => {
+    for (const sheet of sheets) {
+      const sourceKey = sheet.sourceKey || `id:${sheet.id}`;
+      const state: PersistedSheetState = {
+        measurementPins: sheet.measurementPins || [],
+        markups: sheet.markups || [],
+        markupsByPage: sheet.markupsByPage,
+        calibration: sheet.calibration,
+        calibrationByPage: sheet.calibrationByPage,
+        ...(sheet.fileType === "pdf" ? { pdfPageNumber: sheet.pdfPageNumber || 1 } : {}),
+        layerState: layerStatesBySheet[sheet.id] ?? loadLayerState(sheet.id),
+        frozenLayerState: frozenLayerStatesBySheet[sheet.id] ?? loadFrozenLayerState(sheet.id),
+      };
+      try { localStorage.setItem(`qto-sheet-state-${sourceKey}`, JSON.stringify(state)); }
+      catch (error) { console.error(`Could not persist drawing state for "${sheet.fileName}".`, error); }
+    }
+  }, [sheets, layerStatesBySheet, frozenLayerStatesBySheet]);
 
   useEffect(() => {
     setSelectedEntity(null);
@@ -183,12 +340,20 @@ export default function App() {
       return;
     }
     const sheet = createBlankSheet(file, type);
+    const persistedState = readPersistedSheetState(sheet.sourceKey);
+    if (persistedState) {
+      sheet.measurementPins = persistedState.measurementPins || [];
+      sheet.markups = persistedState.markups || [];
+      sheet.markupsByPage = persistedState.markupsByPage;
+      sheet.calibration = persistedState.calibration;
+      sheet.calibrationByPage = persistedState.calibrationByPage;
+    }
     showToast(tr("جارٍ قراءة الملف…"), "info");
     try {
       const arrayBuffer = await file.arrayBuffer();
       if (type === "pdf") {
         const { renderPdfPage } = await import("./utils/pdfProcessor");
-        const rendered = await renderPdfPage(arrayBuffer, 1, 2);
+        const rendered = await renderPdfPage(arrayBuffer, persistedState?.pdfPageNumber || 1, 2);
         sheet.imageUrl = rendered.dataUrl;
         sheet.pdfPageNumber = rendered.pageNumber;
         sheet.pdfTotalPages = rendered.totalPages;
@@ -222,6 +387,14 @@ export default function App() {
       }
       (sheet as any)._fileBuffer = arrayBuffer;
       (sheet as any)._file = file;
+      if (persistedState?.layerState) {
+        setLayerStatesBySheet((previous) => ({ ...previous, [sheet.id]: persistedState.layerState! }));
+        try { localStorage.setItem(`qto-layers-${sheet.id}`, JSON.stringify(persistedState.layerState)); } catch { /* private mode / quota */ }
+      }
+      if (persistedState?.frozenLayerState) {
+        setFrozenLayerStatesBySheet((previous) => ({ ...previous, [sheet.id]: persistedState.frozenLayerState! }));
+        try { localStorage.setItem(`qto-layers-frozen-${sheet.id}`, JSON.stringify(persistedState.frozenLayerState)); } catch { /* private mode / quota */ }
+      }
       setSheets((prev) => [...prev, sheet]);
       setActiveSheetId(sheet.id);
       setActiveNav("viewer");
@@ -241,19 +414,22 @@ export default function App() {
 
   const handleAddMeasurementPin = (pin: MeasurementPin) => {
     setSheets(prev => prev.map(s => s.id === pin.sheetId ? { ...s, measurementPins: [...(s.measurementPins || []), pin] } : s));
-    showToast(tr("تمت إضافة القياس"), "success");
+    showToast(pin.type === "point" ? tr("تم حفظ الإحداثيات") : tr("تمت إضافة القياس"), "success");
   };
 
   const handleRemoveMeasurementPin = (pinId: string) => {
     if (!activeSheet) return;
     setSheets(prev => prev.map(s => s.id === activeSheet!.id ? {
       ...s,
-      measurementPins: pinId === "__all__" ? [] : (s.measurementPins || []).filter(p => p.id !== pinId),
+      measurementPins: pinId === "__all__"
+        ? (s.measurementPins || []).filter((pin) => (pin.pageNumber || 1) !== (s.pdfPageNumber || 1))
+        : (s.measurementPins || []).filter(p => p.id !== pinId),
     } : s));
     if (pinId === "__all__" || pinId === selectedPinId) setSelectedPinId(null);
   };
 
   const handleConvertPinToItem = (pin: MeasurementPin) => {
+    if (pin.type === "point") return;
     const existing = takeoffItems.find((item) => item.sourceDetails?.measurementPinId === pin.id);
     if (existing) {
       setSheets((previous) => previous.map((sheet) => sheet.id === pin.sheetId ? {
@@ -301,17 +477,161 @@ export default function App() {
     try { localStorage.setItem(`qto-layers-${activeSheet.id}`, JSON.stringify(next)); } catch { /* private mode / quota */ }
   };
 
-  const handleCalibrateSheet = (calibration: any) => {
+  const handleFrozenLayerStateChange = (next: Record<string, boolean>) => {
     if (!activeSheet) return;
-    setSheets(prev => prev.map(s => s.id === activeSheet!.id ? { ...s, calibration } : s));
-    savePersistedCalibration(activeSheet.fileName, calibration);
+    setFrozenLayerStatesBySheet((previous) => ({ ...previous, [activeSheet.id]: next }));
+    try { localStorage.setItem(`qto-layers-frozen-${activeSheet.id}`, JSON.stringify(next)); } catch { /* private mode / quota */ }
+  };
+
+  const handleCalibrateSheet = (calibration: any, pageNumber?: number) => {
+    if (!activeSheet) return;
+    setSheets(prev => prev.map(s => {
+      if (s.id !== activeSheet.id) return s;
+      if (!pageNumber) return { ...s, calibration };
+      return {
+        ...s,
+        calibration: pageNumber === 1 ? calibration : s.calibration,
+        calibrationByPage: {
+          ...(s.calibrationByPage ?? { "1": s.calibration || null }),
+          [String(pageNumber)]: calibration,
+        },
+      };
+    }));
+    savePersistedCalibration(activeSheet.fileName, calibration, pageNumber);
     showToast(tr("تم اعتماد معايرة المقياس"), "success");
   };
 
-  const handleSaveMarkups = (markups: SheetMarkup[]) => {
+  const handleSaveMarkups = (markups: SheetMarkup[], pageNumber?: number) => {
     if (!activeSheet) return;
-    setSheets(prev => prev.map(s => s.id === activeSheet!.id ? { ...s, markups } : s));
+    setSheets(prev => prev.map(s => s.id === activeSheet!.id ? {
+      ...s,
+      markups,
+      ...(pageNumber ? {
+        markupsByPage: {
+          ...(s.markupsByPage ?? { "1": s.markups || [] }),
+          [String(pageNumber)]: markups,
+        },
+      } : {}),
+    } : s));
     showToast(tr("تم حفظ التعليقات"), "success");
+  };
+
+  const handlePdfPageChange = async (pageNumber: number): Promise<boolean> => {
+    if (!activeSheet || activeSheet.fileType !== "pdf") return false;
+    const fileBuffer = (activeSheet as BlueprintSheet & { _fileBuffer?: ArrayBuffer })._fileBuffer;
+    if (!fileBuffer || typeof fileBuffer.slice !== "function") {
+      showToast(tr("أعد فتح ملف PDF للتنقل بين صفحاته."), "error");
+      return false;
+    }
+    try {
+      const { renderPdfPage } = await import("./utils/pdfProcessor");
+      const rendered = await renderPdfPage(fileBuffer, pageNumber, 2);
+      setSheets((previous) => previous.map((sheet) => sheet.id === activeSheet.id ? {
+        ...sheet,
+        imageUrl: rendered.dataUrl,
+        pdfPageNumber: rendered.pageNumber,
+        pdfTotalPages: rendered.totalPages,
+        pdfTextContent: rendered.extractedText,
+        pdfVector: rendered.vector || undefined,
+        pdfIsScanned: rendered.isScannedPdf,
+        visualTokens: rendered.visualTokens,
+      } : sheet));
+      return true;
+    } catch (error) {
+      console.error("Could not render requested PDF page.", error);
+      showToast(tr("تعذر تحميل صفحة PDF المطلوبة: {0}", [(error as Error).message]), "error");
+      return false;
+    }
+  };
+
+  const handleExportSheetState = () => {
+    if (!activeSheet) return;
+    const sourceKey = activeSheet.sourceKey || activeSheet.fileName;
+    const state: PersistedSheetState = {
+      measurementPins: activeSheet.measurementPins || [],
+      markups: activeSheet.markups || [],
+      markupsByPage: activeSheet.markupsByPage,
+      calibration: activeSheet.calibration,
+      calibrationByPage: activeSheet.calibrationByPage,
+      ...(activeSheet.fileType === "pdf" ? { pdfPageNumber: activeSheet.pdfPageNumber || 1 } : {}),
+      layerState: activeLayerState,
+      frozenLayerState: activeFrozenLayerState,
+    };
+    const payload = {
+      format: "dwg-fastview-sheet-state",
+      version: 1,
+      sourceKey,
+      fileName: activeSheet.fileName,
+      fileSize: activeSheet.fileSize,
+      state,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${activeSheet.fileName.replace(/\.[^.]+$/, "")}.state.json`;
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast(tr("تم تصدير حالة المخطط"), "success");
+  };
+
+  const handleImportSheetState = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    if (!activeSheet) {
+      showToast(tr("افتح المخطط المطلوب أولاً."), "error");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      showToast(tr("ملف الحالة أكبر من الحد المسموح (10 م.ب)."), "error");
+      return;
+    }
+    try {
+      const parsed: unknown = JSON.parse(await file.text());
+      if (!isRecord(parsed) || parsed.format !== "dwg-fastview-sheet-state" || parsed.version !== 1 || !isRecord(parsed.state)) {
+        throw new Error(tr("صيغة ملف الحالة غير مدعومة."));
+      }
+      const activeSourceKey = activeSheet.sourceKey || activeSheet.fileName;
+      const sameSource = parsed.sourceKey === activeSourceKey
+        || (parsed.fileName === activeSheet.fileName && parsed.fileSize === activeSheet.fileSize);
+      if (!sameSource) {
+        throw new Error(tr("ملف الحالة لا يطابق اسم الملف وحجمه للمخطط المفتوح."));
+      }
+      const rawState = parsed.state;
+      validateImportedSheetState(rawState);
+      const state = parsePersistedSheetState(rawState);
+      if (!state?.measurementPins) throw new Error(tr("تعذر قراءة بيانات الحالة."));
+      if (!window.confirm(tr("سيتم استبدال قياسات وتعليقات ومعايرة وحالة طبقات المخطط الحالي. هل تريد المتابعة؟"))) return;
+      const fileBuffer = (activeSheet as BlueprintSheet & { _fileBuffer?: ArrayBuffer })._fileBuffer;
+      if (activeSheet.fileType === "pdf" && state.pdfPageNumber
+        && state.pdfPageNumber !== (activeSheet.pdfPageNumber || 1)
+        && (!fileBuffer || typeof fileBuffer.slice !== "function")) {
+        throw new Error(tr("أعد فتح ملف PDF الأصلي لتطبيق حالة صفحة مختلفة."));
+      }
+      const pins = state.measurementPins.map((pin) => ({ ...pin, sheetId: activeSheet.id }));
+      if (fileBuffer && typeof fileBuffer.slice === "function" && activeSheet.fileType === "pdf" && state.pdfPageNumber) {
+        const pageRendered = await handlePdfPageChange(state.pdfPageNumber);
+        if (!pageRendered) throw new Error(tr("تعذر استعادة صفحة PDF من ملف الحالة."));
+      }
+      setSheets((previous) => previous.map((sheet) => sheet.id === activeSheet.id ? {
+        ...sheet,
+        measurementPins: pins,
+        markups: state.markups || [],
+        markupsByPage: state.markupsByPage,
+        calibration: state.calibration,
+        calibrationByPage: state.calibrationByPage,
+      } : sheet));
+      if (state.layerState) handleLayerStateChange(state.layerState);
+      if (state.frozenLayerState) handleFrozenLayerStateChange(state.frozenLayerState);
+      showToast(tr("تم استيراد حالة المخطط"), "success");
+    } catch (error) {
+      console.error("Could not import drawing state.", error);
+      showToast((error as Error).message || tr("تعذر استيراد حالة المخطط."), "error");
+    }
   };
 
   const handleDeleteSheet = () => {
@@ -325,7 +645,8 @@ export default function App() {
 
   const handleDuplicateSheet = () => {
     if (!activeSheet) return;
-    const copy = { ...activeSheet, id: newSheetId(), title: activeSheet.title + " " + tr("(نسخة)"), code: activeSheet.code + "-1" };
+    const id = newSheetId();
+    const copy = { ...activeSheet, id, sourceKey: `${activeSheet.sourceKey || activeSheet.fileName}:copy:${id}`, title: activeSheet.title + " " + tr("(نسخة)"), code: activeSheet.code + "-1" };
     setSheets(prev => [...prev, copy]);
     setActiveSheetId(copy.id);
     addToRecent(copy);
@@ -334,7 +655,20 @@ export default function App() {
 
   const handleOpenRecent = (sheet: BlueprintSheet) => {
     if (!sheets.find(s => s.id === sheet.id)) {
-      setSheets(prev => [sheet, ...prev]);
+      const saved = readPersistedSheetState(sheet.sourceKey || `id:${sheet.id}`);
+      const restored = saved ? {
+        ...sheet,
+        measurementPins: saved.measurementPins || sheet.measurementPins || [],
+        markups: saved.markups || sheet.markups || [],
+        markupsByPage: saved.markupsByPage || sheet.markupsByPage,
+        calibration: saved.calibration || sheet.calibration,
+        calibrationByPage: saved.calibrationByPage || sheet.calibrationByPage,
+        pdfPageNumber: sheet.fileType === "pdf" && !(sheet as BlueprintSheet & { _fileBuffer?: ArrayBuffer })._fileBuffer
+          ? 1 : saved.pdfPageNumber || sheet.pdfPageNumber,
+      } : sheet;
+      if (saved?.layerState) setLayerStatesBySheet((previous) => ({ ...previous, [sheet.id]: saved.layerState! }));
+      if (saved?.frozenLayerState) setFrozenLayerStatesBySheet((previous) => ({ ...previous, [sheet.id]: saved.frozenLayerState! }));
+      setSheets(prev => [restored, ...prev]);
     }
     setActiveSheetId(sheet.id);
     setActiveNav("viewer");
@@ -347,14 +681,27 @@ export default function App() {
   useEffect(() => {
     if (!activeSheetId) return;
     const sheet = sheets.find((s) => s.id === activeSheetId);
-    if (sheet && !sheet.calibration) {
-      const persisted = loadPersistedCalibration(sheet.fileName);
+    const pageNumber = sheet?.pdfPageNumber || 1;
+    const hasPageCalibration = sheet?.fileType === "pdf" && sheet.calibrationByPage
+      ? Object.prototype.hasOwnProperty.call(sheet.calibrationByPage, String(pageNumber))
+      : pageNumber === 1 && !!sheet?.calibration;
+    if (sheet && !hasPageCalibration) {
+      const persisted = loadPersistedCalibration(sheet.fileName, pageNumber);
       if (persisted) {
-        setSheets((prev) => prev.map((s) => (s.id === sheet.id ? { ...s, calibration: persisted } : s)));
+        setSheets((prev) => prev.map((s) => s.id !== sheet.id ? s : sheet.fileType === "pdf"
+          ? {
+              ...s,
+              calibration: pageNumber === 1 ? persisted : s.calibration,
+              calibrationByPage: {
+                ...(s.calibrationByPage ?? { "1": s.calibration || null }),
+                [String(pageNumber)]: persisted,
+              },
+            }
+          : { ...s, calibration: persisted }));
         showToast(tr("تم استعادة المعايرة المحفوظة"), "info");
       }
     }
-  }, [activeSheetId, sheets]);
+  }, [activeSheetId, activeSheet?.pdfPageNumber, sheets]);
 
   const navItems: { id: NavSection; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: "home", label: tr("الرئيسية"), icon: <Home className="w-5 h-5" /> },
@@ -422,6 +769,7 @@ export default function App() {
               <Plus className="w-4 h-4" /><span className="hidden sm:inline">{tr("فتح ملف")}</span>
             </button>
             <input type="file" id="file-input" hidden onChange={handleUpload} accept=".pdf,.dxf,.dwg,.png,.jpg,.jpeg" />
+            <input ref={sheetStateInputRef} type="file" hidden onChange={handleImportSheetState} accept=".json,application/json" />
           </div>
         </header>
 
@@ -519,22 +867,38 @@ export default function App() {
             <LayersPanel
               layers={activeSheet.dxfLayers!.map(l => ({ name: l.name, entityCount: l.entityCount, color: l.color }))}
               layerState={activeLayerState}
+              frozenState={activeFrozenLayerState}
               onToggleLayer={(name) => handleLayerStateChange({ ...activeLayerState, [name]: activeLayerState[name] === false ? true : false })}
+              onToggleFreeze={(name) => handleFrozenLayerStateChange({ ...activeFrozenLayerState, [name]: !activeFrozenLayerState[name] })}
               onIsolateLayer={(name) => handleLayerStateChange(Object.fromEntries(activeSheet.dxfLayers!.map((layer) => [layer.name, layer.name === name])))}
               onShowAll={() => handleLayerStateChange(Object.fromEntries(activeSheet.dxfLayers!.map((layer) => [layer.name, true])))}
               onHideAll={() => handleLayerStateChange(Object.fromEntries(activeSheet.dxfLayers!.map((layer) => [layer.name, false])))}
-              onReset={() => handleLayerStateChange(Object.fromEntries(activeSheet.dxfLayers!.map((layer) => [layer.name, true])))}
+              onReset={() => {
+                handleLayerStateChange(Object.fromEntries(activeSheet.dxfLayers!.map((layer) => [layer.name, true])));
+                handleFrozenLayerStateChange({});
+              }}
               onSaveState={() => {
-                try { localStorage.setItem(`qto-layers-saved-${activeSheet.id}`, JSON.stringify(activeLayerState)); }
+                try {
+                  localStorage.setItem(`qto-layers-saved-${activeSheet.id}`, JSON.stringify(activeLayerState));
+                  localStorage.setItem(`qto-layers-frozen-saved-${activeSheet.id}`, JSON.stringify(activeFrozenLayerState));
+                }
                 catch { showToast(tr("تعذر حفظ حالة الطبقات في هذا المتصفح."), "error"); }
               }}
               onRestoreState={() => {
                 try {
                   const saved = localStorage.getItem(`qto-layers-saved-${activeSheet.id}`);
-                  if (!saved) { showToast(tr("لا توجد حالة طبقات محفوظة."), "info"); return; }
-                  const state: unknown = JSON.parse(saved);
-                  if (!isLayerState(state)) throw new Error("Invalid layer state");
-                  handleLayerStateChange(state);
+                  const frozenSaved = localStorage.getItem(`qto-layers-frozen-saved-${activeSheet.id}`);
+                  if (!saved && !frozenSaved) { showToast(tr("لا توجد حالة طبقات محفوظة."), "info"); return; }
+                  if (saved) {
+                    const state: unknown = JSON.parse(saved);
+                    if (!isLayerState(state)) throw new Error("Invalid layer state");
+                    handleLayerStateChange(state);
+                  }
+                  if (frozenSaved) {
+                    const state: unknown = JSON.parse(frozenSaved);
+                    if (!isLayerState(state)) throw new Error("Invalid frozen layer state");
+                    handleFrozenLayerStateChange(state);
+                  }
                 } catch {
                   showToast(tr("تعذر استعادة حالة الطبقات المحفوظة."), "error");
                 }
@@ -545,7 +909,7 @@ export default function App() {
           )}
           {activeSidebar === "measurements" && (
             <MeasurePanel
-              pins={activeSheet?.measurementPins || []}
+              pins={activePagePins}
               selectedPinId={selectedPinId}
               onSelectPin={setSelectedPinId}
               onClearAll={() => { if (window.confirm(tr("حذف كل القياسات ({0})؟", [pinCount]))) { handleRemoveMeasurementPin("__all__"); } }}
@@ -683,10 +1047,15 @@ export default function App() {
                   onConvertPinToItem={handleConvertPinToItem}
                   onCalibrateSheet={handleCalibrateSheet}
                   onSaveMarkups={handleSaveMarkups}
+                  onPdfPageChange={handlePdfPageChange}
+                  onExportSheetState={handleExportSheetState}
+                  onImportSheetState={() => sheetStateInputRef.current?.click()}
                   onNote={showToast}
                   takeoffItems={takeoffItems}
                   layerState={activeLayerState}
                   onLayerStateChange={handleLayerStateChange}
+                  frozenLayerState={activeFrozenLayerState}
+                  onFrozenLayerStateChange={handleFrozenLayerStateChange}
                   selectedPinId={selectedPinId}
                   onSelectedPinChange={setSelectedPinId}
                   onSelectedEntityChange={setSelectedEntity}

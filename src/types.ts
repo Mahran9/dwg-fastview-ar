@@ -149,12 +149,14 @@ export interface SheetMarkup {
 export interface MeasurementPin {
   id: string;
   sheetId: string;
-  type: "count" | "length" | "area" | "angle";
+  type: "count" | "length" | "area" | "angle" | "radius" | "point";
   label: string;
   color: string;
   points: { x: number; y: number }[];
   calculatedValue: number;
   unit: string;
+  coordinates?: { x: number; y: number; unit: string };
+  pageNumber?: number;
   linkedItemId?: string;
   category?: string;
 }
@@ -219,6 +221,7 @@ export interface PdfVectorSummary {
 
 export interface BlueprintSheet {
   id: string;
+  sourceKey?: string;
   code: string;
   title: string;
   discipline: DisciplineType;
@@ -229,6 +232,7 @@ export interface BlueprintSheet {
   imageUrl?: string;
   pdfPageNumber?: number;
   pdfTotalPages?: number;
+  markupsByPage?: Record<string, SheetMarkup[]>;
   pdfTextContent?: string;
   pdfVector?: PdfVectorSummary;
   pdfIsScanned?: boolean;
@@ -237,6 +241,7 @@ export interface BlueprintSheet {
   dxfRawSummary?: any;
   dxfData?: any;
   calibration?: SheetCalibration;
+  calibrationByPage?: Record<string, SheetCalibration | null>;
   status: "new" | "analyzing" | "completed" | "review";
   summary?: string;
   measurementPins: MeasurementPin[];

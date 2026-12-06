@@ -38,8 +38,14 @@ export const MeasurePanel: React.FC<MeasurePanelProps> = ({
                 <span className="text-[10px] font-bold px-1.5 py-0.5 rounded" style={{ backgroundColor: pin.color + "20", color: pin.color }}>{TYPE_LABEL[pin.type]}</span>
               </div>
               <div className="mt-1 flex items-baseline justify-between gap-2">
-                <span className="font-mono text-lg font-extrabold text-text">{pin.calculatedValue?.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>
-                <span className="text-xs text-text-muted">{pin.unit}</span>
+                {pin.type === "point" && pin.coordinates ? (
+                  <span className="font-mono text-xs font-bold text-text" dir="ltr">X {pin.coordinates.x.toLocaleString("en-US", { maximumFractionDigits: 2 })} · Y {pin.coordinates.y.toLocaleString("en-US", { maximumFractionDigits: 2 })} {pin.coordinates.unit}</span>
+                ) : (
+                  <>
+                    <span className="font-mono text-lg font-extrabold text-text">{pin.calculatedValue?.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>
+                    <span className="text-xs text-text-muted">{pin.unit}</span>
+                  </>
+                )}
               </div>
               {pin.category && <div className="mt-1 text-[11px] text-text-muted truncate">{pin.category}</div>}
             </div>

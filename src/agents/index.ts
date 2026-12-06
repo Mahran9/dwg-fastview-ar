@@ -400,7 +400,8 @@ export class BlueprintMeasurementAgent {
 }
 
 export class QuantityPricingAgent {
-  createTakeoffItem(pin: MeasurementPin, name: string, category: string): TakeoffItem {
+  createTakeoffItem(pin: MeasurementPin, name: string, category: string): TakeoffItem | null {
+    if (pin.type === "point") return null;
     return {
       id: `item-${Date.now()}`,
       sheetId: pin.sheetId,
@@ -409,7 +410,7 @@ export class QuantityPricingAgent {
       category,
       location: "",
       count: pin.type === "count" ? pin.calculatedValue || 0 : 1,
-      dimensionType: pin.type === "angle" ? undefined : pin.type === "length" ? "linear" : pin.type,
+      dimensionType: pin.type === "angle" ? undefined : pin.type === "length" || pin.type === "radius" ? "linear" : pin.type,
       quantity: pin.calculatedValue || 0,
       unit: pin.unit,
       unitPrice: 0,

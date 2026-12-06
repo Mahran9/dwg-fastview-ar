@@ -2,7 +2,9 @@ import type { BlueprintSheet, MeasurementPin, TakeoffItem } from "../types";
 import { t } from "../i18n";
 
 export function measurementPinToTakeoffItem(pin: MeasurementPin, sheet?: BlueprintSheet): TakeoffItem {
-  const dimensionType = pin.type === "length" ? "linear" : pin.type === "angle" ? undefined : pin.type;
+  const dimensionType = pin.type === "length" || pin.type === "radius"
+    ? "linear"
+    : pin.type === "angle" || pin.type === "point" ? undefined : pin.type;
   const now = new Date().toISOString();
   return {
     id: `takeoff-${pin.id}`,
@@ -15,12 +17,14 @@ export function measurementPinToTakeoffItem(pin: MeasurementPin, sheet?: Bluepri
     dimensionType,
     location: sheet?.title || "",
     count: pin.type === "count" ? pin.calculatedValue : 1,
-    length: pin.type === "length" ? pin.calculatedValue : undefined,
+    length: pin.type === "length" || pin.type === "radius" ? pin.calculatedValue : undefined,
     quantity: pin.calculatedValue,
     unit: pin.unit,
     unitPrice: 0,
     totalPrice: 0,
-    notes: pin.type === "angle" ? t("قياس زاوية مرجعي؛ لا يمثل كمية قابلة للتسعير بذاته.") : undefined,
+    notes: pin.type === "angle" ? t("قياس زاوية مرجعي؛ لا يمثل كمية قابلة للتسعير بذاته.")
+      : pin.type === "radius" ? t("قياس نصف قطر مرجعي؛ راجع ملاءمته لبند الحصر قبل التسعير.")
+      : undefined,
     isVerified: false,
     reviewStatus: "needs_review",
     extractionSource: "manual_pin",

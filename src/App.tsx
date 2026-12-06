@@ -187,36 +187,18 @@ export default function App() {
     try {
       const arrayBuffer = await file.arrayBuffer();
       if (type === "pdf") {
-        let pdfReadOk = false;
-        try {
-          const pdfjs = await import("pdfjs-dist");
-          const { getDocument, GlobalWorkerOptions } = pdfjs;
-          const pdfWorker = await import("pdfjs-dist/build/pdf.worker.min.mjs");
-          const workerUrl =
-            typeof pdfWorker?.default === "string"
-              ? pdfWorker.default
-              : new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).href;
-          if (GlobalWorkerOptions) {
-            GlobalWorkerOptions.workerSrc = workerUrl;
-          }
-          const loadingTask = getDocument({ data: new Uint8Array(arrayBuffer) });
-          const pdf = await loadingTask.promise;
-          const page = await pdf.getPage(1);
-          const viewport = page.getViewport({ scale: 2.0 });
-          const canvas = document.createElement("canvas");
-          canvas.width = viewport.width;
-          canvas.height = viewport.height;
-          const ctx = canvas.getContext("2d")!;
-          await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-          sheet.imageUrl = canvas.toDataURL("image/png");
-          sheet.pdfPageNumber = 1;
-          sheet.pdfTotalPages = pdf.numPages;
-          pdfReadOk = true;
-        } catch (pdfErr) {
-          console.error("PDF read failed:", pdfErr);
-          showToast(tr("فشل قراءة ملف PDF: ") + (pdfErr as Error).message, "error");
+        const { renderPdfPage } = await import("./utils/pdfProcessor");
+        const rendered = await renderPdfPage(arrayBuffer, 1, 2);
+        sheet.imageUrl = rendered.dataUrl;
+        sheet.pdfPageNumber = rendered.pageNumber;
+        sheet.pdfTotalPages = rendered.totalPages;
+        sheet.pdfTextContent = rendered.extractedText;
+        sheet.pdfVector = rendered.vector || undefined;
+        sheet.pdfIsScanned = rendered.isScannedPdf;
+        sheet.visualTokens = rendered.visualTokens;
+        if (rendered.isScannedPdf) {
+          showToast(tr("تم فتح PDF بلا طبقة نص قابلة للاستخراج؛ قد تظل هندسته المتجهة متاحة للتحليل."), "info");
         }
-        if (!pdfReadOk) return;
       } else if (type === "dxf") {
         if (file.size > 150 * 1024 * 1024) throw new Error(tr("ملف CAD كبير جداً (أكثر من 150 م.ب)."));
         let parsed;
@@ -293,6 +275,24 @@ export default function App() {
 
   const handleUpdateTakeoffItem = (id: string, patch: Partial<TakeoffItem>) => {
     setTakeoffItems((previous) => previous.map((item) => item.id === id ? { ...item, ...patch } : item));
+  };
+
+  const handleAddTakeoffItems = (items: TakeoffItem[]) => {
+    const sourceKeys = new Set(takeoffItems.map((item) => item.sourceDetails?.sourceKey).filter(Boolean));
+    const itemIds = new Set(takeoffItems.map((item) => item.id));
+    const newItems = items.filter((item) => {
+      const sourceKey = item.sourceDetails?.sourceKey;
+      if (itemIds.has(item.id) || (sourceKey && sourceKeys.has(sourceKey))) return false;
+      itemIds.add(item.id);
+      if (sourceKey) sourceKeys.add(sourceKey);
+      return true;
+    });
+    if (!newItems.length) {
+      showToast(tr("هذه المسودات موجودة مسبقاً في جدول الحصر."), "info");
+      return;
+    }
+    setTakeoffItems((previous) => [...previous, ...newItems]);
+    showToast(tr("أُضيفت {0} مسودة حصر من هندسة DXF؛ راجعها قبل التسعير.", [newItems.length]), "success");
   };
 
   const handleLayerStateChange = (next: Record<string, boolean>) => {
@@ -709,6 +709,7 @@ export default function App() {
                 takeoffItems={takeoffItems}
                 dxfLayers={activeSheet?.dxfLayers}
                 onConvertPinToItem={handleConvertPinToItem}
+                onAddTakeoffItems={handleAddTakeoffItems}
                 onClose={() => setActiveNav("viewer")}
                 unit={activeSheet?.dxfRawSummary?.unitInfo?.name || "وحدة الرسم"}
                 selectedEntity={selectedEntity}

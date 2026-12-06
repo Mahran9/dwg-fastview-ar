@@ -111,6 +111,7 @@ export interface TakeoffItem {
     blockName?: string;
     entityType?: string;
     measurementPinId?: string;
+    sourceKey?: string;
     pageNumber?: number;
     rawDimensionText?: string;
     marks?: string[];
@@ -230,6 +231,7 @@ export interface BlueprintSheet {
   pdfTotalPages?: number;
   pdfTextContent?: string;
   pdfVector?: PdfVectorSummary;
+  pdfIsScanned?: boolean;
   visualTokens?: VisualSearchToken[];
   dxfLayers?: DxfLayerInfo[];
   dxfRawSummary?: any;

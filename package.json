@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@mlightcad/libredwg-web": "^0.7.4",
+    "@mlc-ai/web-llm": "^0.2.89",
     "dxf-parser": "^1.1.2",
     "lucide-react": "^0.546.0",
     "pdfjs-dist": "^6.5.438",

@@ -1,1 +1,5 @@
-﻿self.onmessage = (e: MessageEvent<any>) => { self.postMessage({ ok: true, id: e?.data?.id ?? null }); }; export {};
+import { WebWorkerMLCEngineHandler } from "@mlc-ai/web-llm";
+
+const handler = new WebWorkerMLCEngineHandler();
+
+self.onmessage = (event: MessageEvent) => handler.onmessage(event);

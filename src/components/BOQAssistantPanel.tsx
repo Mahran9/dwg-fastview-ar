@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Ruler,
   Square,
@@ -10,13 +10,35 @@ import {
   Layers,
   Hash,
   Send,
+  Sparkles,
+  Square as StopSquare,
   AlertTriangle,
   Info,
   MessageSquare,
 } from "lucide-react";
 import { t as tr, dir, td } from "../i18n";
 import type { BlueprintSheet, DrawingEntityProperties, MeasurementPin, TakeoffItem, DxfLayerInfo } from "../types";
-import { answerEngineeringQuestion, auditEngineeringContext, type AgentContext } from "../agents";
+import {
+  answerEngineeringQuestion,
+  auditEngineeringContext,
+  buildEngineeringSystemPrompt,
+  runEngineeringWorkflow,
+  type AgentContext,
+  type EngineeringAuditFinding,
+} from "../agents";
+import { auditExtraction, extractEngineeringQuantitiesFromDxf, type ParsedDxfResult } from "../utils/dxfParser";
+import { cadQuantityToTakeoffItem } from "../utils/cadTakeoffToItem";
+import {
+  agentSupport,
+  askAgent,
+  isModelDownloaded,
+  loadAgent,
+  modelDownloadMb,
+  stopAgent,
+  type AgentSupport,
+} from "../claude_merged/utils/localAgent";
+import type { ChatCompletionMessageParam } from "@mlc-ai/web-llm";
+import { downloadTakeoffXlsx } from "../utils/takeoffXlsx";
 
 interface BOQAssistantPanelProps {
   sheets: BlueprintSheet[];
@@ -28,9 +50,11 @@ interface BOQAssistantPanelProps {
   dark?: boolean;
   selectedEntity?: DrawingEntityProperties | null;
   onConvertPinToItem: (pin: MeasurementPin) => void;
+  onAddTakeoffItems: (items: TakeoffItem[]) => void;
 }
 
 const formatNumber = (n: number, decimals = 3) => n.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+type ModelStage = "checking" | "unsupported" | "absent" | "loading" | "ready" | "error";
 
 export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
   sheets,
@@ -42,6 +66,7 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
   dark = false,
   selectedEntity = null,
   onConvertPinToItem,
+  onAddTakeoffItems,
 }) => {
   const activeSheet = sheets.find((s) => s.id === activeSheetId);
   const isDark = dark;
@@ -49,6 +74,46 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
   const [chatMessages, setChatMessages] = useState<{ id: string; role: "assistant" | "user"; text: string }[]>([
     { id: "welcome", role: "assistant", text: tr("مرحباً، أراجع البيانات الفعلية للمخطط والقياسات وبنود الحصر. اسأل عن النواقص أو اطلب تدقيقاً.") },
   ]);
+  const [modelStage, setModelStage] = useState<ModelStage>("checking");
+  const [modelSupport, setModelSupport] = useState<AgentSupport | null>(null);
+  const [modelProgress, setModelProgress] = useState({ fraction: 0, text: "" });
+  const [modelError, setModelError] = useState("");
+  const [assistantBusy, setAssistantBusy] = useState(false);
+  const [assistantStatus, setAssistantStatus] = useState("");
+  const messageEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const checkLocalModel = async () => {
+      try {
+        const support = await agentSupport();
+        if (cancelled) return;
+        setModelSupport(support);
+        if (!support.ok) {
+          setModelStage("unsupported");
+          return;
+        }
+        if (await isModelDownloaded(support.model)) {
+          if (cancelled) return;
+          setModelStage("loading");
+          await loadAgent(support.model, (fraction, text) => setModelProgress({ fraction, text }));
+          if (!cancelled) setModelStage("ready");
+        } else if (!cancelled) {
+          setModelStage("absent");
+        }
+      } catch (error) {
+        if (cancelled) return;
+        setModelError(String((error as Error)?.message || error).slice(0, 300));
+        setModelStage("error");
+      }
+    };
+    void checkLocalModel();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    messageEndRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+  }, [chatMessages]);
 
   const allMeasurements = useMemo(() => {
     return takeoffItems.filter((item) => item.sheetId === activeSheetId);
@@ -64,7 +129,27 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
     activeTool: "غير محدد",
     selectedEntity,
   }) : null, [activeSheet, takeoffItems, dxfLayers, selectedEntity]);
-  const auditFindings = useMemo(() => assistantContext ? auditEngineeringContext(assistantContext) : [], [assistantContext]);
+  const dxfExtraction = useMemo(() => {
+    if (!activeSheet?.dxfRawSummary?.parsedData) return null;
+    const parsed = activeSheet.dxfRawSummary as ParsedDxfResult;
+    const quantities = extractEngineeringQuantitiesFromDxf(parsed);
+    return { quantities, audit: auditExtraction(parsed, quantities) };
+  }, [activeSheet]);
+  const cadDrafts = useMemo(() => {
+    if (!activeSheet || !dxfExtraction) return [];
+    const existing = new Set(takeoffItems.map((item) => item.sourceDetails?.sourceKey).filter(Boolean));
+    return dxfExtraction.quantities
+      .filter((quantity) => quantity.selected)
+      .map((quantity) => cadQuantityToTakeoffItem(quantity, activeSheet))
+      .filter((item) => !existing.has(item.sourceDetails?.sourceKey));
+  }, [activeSheet, dxfExtraction, takeoffItems]);
+  const auditFindings = useMemo<EngineeringAuditFinding[]>(() => [
+    ...(assistantContext ? auditEngineeringContext(assistantContext) : []),
+    ...(dxfExtraction?.audit.checks.map((check) => ({
+      severity: check.level === "error" ? "error" as const : check.level === "warn" ? "warning" as const : "info" as const,
+      message: check.message,
+    })) || []),
+  ], [assistantContext, dxfExtraction]);
   const unlinkedPins = (activeSheet?.measurementPins || []).filter((pin) =>
     !pin.linkedItemId && !takeoffItems.some((item) => item.sourceDetails?.measurementPinId === pin.id)
   );
@@ -104,6 +189,23 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
     unlinkedPins.forEach(onConvertPinToItem);
   };
 
+  const startLocalModel = async () => {
+    if (!modelSupport?.ok || modelStage === "loading" || modelStage === "ready") return;
+    setModelStage("loading");
+    setModelError("");
+    try {
+      await loadAgent(modelSupport.model, (fraction, text) => setModelProgress({ fraction, text }));
+      setModelStage("ready");
+    } catch (error) {
+      setModelError(String((error as Error)?.message || error).slice(0, 300));
+      setModelStage("error");
+    }
+  };
+
+  const handleCreateCadDrafts = () => {
+    if (cadDrafts.length) onAddTakeoffItems(cadDrafts);
+  };
+
   const exportCsv = () => {
     const escape = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
     const rows = [
@@ -119,16 +221,64 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const askAssistant = (event: React.FormEvent) => {
+  const exportExcel = () => {
+    if (!activeSheet || !allMeasurements.length) return;
+    try {
+      const fileName = downloadTakeoffXlsx(activeSheet, allMeasurements, auditFindings);
+      setAssistantStatus(tr("تم إنشاء ملف Excel: {0}", [fileName]));
+    } catch (error) {
+      setAssistantStatus(tr("تعذّر تصدير Excel: {0}", [String((error as Error)?.message || error)]));
+    }
+  };
+
+  const askAssistant = async (event: React.FormEvent) => {
     event.preventDefault();
     const prompt = question.trim();
-    if (!prompt) return;
+    if (!prompt || assistantBusy) return;
     const userMessage = { id: `user-${Date.now()}`, role: "user" as const, text: prompt };
-    const reply = assistantContext
-      ? answerEngineeringQuestion(prompt, assistantContext)
-      : tr("افتح مخططاً أولاً حتى أراجع بياناته.");
-    setChatMessages((messages) => [...messages, userMessage, { id: `assistant-${Date.now()}`, role: "assistant", text: reply }]);
     setQuestion("");
+    if (!assistantContext) {
+      setChatMessages((messages) => [...messages, userMessage, { id: `assistant-${Date.now()}`, role: "assistant", text: tr("افتح مخططاً أولاً حتى أراجع بياناته.") }]);
+      return;
+    }
+    if (modelStage !== "ready") {
+      const reply = answerEngineeringQuestion(prompt, assistantContext);
+      const notice = modelStage === "unsupported"
+        ? tr("المتصفح لا يدعم النموذج المحلي؛ هذه إجابة من فحوص البيانات المباشرة فقط.")
+        : tr("هذه إجابة من فحوص البيانات المباشرة فقط. نزّل النموذج المحلي للأسئلة الحرة الأوسع.");
+      setChatMessages((messages) => [...messages, userMessage, { id: `assistant-${Date.now()}`, role: "assistant", text: `${reply}\n\n${notice}` }]);
+      return;
+    }
+
+    const responseId = `assistant-${Date.now()}`;
+    const workflow = runEngineeringWorkflow(prompt, assistantContext);
+    const history = chatMessages.slice(-2).map((message) => ({
+      role: message.role,
+      content: message.text.slice(-1000),
+    })) as ChatCompletionMessageParam[];
+    const modelMessages: ChatCompletionMessageParam[] = [
+      { role: "system", content: buildEngineeringSystemPrompt(workflow) },
+      ...history,
+      { role: "user", content: prompt },
+    ];
+    setAssistantBusy(true);
+    setAssistantStatus(tr("جارٍ جمع أدلة المخطط وتدقيقها محلياً…"));
+    setChatMessages((messages) => [...messages, userMessage, { id: responseId, role: "assistant", text: "" }]);
+    try {
+      await askAgent(modelMessages, (text) => {
+        setAssistantStatus(tr("المساعد المحلي يصوغ الرد…"));
+        setChatMessages((messages) => messages.map((message) => message.id === responseId ? { ...message, text } : message));
+      });
+      setAssistantStatus("");
+    } catch (error) {
+      const details = String((error as Error)?.message || error).slice(0, 240);
+      setChatMessages((messages) => messages.map((message) => message.id === responseId
+        ? { ...message, text: tr("تعذّر تشغيل المساعد المحلي: {0}", [details]) }
+        : message));
+      setAssistantStatus(tr("فشل الرد؛ بقيت أدوات التدقيق والحصر متاحة."));
+    } finally {
+      setAssistantBusy(false);
+    }
   };
 
   const StatCard = ({ icon: Icon, label, value, unit: statUnit, color, highlight }: { icon: React.ComponentType<{ className?: string }>; label: string; value: number; unit?: string; color: string; highlight?: boolean }) => (
@@ -183,6 +333,7 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
               <p className="whitespace-pre-line">{message.text}</p>
             </div>
           ))}
+          <div ref={messageEndRef} />
         </div>
         <form onSubmit={askAssistant} className="mt-2 flex gap-2">
           <input
@@ -191,11 +342,46 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
             placeholder={tr("اسأل عن القياسات أو اطلب تدقيق BOQ")}
             aria-label={tr("اكتب سؤالك الهندسي")}
             className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-sm text-text"
+            disabled={assistantBusy}
           />
-          <button type="submit" disabled={!question.trim()} className="btn btn-primary px-3 disabled:opacity-50" aria-label={tr("إرسال")}>
-            <Send className="h-4 w-4" />
-          </button>
+          {assistantBusy
+            ? <button type="button" onClick={() => void stopAgent()} className="btn btn-secondary px-3" aria-label={tr("إيقاف")}>
+                <StopSquare className="h-4 w-4" />
+              </button>
+            : <button type="submit" disabled={!question.trim()} className="btn btn-primary px-3 disabled:opacity-50" aria-label={tr("إرسال")}>
+                <Send className="h-4 w-4" />
+              </button>}
         </form>
+        <div className="mt-2 rounded-lg border border-border-subtle bg-surface-elevated px-2.5 py-2 text-[11px] leading-4 text-text-muted">
+          {modelStage === "checking" && <span>{tr("جارٍ فحص دعم النموذج المحلي…")}</span>}
+          {modelStage === "unsupported" && <span role="status">{tr("النموذج المحلي يحتاج متصفحاً يدعم WebGPU؛ فحوص الحصر المباشرة ما زالت متاحة.")}</span>}
+          {modelStage === "absent" && (
+            <div className="flex items-center justify-between gap-2">
+              <span>{tr("تشغيل محلي وخاص؛ التنزيل الأول نحو {0} م.ب ويتطلب WebGPU.", [modelDownloadMb(modelSupport?.ok ? modelSupport.model : "")])}</span>
+              <button type="button" onClick={() => void startLocalModel()} className="btn btn-secondary shrink-0 px-2 py-1 text-[11px]">
+                <Sparkles className="me-1 h-3.5 w-3.5" />{tr("تنزيل النموذج")}
+              </button>
+            </div>
+          )}
+          {modelStage === "loading" && (
+            <div role="status">
+              <div className="mb-1 flex justify-between gap-2">
+                <span>{tr("جارٍ تحميل النموذج المحلي؛ لا تُرسل بيانات الرسم إلى الإنترنت.")}</span>
+                <span dir="ltr">{Math.round(modelProgress.fraction * 100)}%</span>
+              </div>
+              <progress className="h-1.5 w-full" max={1} value={modelProgress.fraction} />
+              {modelProgress.text && <div className="mt-1 truncate" dir="ltr">{modelProgress.text}</div>}
+            </div>
+          )}
+          {modelStage === "ready" && <span role="status">{tr("المساعد المحلي جاهز؛ بيانات المخطط تبقى على هذا الجهاز.")}</span>}
+          {modelStage === "error" && (
+            <div role="alert" className="flex items-center justify-between gap-2" style={{ color: "var(--danger)" }}>
+              <span>{tr("تعذّر تحميل النموذج: {0}", [modelError])}</span>
+              <button type="button" onClick={() => void startLocalModel()} className="btn btn-secondary shrink-0 px-2 py-1 text-[11px]">{tr("إعادة المحاولة")}</button>
+            </div>
+          )}
+        </div>
+        {assistantStatus && <p className="mt-1 text-[11px] text-text-muted" role="status">{assistantStatus}</p>}
         {auditFindings.length > 0 && (
           <div className="mt-2 space-y-1">
             {auditFindings.slice(0, 3).map((finding, index) => (
@@ -236,6 +422,15 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
 
           {/* Action Buttons */}
           <div className="border-t border-border-subtle pt-3 space-y-2">
+            {cadDrafts.length > 0 && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                <p className="font-bold">{tr("اقتراحات حصر DXF تحتاج مراجعة: {0}", [cadDrafts.length])}</p>
+                <p className="mt-1">{tr("الكميات مستخرجة من طبقات وأشكال الملف؛ راجع الوحدة والتصنيف قبل اعتمادها.")}</p>
+                <button onClick={handleCreateCadDrafts} className="mt-2 w-full rounded-lg bg-amber-700 px-3 py-2 font-bold text-white hover:bg-amber-800">
+                  {tr("إضافة المسودات إلى جدول الحصر")}
+                </button>
+              </div>
+            )}
             <button
               onClick={handleExportToBOQ}
               disabled={unlinkedPins.length === 0}
@@ -243,6 +438,15 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
             >
               <Upload className="w-4 h-4" />
               <span>{tr("ترحيل القياسات غير المرتبطة إلى BOQ ({0})", [unlinkedPins.length])}</span>
+            </button>
+
+            <button
+              onClick={exportExcel}
+              disabled={allMeasurements.length === 0}
+              className="w-full h-10 rounded-xl bg-emerald-700 text-white font-bold flex items-center justify-center gap-2 transition-all hover:bg-emerald-800 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Download className="w-4 h-4" />
+              <span>{tr("تصدير جدول BOQ إلى Excel (.xlsx)")}</span>
             </button>
 
             <button

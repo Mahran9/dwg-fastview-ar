@@ -48,7 +48,7 @@ function nativeLlm(): LocalLlmPlugin | null {
   if (plugin !== undefined) return plugin;
   const cap = (globalThis as any).Capacitor;
   plugin = cap?.isNativePlatform?.() && cap.getPlatform?.() === "android" && cap.isPluginAvailable?.("LocalLlm") ? cap.registerPlugin("LocalLlm") : null;
-  return plugin;
+  return plugin ?? null;
 }
 
 /** Qwen's chat format, written by the app (the native runtime is told to add no markers of its own). */

@@ -40,9 +40,9 @@ export interface SymbolResult { count: number; centres: Pt[]; boxes: Box[]; piec
 /**
  * Count every symbol identical to the one under `tap` (page fraction). `tolPt` is how far from the tap a piece may be.
  * Pieces of one colour that touch form one symbol; two symbols match when they have the same pieces (by point count)
- * and the same size within 10%.
+ * and the same size within the requested tolerance.
  */
-export function similarSymbols(g: PageGeometry, tapFrac: Pt, tolPt: number): SymbolResult | null {
+export function similarSymbols(g: PageGeometry, tapFrac: Pt, tolPt: number, sizeTolerancePercent = 10): SymbolResult | null {
   const tap = { x: tapFrac.x * g.vpW, y: tapFrac.y * g.vpH };
   // The piece nearest the tap fixes the colour.
   let pick = -1, best = tolPt, fallback = -1, fallbackArea = Infinity;
@@ -94,7 +94,7 @@ export function similarSymbols(g: PageGeometry, tapFrac: Pt, tolPt: number): Sym
   };
   const pickK = items.findIndex((it) => it.i === pick);
   const ref = sig(groups.get(find(pickK))!);
-  const near = (a: number, b: number) => Math.abs(a - b) <= 0.1 * Math.max(a, b) + 0.3;
+  const near = (a: number, b: number) => Math.abs(a - b) <= (Math.max(0, sizeTolerancePercent) / 100) * Math.max(a, b) + 0.3;
   const out: SymbolResult = { count: 0, centres: [], boxes: [], pieces: groups.get(find(pickK))!.length, size: { w: ref.w, h: ref.h } };
   for (const ks of groups.values()) {
     const s = sig(ks);
@@ -111,9 +111,17 @@ export interface LinesResult { count: number; lengthPt: number; segments: [Pt, P
 /**
  * Total length of every line drawn like the one under `tap`: same colour, stroke/fill, dash and width. With
  * `sameDirection`, only lines running the same way as the tapped one (within 3°). Lines drawn twice (an outline traced
- * there and back, or the same line twice) count once.
+ * there and back, or the same line twice) count once. Lengths are matched against the tapped line, or an optional
+ * reference length, within `lengthTolerancePercent`.
  */
-export function similarLines(g: PageGeometry, tapFrac: Pt, tolPt: number, sameDirection: boolean): LinesResult | null {
+export function similarLines(
+  g: PageGeometry,
+  tapFrac: Pt,
+  tolPt: number,
+  sameDirection: boolean,
+  lengthTolerancePercent = 10,
+  targetLengthPt?: number,
+): LinesResult | null {
   const tap = { x: tapFrac.x * g.vpW, y: tapFrac.y * g.vpH };
   const segsOf = (i: number): [Pt, Pt][] => {
     const pts = pathPts(g, i);
@@ -137,6 +145,10 @@ export function similarLines(g: PageGeometry, tapFrac: Pt, tolPt: number, sameDi
     }
   if (pick < 0 || !pickSeg) return null;
   const key = styleKey(g, pick);
+  const referenceLength = targetLengthPt && Number.isFinite(targetLengthPt) && targetLengthPt > 0
+    ? targetLengthPt
+    : Math.hypot(pickSeg[1].x - pickSeg[0].x, pickSeg[1].y - pickSeg[0].y);
+  const lengthTolerance = Math.max(0, lengthTolerancePercent) / 100;
   const ang = (s: [Pt, Pt]) => { const a = Math.atan2(s[1].y - s[0].y, s[1].x - s[0].x); return ((a % Math.PI) + Math.PI) % Math.PI; };
   const ref = ang(pickSeg), TOL = (3 * Math.PI) / 180;
   const same = (s: [Pt, Pt]) => { const d = Math.abs(ang(s) - ref); return Math.min(d, Math.PI - d) <= TOL; };
@@ -147,7 +159,7 @@ export function similarLines(g: PageGeometry, tapFrac: Pt, tolPt: number, sameDi
     if (styleKey(g, i) !== key) continue;
     for (const s of segsOf(i)) {
       const len = Math.hypot(s[1].x - s[0].x, s[1].y - s[0].y);
-      if (len < 0.5 || (sameDirection && !same(s))) continue;
+      if (len < 0.5 || (sameDirection && !same(s)) || Math.abs(len - referenceLength) > referenceLength * lengthTolerance) continue;
       const [p, q] = s[0].x < s[1].x || (s[0].x === s[1].x && s[0].y <= s[1].y) ? s : [s[1], s[0]];
       const k = `${r(p.x)},${r(p.y)},${r(q.x)},${r(q.y)}`;
       if (seen.has(k)) continue;

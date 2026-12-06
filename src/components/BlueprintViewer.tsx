@@ -869,7 +869,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const fmt2 = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
   const miss = (msg: string) => { setSmart(null); setSmartMsg(msg); };
 
-  const runSmart = (mode: SmartMode, tapStage: { x: number; y: number }, dirOnly = sameDir) => {
+  const runSmart = (
+    mode: SmartMode,
+    tapStage: { x: number; y: number },
+    dirOnly = sameDir,
+    tolerancePercent = smartTol,
+    referenceLength = refLength,
+  ) => {
     lastTapRef.current = tapStage;
     const f = stageToFrac(tapStage);
     const tolStagePx = 14 / zoom;
@@ -888,7 +894,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (!toolGeom) return miss(toolGeom === undefined ? tr("جارٍ تحميل خطوط اللوحة…") : tr("هذه الأداة تحتاج خطوط اللوحة: ارفع ملف PDF من جديد (اللوحات المرفوعة قبل الإصدار 8.63 لم تُحفظ خطوطها)"));
     const mPerPt = metersPerPixel * (imgW / toolGeom.vpW);
     const tolPt = tolStagePx * (toolGeom.vpW / imgW);
-    const tolFrac = smartTol / 100;
     if (mode === "symbols") {
       // A DXF block (same block name) is the surest "same symbol": counted from the file itself.
       const b = dxfTool ? sameBlockInserts(dxfTool.inserts, f, tolStagePx / STAGE_W) : null;
@@ -897,46 +902,24 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         setSmart({ kind: mode, type: "count", value: b.hits.length, unit: tr("عدد"), label: b.name, note: tr("{0} نسخة من البلوك «{1}» في الملف", [b.hits.length, b.name]), points: b.hits.map(fracToStage) });
         return;
       }
-      const r = similarSymbols(toolGeom, f, tolPt);
+      const r = similarSymbols(toolGeom, f, tolPt, tolerancePercent);
       if (!r) return miss(tr("لا يوجد رمز صغير هنا؛ اضغط على خط من خطوط الرمز نفسه"));
       setSmartMsg("");
-      setSmart({ kind: mode, type: "count", value: r.count, unit: tr("عدد"), label: tr("رمز مكرر"), note: tr("{0} رمزاً مطابقاً (تحمل {1}%)", [r.count, smartTol]), points: r.centres.map(fracToStage) });
+      setSmart({ kind: mode, type: "count", value: r.count, unit: tr("عدد"), label: tr("رمز مكرر"), note: tr("{0} رمزاً مطابقاً (تحمل {1}%)", [r.count, tolerancePercent]), points: r.centres.map(fracToStage) });
     } else if (mode === "lines") {
-      const r = similarLines(toolGeom, f, tolPt, dirOnly);
+      const targetNativeLength = Number.parseFloat(referenceLength);
+      const targetMeters = targetNativeLength / (UNIT_FACTOR[drawingUnitCode() ?? 0] || 1);
+      const targetLengthPt = Number.isFinite(targetMeters) && targetMeters > 0 ? targetMeters / mPerPt : undefined;
+      const r = similarLines(toolGeom, f, tolPt, dirOnly, tolerancePercent, targetLengthPt);
       if (!r) return miss(tr("لا يوجد خط هنا؛ اضغط على الخط نفسه"));
-      // Convert PDF points to metres via calibrated scale.
-      // If user set a reference length, keep only segments within tolerance % of it.
-      let segs = r.segments;
-      let totalPt = r.lengthPt;
-      let matchCount = r.count;
-      if (refLength && refLength.trim() !== "") {
-        const targetM = parseFloat(refLength);
-        if (!isNaN(targetM) && targetM > 0) {
-          const kept: [number, number][] = [];
-          let sumPt = 0;
-          for (const [a, b] of r.segments) {
-            const lenPt = Math.hypot(b.x - a.x, b.y - a.y);
-            const lenM = lenPt * mPerPt;
-            if (Math.abs(lenM - targetM) / targetM <= tolFrac) {
-              kept.push([lenPt, lenM]);
-              sumPt += lenPt;
-            }
-          }
-          matchCount = kept.length;
-          totalPt = sumPt;
-          segs = kept.map(([lenPt, _lenM]) => {
-            // We need original segment coords; rebuild from r.segments order-matched
-            return [r.segments[kept.findIndex(([lp]) => lp === lenPt)][0], r.segments[kept.findIndex(([lp]) => lp === lenPt)][1]];
-          });
-        }
-      }
       setSmartMsg("");
-      const d = segs
+      const d = r.segments
         .map(([a, b]) => { const p = fracToStage(a), q = fracToStage(b); return `M${(p.x * STAGE_W).toFixed(1)} ${(p.y * STAGE_H).toFixed(1)}L${(q.x * STAGE_W).toFixed(1)} ${(q.y * STAGE_H).toFixed(1)}`; })
         .join("");
+      const totalLength = Number((r.lengthPt * mPerPt).toFixed(2));
       setSmart({
-        kind: mode, type: "length", value: Number((totalPt * mPerPt).toFixed(2)), unit: nativeUnitLabel("length"), label: tr("أطوال متشابهة"),
-        note: tr("{0} خطاً مطابقاً (±{1}%)؛ الطول الكلي {2} {3}", [matchCount, smartTol, Number((totalPt * mPerPt).toFixed(2)), nativeUnitLabel("length")]), points: [], segs: d,
+        kind: mode, type: "length", value: totalLength, unit: nativeUnitLabel("length"), label: tr("أطوال متشابهة"),
+        note: tr("{0} خطاً مطابقاً (±{1}%)؛ الطول الكلي {2} {3}", [r.count, tolerancePercent, valueToNative("length", totalLength), nativeUnitLabel("length")]), points: [], segs: d,
       });
     } else {
       const r = closedShapeAt(toolGeom, f);
@@ -1968,17 +1951,41 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                         <span className="text-[13px] font-bold text-slate-600">{smart.note}</span>
                         <span className="font-mono text-2xl font-extrabold text-slate-900 shrink-0">{fmt2(valueToNative(smart.type, smart.value))} <span className="text-sm text-slate-500">{nativeUnitLabel(smart.type)}</span></span>
                       </div>
-                      {/* Tolerance control */}
-                      <div className="mt-2.5 flex items-center gap-2 border-t border-border-subtle pt-2">
-                        <label className="text-xs font-bold text-text-muted">{tr("تحمل")}</label>
-                        <input type="range" min="1" max="50" step="1" value={smartTol} onChange={(e) => setSmartTol(parseInt(e.target.value, 10))} className="flex-1 h-1.5 bg-surface-rounded accent-accent-primary appearance-none cursor-pointer" />
-                        <span className="text-[10px] font-mono text-text-muted w-[32px] text-right">{smartTol}%</span>
-                      </div>
+                      {(mode === "symbols" || mode === "lines") && (
+                        <div className="mt-2.5 flex items-center gap-2 border-t border-border-subtle pt-2">
+                          <label className="text-xs font-bold text-text-muted">{tr("تحمل")}</label>
+                          <input
+                            type="range"
+                            min="1"
+                            max="50"
+                            step="1"
+                            value={smartTol}
+                            onChange={(e) => {
+                              const nextTolerance = parseInt(e.target.value, 10);
+                              setSmartTol(nextTolerance);
+                              if (lastTapRef.current) runSmart(mode, lastTapRef.current, sameDir, nextTolerance, refLength);
+                            }}
+                            className="flex-1 h-1.5 bg-surface-rounded accent-accent-primary appearance-none cursor-pointer"
+                          />
+                          <span className="text-[10px] font-mono text-text-muted w-[32px] text-right">{smartTol}%</span>
+                        </div>
+                      )}
                       {/* Reference length for Similar Lengths */}
                       {isLengthMode && (
                         <div className="mt-2.5 flex items-center gap-2 border-t border-border-subtle pt-2">
                           <label className="text-xs font-bold text-text-muted">{tr("الطول المرجعي")}</label>
-                          <input type="number" step="0.01" value={refLength} onChange={(e) => setRefLength(e.target.value)} placeholder={tr("مثال: 5.0")} className="flex-1 h-8 rounded-lg border border-border-subtle px-2 text-sm text-text qto-input-surface" />
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={refLength}
+                            onChange={(e) => {
+                              const nextLength = e.target.value;
+                              setRefLength(nextLength);
+                              if (lastTapRef.current) runSmart("lines", lastTapRef.current, sameDir, smartTol, nextLength);
+                            }}
+                            placeholder={tr("مثال: 5.0")}
+                            className="flex-1 h-8 rounded-lg border border-border-subtle px-2 text-sm text-text qto-input-surface"
+                          />
                           <span className="text-xs font-bold text-text-muted w-[48px] text-right">{nativeUnitLabel("length")}</span>
                         </div>
                       )}
@@ -1987,7 +1994,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                       )}
                       {mode === "lines" && (
                         <label className="mt-2 flex items-center gap-2 text-[13px] font-bold text-slate-700">
-                          <input type="checkbox" checked={sameDir} onChange={(e) => { setSameDir(e.target.checked); if (lastTapRef.current) runSmart("lines", lastTapRef.current, e.target.checked); }} className="h-4 w-4" />
+                          <input type="checkbox" checked={sameDir} onChange={(e) => { setSameDir(e.target.checked); if (lastTapRef.current) runSmart("lines", lastTapRef.current, e.target.checked, smartTol, refLength); }} className="h-4 w-4" />
                           {tr("نفس اتجاه الخط المضغوط فقط")}
                         </label>
                       )}

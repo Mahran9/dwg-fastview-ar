@@ -1221,3 +1221,21 @@ body.app-rail-is-collapsed #app-reopen-rail-btn {
   align-items: center !important;
   justify-content: center !important;
 }
+/* === FORCE MOBILE VIEWPORT FIT === */
+@media (max-width: 768px) {
+  html, body, #root, main, [class*="app"], [class*="layout"], [class*="container"] {
+    max-width: 100vw !important;
+    width: 100% !important;
+    overflow-x: clip !important;
+    box-sizing: border-box !important;
+  }
+  aside, nav, [class*="sidebar"], [class*="drawer"], [class*="menu"] {
+    max-width: 75vw !important;
+    min-width: 0 !important;
+    flex-shrink: 1 !important;
+  }
+  h1, h2, h3, p, span, div, button, a {
+    max-width: 100% !important;
+    word-wrap: break-word !important;
+  }
+}

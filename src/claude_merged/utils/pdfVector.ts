@@ -64,6 +64,7 @@ const rgbHex = (r: number, g: number, b: number) => `${hex2(r)}${hex2(g)}${hex2(
 
 function colorFromArgs(name: string, args: any[]): string | null {
   try {
+  try {
     if (/RGB/.test(name)) {
       if (typeof args[0] === "string") return args[0].replace("#", "").toUpperCase();
       const [r, g, b] = args;
@@ -81,6 +82,9 @@ function colorFromArgs(name: string, args: any[]): string | null {
     /* ignore */
   }
   return null;
+  } catch {
+    return null;
+  }
 }
 
 const pathArea = (pts: Pt[]) => {
@@ -233,11 +237,11 @@ export function extractVectorPaths(
 
   const colorOps: Record<number, { which: "s" | "f"; name: string }> = {};
   for (const n of ["setStrokeRGBColor", "setStrokeGray", "setStrokeCMYKColor"]) { try { if (typeof OPS !== "undefined" && OPS && OPS[n] != null) colorOps[OPS[n]] = { which: "s", name: n }; } catch {} }
-  for (const n of ["setFillRGBColor", "setFillGray", "setFillCMYKColor"]) if (OPS[n] != null) colorOps[OPS[n]] = { which: "f", name: n };
+  for (const n of ["setFillRGBColor", "setFillGray", "setFillCMYKColor"]) { try { if (typeof OPS !== "undefined" && OPS && OPS[n] != null) colorOps[OPS[n]] = { which: "f", name: n }; } catch {} }
 
   const paintKinds = new Map<number, { stroke: boolean; fill: boolean; close: boolean; none?: boolean }>();
   const setPaint = (n: string, stroke_: boolean, fill_: boolean, close_ = false, none = false) => {
-    if (OPS[n] != null) paintKinds.set(OPS[n], { stroke: stroke_, fill: fill_, close: close_, none });
+    if (typeof OPS !== "undefined" && OPS && OPS[n] != null) paintKinds.set(OPS[n], { stroke: stroke_, fill: fill_, close: close_, none });
   };
   setPaint("stroke", true, false);
   setPaint("closeStroke", true, false, true);
@@ -310,7 +314,7 @@ export function extractVectorPaths(
       const s = stack.pop();
       if (s) ({ ctm, stroke, fill, lw, dashed } = s);
     } else if (colorOps[fn]) {
-      const c = colorFromArgs(colorOps[fn].name, Array.from(args || []));
+      let c = null; try { c = colorFromArgs(colorOps[fn].name, Array.from(args || [])); } catch { c = null; }
       if (c) {
         if (colorOps[fn].which === "s") stroke = c;
         else fill = c;

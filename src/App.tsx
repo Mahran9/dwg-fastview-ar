@@ -1,3 +1,4 @@
+import { CadRibbonBar } from "./components/CadRibbonBar";
 import { ClaudeEngineDrawer } from "./components/ClaudeEngineDrawer";
 import { useState, useEffect, useCallback } from "react";
 import {
@@ -283,6 +284,9 @@ export default function App() {
 
   return (
     <ErrorBoundary>
+<CadRibbonBar />
+
+
       <div className="app-shell" dir={dir()} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
         {/* Drag & Drop Overlay */}
         {dragActive && (

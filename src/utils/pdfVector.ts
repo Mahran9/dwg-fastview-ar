@@ -64,6 +64,7 @@ const rgbHex = (r: number, g: number, b: number) => `${hex2(r)}${hex2(g)}${hex2(
 
 function colorFromArgs(name: string, args: any[]): string | null {
   try {
+  try {
     if (/RGB/.test(name)) {
       if (typeof args[0] === "string") return args[0].replace("#", "").toUpperCase();
       const [r, g, b] = args;
@@ -81,6 +82,9 @@ function colorFromArgs(name: string, args: any[]): string | null {
     /* ignore */
   }
   return null;
+  } catch {
+    return null;
+  }
 }
 
 const pathArea = (pts: Pt[]) => {
@@ -310,7 +314,7 @@ export function extractVectorPaths(
       const s = stack.pop();
       if (s) ({ ctm, stroke, fill, lw, dashed } = s);
     } else if (colorOps[fn]) {
-      const c = colorFromArgs(colorOps[fn].name, Array.from(args || []));
+      let c = null; try { c = colorFromArgs(colorOps[fn].name, Array.from(args || [])); } catch { c = null; }
       if (c) {
         if (colorOps[fn].which === "s") stroke = c;
         else fill = c;

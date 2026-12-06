@@ -1,6 +1,6 @@
 import React from "react";
 import { X, Copy, FileText, Layers, Ruler, Square, Palette, Minus, Hash } from "lucide-react";
-import { t as tr, dir, td } from "../i18n";
+import { t as tr, dir } from "../i18n";
 
 interface EntityProperties {
   type: string;
@@ -46,10 +46,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ entity, onClos
 
   const TypeIcon = TYPE_ICONS[entity.type] || FileText;
   const isDark = dark;
-
-  const copyToClipboard = (value: string, label: string) => {
-    navigator.clipboard.writeText(value);
-  };
 
   return (
     <div

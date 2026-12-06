@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React from "react";
 import { FileText, Minus, Circle, Hash, Type, Layers, Box, BarChart2, RefreshCw } from "lucide-react";
 import { t as tr, dir } from "../i18n";
 
@@ -94,7 +94,7 @@ export const StatisticsPanel: React.FC<StatisticsPanelProps> = ({
                     className="flex items-center justify-center w-8 h-8 rounded-lg text-white text-xs font-bold"
                     style={{ backgroundColor: item.color }}
                   >
-                    {item.icon}
+                    <item.icon className="w-4 h-4" />
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-xs font-medium text-text-muted truncate">{item.label}</div>
@@ -180,8 +180,8 @@ export function computeDxfStatistics(dxfTool: any): DxfStatistics | null {
     const flags = g.flags[i];
     const closed = (flags & 1) !== 0; // F_CLOSED
     const filled = (flags & 2) !== 0; // F_FILLED
-    const stroked = (flags & 4) !== 0; // F_STROKED
-    const dashed = (flags & 8) !== 0; // F_DASHED
+    // const _stroked = (flags & 4) !== 0; // F_STROKED
+    // const _dashed = (flags & 8) !== 0; // F_DASHED
 
     const ptCount = g.starts[i + 1] - g.starts[i];
 

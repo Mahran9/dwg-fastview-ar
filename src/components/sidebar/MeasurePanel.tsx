@@ -1,5 +1,5 @@
 import React from "react";
-import { X, Trash2, Copy, ListTodo, FileText, ChevronDown } from "lucide-react";
+import { X, ListTodo } from "lucide-react";
 import { t as tr, dir } from "../../i18n";
 import { TYPE_LABEL } from "../../components/BlueprintViewer";
 
@@ -7,8 +7,6 @@ interface MeasurePanelProps {
   pins: any[];
   selectedPinId: string | null;
   onSelectPin: (id: string | null) => void;
-  onConvertPinToItem: (pin: any) => void;
-  onRemovePin: (id: string) => void;
   onClearAll: () => void;
   onClose: () => void;
 }
@@ -17,8 +15,6 @@ export const MeasurePanel: React.FC<MeasurePanelProps> = ({
   pins,
   selectedPinId,
   onSelectPin,
-  onConvertPinToItem,
-  onRemovePin,
   onClearAll,
   onClose,
 }) => {

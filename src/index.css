@@ -610,6 +610,54 @@ canvas, svg {
   background: var(--surface-base);
 }
 
+/* Sidebar Panels (Properties, Layers, Measurements, Notes) */
+.sidebar-panels {
+  position: fixed;
+  top: 56px;
+  bottom: 0;
+  z-index: 150;
+  width: 320px;
+  max-width: 100%;
+  background: var(--surface-panel);
+  border-inline-start: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-xl);
+  transform: translateX(100%);
+  transition: transform var(--duration-normal) var(--ease-snap);
+  overflow: hidden;
+}
+
+[dir="ltr"] .sidebar-panels {
+  right: 0;
+}
+[dir="rtl"] .sidebar-panels {
+  left: 0;
+}
+
+.sidebar-panels.open {
+  transform: translateX(0);
+}
+
+/* Panel Slide Animation */
+.qto-panel-slide {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.qto-panel-open {
+  animation: slideInPanel var(--duration-normal) var(--ease-out);
+}
+
+@keyframes slideInPanel {
+  from {
+    opacity: 0;
+    transform: translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 /* Status Bar */
 .status-bar {
   display: flex;

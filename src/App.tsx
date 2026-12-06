@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   Upload,
   Plus,
@@ -12,19 +12,18 @@ import {
   FileCode,
   Brain,
   Home,
-  X,
   Check,
   AlertTriangle,
   Info,
   ExternalLink,
-  Settings,
-  HelpCircle,
+  FileSpreadsheet,
 } from "lucide-react";
 import { BlueprintViewer } from "./components/BlueprintViewer";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { BOQAssistantPanel } from "./components/BOQAssistantPanel";
 import { toggleTheme, effectiveTheme, initTheme } from "./theme";
 import { t as tr, getLang, setLang, dir, applyLang } from "./i18n";
-import type { BlueprintSheet, DisciplineType, MeasurementPin, SheetMarkup } from "./types";
+import type { BlueprintSheet, DisciplineType, MeasurementPin, SheetMarkup, TakeoffItem } from "./types";
 import { FileRibbon } from "./components/ribbon/FileRibbon";
 import { ViewRibbon } from "./components/ribbon/ViewRibbon";
 import { MeasureRibbon } from "./components/ribbon/MeasureRibbon";
@@ -78,7 +77,7 @@ function createBlankSheet(file: File, type: "pdf" | "dxf" | "image"): BlueprintS
   };
 }
 
-type NavSection = "home" | "viewer" | "sheets" | "takeoff" | "pricing" | "agent";
+type NavSection = "home" | "viewer" | "sheets" | "takeoff" | "pricing" | "agent" | "boqAssistant";
 type RibbonTab = "file" | "view" | "measure" | "markup" | "export";
 type SidebarPanel = "layers" | "measurements" | "notes" | "properties" | null;
 
@@ -95,6 +94,7 @@ export default function App() {
   const [activeRibbon, setActiveRibbon] = useState<RibbonTab>("file");
   const [activeSidebar, setActiveSidebar] = useState<SidebarPanel>(null);
   const [showFileMenu, setShowFileMenu] = useState(false);
+  const [takeoffItems, setTakeoffItems] = useState<TakeoffItem[]>([]);
 
   const activeSheet = sheets.find((s) => s.id === activeSheetId) || sheets[0];
   const sheetCount = sheets.length;
@@ -213,6 +213,11 @@ export default function App() {
     showToast(tr("تمت إضافة البند إلى الجدول: {0}", [pin.label]), "success");
   };
 
+  const handleAddTakeoffItem = (item: TakeoffItem) => {
+    setTakeoffItems(prev => [...prev, item]);
+    showToast(tr("تمت إضافة البند إلى الحصر: {0}", [item.description]), "success");
+  };
+
   const handleCalibrateSheet = (calibration: any) => {
     if (!activeSheet) return;
     setSheets(prev => prev.map(s => s.id === activeSheet!.id ? { ...s, calibration } : s));
@@ -242,14 +247,6 @@ export default function App() {
     setActiveSheetId(copy.id);
     addToRecent(copy);
     showToast(tr("تم عمل نسخة من المخطط"), "success");
-  };
-
-  const handleClearAll = () => {
-    if (!window.confirm(tr("هل تريد مسح جميع المخططات والبيانات؟"))) return;
-    setSheets([]);
-    setActiveSheetId("");
-    setActiveNav("home");
-    showToast(tr("تم مسح جميع البيانات"), "success");
   };
 
   const handleOpenRecent = (sheet: BlueprintSheet) => {
@@ -282,6 +279,7 @@ export default function App() {
     { id: "sheets", label: tr("المخططات"), icon: <FileText className="w-5 h-5" />, badge: sheetCount },
     { id: "takeoff", label: tr("حصر الكميات"), icon: <Image className="w-5 h-5" /> },
     { id: "pricing", label: tr("التسعير"), icon: <FileCode className="w-5 h-5" /> },
+    { id: "boqAssistant", label: tr("مساعد BOQ"), icon: <FileSpreadsheet className="w-5 h-5" /> },
     { id: "agent", label: tr("الوكيل الذكي"), icon: <Brain className="w-5 h-5" /> },
   ];
 
@@ -506,8 +504,6 @@ export default function App() {
               pins={activeSheet?.measurementPins || []}
               selectedPinId={null}
               onSelectPin={() => {}}
-              onConvertPinToItem={handleConvertPinToItem}
-              onRemovePin={handleRemoveMeasurementPin}
               onClearAll={() => { if (window.confirm(tr("حذف كل القياسات ({0})؟", [pinCount]))) { handleRemoveMeasurementPin("__all__"); } }}
               onClose={() => setActiveSidebar(null)}
             />
@@ -723,6 +719,19 @@ export default function App() {
                   </div>
                 )}
               </div>
+            )}
+
+            {activeNav === "boqAssistant" && (
+              <BOQAssistantPanel
+                sheets={sheets}
+                activeSheetId={activeSheetId}
+                takeoffItems={takeoffItems}
+                dxfLayers={activeSheet?.dxfLayers}
+                onAddTakeoffItem={handleAddTakeoffItem}
+                onClose={() => setActiveNav("viewer")}
+                unit={activeSheet?.calibration ? "م" : "px"}
+                dark={dark}
+              />
             )}
 
             {activeNav === "agent" && (

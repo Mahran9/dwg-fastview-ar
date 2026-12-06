@@ -1,10 +1,10 @@
 import React from "react";
-import { X, Eye, EyeOff, Search, Layers, ChevronRight } from "lucide-react";
+import { X, Eye, EyeOff, Search, Layers } from "lucide-react";
 import { t as tr, dir } from "../../i18n";
 import { getLayerColor } from "../../utils/dxfParser";
 
 interface LayersPanelProps {
-  layers: { name: string; entityCount: number; color: number }[];
+  layers: { name: string; entityCount: number; color?: string }[];
   layerState: Record<string, boolean>;
   onToggleLayer: (name: string) => void;
   onIsolateLayer: (name: string) => void;

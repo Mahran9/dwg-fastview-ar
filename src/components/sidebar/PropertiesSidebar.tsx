@@ -1,5 +1,5 @@
 import React from "react";
-import { X, Copy, Layers, Ruler, Square, Palette, Minus, Hash, FileText, ChevronRight } from "lucide-react";
+import { X, Copy, Layers, Ruler, Square, Minus, Hash, FileText } from "lucide-react";
 import { t as tr, dir } from "../../i18n";
 
 interface EntityProperties {

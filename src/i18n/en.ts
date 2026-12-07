@@ -811,6 +811,8 @@ export const EN: Record<string, string> = {
   "نظام": "System",
   "إعدادات": "Settings",
   "دائرة": "Circle",
+  "قوس": "Arc",
+  "ناقص": "Ellipse",
   "قلم": "Pen",
   "رسم": "Draw",
   "اضغط طرفي بُعد مكتوب على اللوحة": "Click both ends of a dimension shown on the drawing",

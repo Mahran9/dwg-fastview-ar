@@ -10,7 +10,7 @@ function num(v: number): string {
   return Number(v.toFixed(6)).toString();
 }
 
-export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string }[]): string {
+export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string }[]): string {
   const lines: string[] = [];
   const push = (code: number, value: string | number) => {
     lines.push(String(code));
@@ -154,6 +154,33 @@ export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string,
         for (const p of el.points) {
           push(10, num(p.x)); push(20, num(p.y));
         }
+      } else if (el.type === "arc") {
+        const cx = el.points[0].x;
+        const cy = el.points[0].y;
+        const r = Math.hypot(el.points[1].x - el.points[0].x, el.points[1].y - el.points[0].y);
+        const startAngle = Math.atan2(el.points[1].y - el.points[0].y, el.points[1].x - el.points[0].x) * 180 / Math.PI;
+        const endAngle = Math.atan2(el.points[2].y - el.points[0].y, el.points[2].x - el.points[0].x) * 180 / Math.PI;
+        push(0, "ARC");
+        push(8, "0");
+        push(10, num(cx));
+        push(20, num(cy));
+        push(30, num(0));
+        push(40, num(r));
+        push(50, num(startAngle));
+        push(51, num(endAngle));
+      } else if (el.type === "ellipse") {
+        const cx = el.points[0].x;
+        const cy = el.points[0].y;
+        const rx = Math.abs(el.points[1].x - el.points[0].x);
+        const ry = Math.abs(el.points[2].y - el.points[0].y);
+        push(0, "ELLIPSE");
+        push(8, "0");
+        push(10, num(cx));
+        push(20, num(cy));
+        push(30, num(0));
+        push(11, num(rx));
+        push(21, num(ry));
+        push(31, num(0));
       }
     }
   }
@@ -162,7 +189,7 @@ export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string,
   return lines.join("\n");
 }
 
-export function downloadDxf(parsed: ParsedDxfResult, fileName: string, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string }[]) {
+export function downloadDxf(parsed: ParsedDxfResult, fileName: string, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string }[]) {
   const content = generateDxf(parsed, layerState, drawnElements);
   const blob = new Blob([content], { type: "application/dxf" });
   const url = URL.createObjectURL(blob);

@@ -26,6 +26,7 @@ import {
   Search,
   Crosshair,
   RotateCw,
+  Activity,
   Printer,
   Share2,
   Magnet,
@@ -126,7 +127,7 @@ interface BlueprintViewerProps {
   onSelectedEntityChange?: (entity: DrawingEntityProperties | null) => void;
 }
 
-type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawPolyline" | "dimsettings" | SmartMode;
+type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "dimsettings" | SmartMode;
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point"];
@@ -259,7 +260,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   // Aspect of the page image as drawn: tells a rotated page apart on sheets read before the rotation was kept.
   const [loadedImage, setLoadedImage] = useState<{ url?: string; aspect: number } | null>(null);
   const imageAspect = loadedImage && loadedImage.url === sheet.imageUrl ? loadedImage.aspect : undefined;
-  const [drawnElements, setDrawnElements] = useState<{ type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string }[]>([]);
+  const [drawnElements, setDrawnElements] = useState<{ type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string }[]>([]);
   const [selectedDrawnIndex, setSelectedDrawnIndex] = useState<number | null>(null);
   const [showMoveDialog, setShowMoveDialog] = useState(false);
   const [moveDx, setMoveDx] = useState("0");
@@ -270,7 +271,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [dimPrecision, setDimPrecision] = useState(2);
   const [dimUnit, setDimUnit] = useState("m");
   const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle" | "radius"; value: number; unit: string; points: { x: number; y: number }[] } | null>(null);
-  const syncDrawnToBOQ = (el: { type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string }, action: "add" | "remove") => {
+  const syncDrawnToBOQ = (el: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string }, action: "add" | "remove") => {
     if (!onAddTakeoffItems && !onRemoveTakeoffItem) return;
     const id = `drawn-${el.type}-${el.points.map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`).join("-")}`;
     if (action === "add") {
@@ -321,8 +322,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       onRemoveTakeoffItem?.(id);
     }
   };
-  const historyRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string } }[]>([]);
-  const redoRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string } }[]>([]);
+  const historyRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string } }[]>([]);
+  const redoRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string } }[]>([]);
   const [draftName, setDraftName] = useState("");
   const [draftCat, setDraftCat] = useState("");
   const [localSelectedPinId, setLocalSelectedPinId] = useState<string | null>(null);
@@ -1341,6 +1342,25 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
 
+    if (toolMode === "drawArc" || toolMode === "drawEllipse") {
+      setSelectedPinId(null);
+      if (activePoints.length === 0) {
+        setActivePoints([{ x: normX, y: normY }]);
+      } else if (activePoints.length === 1) {
+        setActivePoints((prev) => [...prev, { x: normX, y: normY }]);
+      } else if (activePoints.length === 2) {
+        const pts = [activePoints[0], activePoints[1], { x: normX, y: normY }];
+        const newEl = { type: toolMode === "drawArc" ? "arc" as const : "ellipse" as const, points: pts, color: "#0d9488" };
+        setDrawnElements((prev) => [...prev, newEl]);
+        historyRef.current.push({ type: "add", element: newEl });
+        redoRef.current = [];
+        syncDrawnToBOQ(newEl, "add");
+        setActivePoints([]);
+      }
+      setPreviewPt(null);
+      return;
+    }
+
     if (toolMode === "drawPolyline") {
       setSelectedPinId(null);
       setActivePoints((prev) => [...prev, { x: normX, y: normY }]);
@@ -1758,7 +1778,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             rbGroup(tr("رسم"), <>
               <button onClick={() => pickTool("drawLine")} className={rbBtn(toolMode === "drawLine")} aria-pressed={toolMode === "drawLine"}><Minus className="w-5 h-5" />{tr("خط")}</button>
               <button onClick={() => pickTool("drawRect")} className={rbBtn(toolMode === "drawRect")} aria-pressed={toolMode === "drawRect"}><Square className="w-5 h-5" />{tr("مستطيل")}</button>
-              <button onClick={() => pickTool("drawCircle")} className={rbBtn(toolMode === "drawCircle")} aria-pressed={toolMode === "drawCircle"}><Circle className="w-5 h-5" />{tr("دائرة")}</button>
+               <button onClick={() => pickTool("drawCircle")} className={rbBtn(toolMode === "drawCircle")} aria-pressed={toolMode === "drawCircle"}><Circle className="w-5 h-5" />{tr("دائرة")}</button>
+               <button onClick={() => pickTool("drawArc")} className={rbBtn(toolMode === "drawArc")} aria-pressed={toolMode === "drawArc"}><Activity className="w-5 h-5" />{tr("قوس")}</button>
+               <button onClick={() => pickTool("drawEllipse")} className={rbBtn(toolMode === "drawEllipse")} aria-pressed={toolMode === "drawEllipse"}><RotateCw className="w-5 h-5" />{tr("ناقص")}</button>
                <button onClick={() => pickTool("drawPolyline")} className={rbBtn(toolMode === "drawPolyline")} aria-pressed={toolMode === "drawPolyline"}><Pencil className="w-5 h-5" />{tr("متعدد")}</button>
                <button onClick={() => setShowMoveDialog(true)} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><Move className="w-5 h-5" />{tr("تحريك")}</button>
                <button onClick={copyDrawn} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><Copy className="w-5 h-5" />{tr("نسخ")}</button>
@@ -1890,6 +1912,26 @@ rbGroup(tr("تصدير اللوحة مع القياسات والتعليقات")
                 const cy = el.points[0].y * size.h;
                 const r = Math.hypot(el.points[1].x - el.points[0].x, el.points[1].y - el.points[0].y) * size.w;
                 return <circle key={i} cx={cx} cy={cy} r={r} stroke={color} fill="none" strokeWidth={sw} />;
+              }
+              if (el.type === "arc") {
+                const cx = el.points[0].x * size.w;
+                const cy = el.points[0].y * size.h;
+                const r = Math.hypot(el.points[1].x - el.points[0].x, el.points[1].y - el.points[0].y) * size.w;
+                const startAngle = Math.atan2(el.points[1].y - el.points[0].y, el.points[1].x - el.points[0].x);
+                const endAngle = Math.atan2(el.points[2].y - el.points[0].y, el.points[2].x - el.points[0].x);
+                const x1 = cx + r * Math.cos(startAngle);
+                const y1 = cy + r * Math.sin(startAngle);
+                const x2 = cx + r * Math.cos(endAngle);
+                const y2 = cy + r * Math.sin(endAngle);
+                const largeArc = Math.abs(endAngle - startAngle) % (2 * Math.PI) > Math.PI ? 1 : 0;
+                return <path key={i} d={`M ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 0 ${x2} ${y2}`} stroke={color} fill="none" strokeWidth={sw} />;
+              }
+              if (el.type === "ellipse") {
+                const cx = el.points[0].x * size.w;
+                const cy = el.points[0].y * size.h;
+                const rx = Math.abs(el.points[1].x - el.points[0].x) * size.w;
+                const ry = Math.abs(el.points[2].y - el.points[0].y) * size.h;
+                return <ellipse key={i} cx={cx} cy={cy} rx={rx} ry={ry} stroke={color} fill="none" strokeWidth={sw} />;
               }
               if (el.type === "polyline") {
                 const pts = el.points.map((p) => `${p.x * size.w},${p.y * size.h}`).join(" ");

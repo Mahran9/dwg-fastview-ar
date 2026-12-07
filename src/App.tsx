@@ -10,14 +10,13 @@ import {
   Image,
   FileCode,
   Brain,
-  Layers,
-  Ruler,
   Home,
   Check,
   AlertTriangle,
   Info,
   ExternalLink,
   Globe,
+  ArrowLeft,
 } from "lucide-react";
 import { BlueprintViewer } from "./components/BlueprintViewer";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -29,7 +28,6 @@ import type { BlueprintSheet, DisciplineType, DrawingEntityProperties, Measureme
 import { dxfUnitSymbol, parseDxfContent } from "./utils/dxfParser";
 import { decodeDxfBuffer, explainUnreadableDxf } from "./claude_merged/utils/dxfDecode";
 import { measurementPinToTakeoffItem } from "./utils/measurementToTakeoff";
-import { FileRibbon } from "./components/ribbon/FileRibbon";
 import { LayersPanel } from "./components/sidebar/LayersPanel";
 import { MeasurePanel } from "./components/sidebar/MeasurePanel";
 import { NotesPanel } from "./components/sidebar/NotesPanel";
@@ -245,7 +243,6 @@ function createEmptyCanvasSheet(): BlueprintSheet {
 }
 
 type NavSection = "home" | "viewer" | "sheets" | "takeoff" | "pricing" | "boqAssistant";
-type RibbonTab = "file" | "view";
 type SidebarPanel = "layers" | "measurements" | "notes" | "properties" | null;
 
 export default function App() {
@@ -262,9 +259,7 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 1440);
   const [activeNav, setActiveNav] = useState<NavSection>("home");
   const [recentFiles, setRecentFiles] = useState<BlueprintSheet[]>([]);
-  const [activeRibbon, setActiveRibbon] = useState<RibbonTab>("file");
   const [activeSidebar, setActiveSidebar] = useState<SidebarPanel>(null);
-  const [showFileMenu, setShowFileMenu] = useState(false);
   const [takeoffItems, setTakeoffItems] = useState<TakeoffItem[]>(() => {
     try {
       const stored = localStorage.getItem("qto-takeoff-items");
@@ -704,25 +699,6 @@ export default function App() {
     }
   };
 
-  const handleDeleteSheet = () => {
-    if (!activeSheet) return;
-    if (!window.confirm(tr("هل تريد حذف المخطط «{0}»؟", [activeSheet.title]))) return;
-    setSheets(prev => prev.filter(s => s.id !== activeSheet.id));
-    setActiveSheetId(sheets.length > 1 ? (sheets.find(s => s.id !== activeSheet.id)?.id || "") : "");
-    setActiveNav(sheets.length > 1 ? "viewer" : "home");
-    showToast(tr("تم حذف المخطط"), "success");
-  };
-
-  const handleDuplicateSheet = () => {
-    if (!activeSheet) return;
-    const id = newSheetId();
-    const copy = { ...activeSheet, id, sourceKey: `${activeSheet.sourceKey || activeSheet.fileName}:copy:${id}`, title: activeSheet.title + " " + tr("(نسخة)"), code: activeSheet.code + "-1" };
-    setSheets(prev => [...prev, copy]);
-    setActiveSheetId(copy.id);
-    addToRecent(copy);
-    showToast(tr("تم عمل نسخة من المخطط"), "success");
-  };
-
   const handleOpenRecent = (sheet: BlueprintSheet) => {
     if (!sheets.find(s => s.id === sheet.id)) {
       const saved = readPersistedSheetState(sheet.sourceKey || `id:${sheet.id}`);
@@ -782,11 +758,6 @@ export default function App() {
     { id: "boqAssistant", label: tr("المساعد الهندسي"), icon: <Brain className="w-5 h-5" /> },
   ];
 
-  const ribbonTabs: { id: RibbonTab; label: string }[] = [
-    { id: "file", label: tr("ملف") },
-    { id: "view", label: tr("عرض اللوحة") },
-  ];
-
   return (
     <ErrorBoundary>
       <div ref={appShellRef} className={`app-shell ${sidebarCollapsed ? "nav-collapsed" : ""} ${activeSidebar ? "has-side-panel" : ""}`} dir={dir()} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
@@ -827,6 +798,10 @@ export default function App() {
               <p className="brand-subtitle">{tr("عارض المخططات الهندسية")}</p>
             </div>
           </div>
+
+          <button onClick={() => setActiveNav("home")} aria-label={tr("العودة للشاشة الرئيسية")} title={tr("العودة للشاشة الرئيسية")} className="btn btn-icon" disabled={activeNav === "home"}>
+            <ArrowLeft className="w-4 h-4" />
+          </button>
 
           <div className="flex items-center gap-1.5 flex-1 justify-end min-w-0">
             <button onClick={handleThemeToggle} aria-label={dark ? tr("الوضع النهاري") : tr("الوضع الليلي")} title={dark ? tr("الوضع النهاري") : tr("الوضع الليلي")} className="btn btn-icon">
@@ -879,62 +854,6 @@ export default function App() {
             <input ref={sheetStateInputRef} type="file" hidden onChange={handleImportSheetState} accept=".json,application/json" />
           </div>
         </header>
-
-        {/* Ribbon Bar */}
-        <div className="ribbon-bar" role="tablist" aria-label={tr("شريط الأدوات")}>
-          <div className="ribbon-tabs" role="tablist">
-            {ribbonTabs.map((tab) => (
-              <button
-                key={tab.id}
-                role="tab"
-                aria-selected={activeRibbon === tab.id}
-                onClick={() => {
-                  if (tab.id === "file" && activeRibbon === "file") setShowFileMenu((open) => !open);
-                  else { setActiveRibbon(tab.id); setShowFileMenu(false); }
-                }}
-                className={`ribbon-tab ${activeRibbon === tab.id ? "active" : ""}`}
-              >
-                {tab.label}
-              </button>
-            ))}
-            {activeRibbon === "file" && showFileMenu && (
-              <div className="ribbon-file-menu" role="menu">
-                <FileRibbon
-                  onNewFile={handleNewFile}
-                  onOpenFile={handleNewFile}
-                  onSaveProject={() => showToast(tr("يُحفظ جدول الكميات تلقائياً على هذا الجهاز؛ حفظ نسخة كاملة من المخططات غير متاح حالياً."), "info")}
-                  onSaveAs={handleDuplicateSheet}
-                  onSettings={() => showToast(tr("لا توجد لوحة إعدادات متاحة حالياً."), "info")}
-                  onHelp={() => showToast(tr("استخدم أدوات العارض والقياس من شريطه الداخلي."), "info")}
-                  onCloseProject={handleDeleteSheet}
-                  onPrint={() => window.print()}
-                  onExportImage={() => { setActiveNav("viewer"); showToast(tr("استخدم زر التصدير داخل العارض لحفظ صورة المخطط."), "info"); }}
-                  onExportShare={() => showToast(tr("المشاركة المباشرة غير متاحة؛ استخدم تصدير المخطط من العارض."), "info")}
-                  onExportQuantities={() => setActiveNav("takeoff")}
-                  hasActiveSheet={!!activeSheet}
-                  hasMeasurements={pinCount > 0}
-                />
-              </div>
-            )}
-          </div>
-
-          <div className="ribbon-content">
-            {activeRibbon === "view" && activeSheet && (
-              <div className="flex flex-wrap items-center gap-2 p-2" role="toolbar" aria-label={tr("لوحات المخطط")}>
-                <button onClick={() => setActiveSidebar(activeSidebar === "layers" ? null : "layers")} disabled={!activeSheet.dxfLayers?.length} className="btn btn-secondary disabled:opacity-50">
-                  <Layers className="h-4 w-4" /> {tr("الطبقات")}
-                </button>
-                <button onClick={() => setActiveSidebar(activeSidebar === "measurements" ? null : "measurements")} className="btn btn-secondary">
-                  <Ruler className="h-4 w-4" /> {tr("القياسات ({0})", [pinCount])}
-                </button>
-                <button onClick={() => setActiveSidebar(activeSidebar === "properties" ? null : "properties")} disabled={!selectedEntity} className="btn btn-secondary disabled:opacity-50">
-                  <Info className="h-4 w-4" /> {tr("خصائص العنصر المحدد")}
-                </button>
-                <span className="ms-auto text-xs text-text-muted">{tr("أدوات القياس والتعليق والتصدير متاحة داخل العارض.")}</span>
-              </div>
-            )}
-          </div>
-        </div>
 
         {/* Navigation Sidebar */}
         <aside className={`nav-sidebar ${sidebarCollapsed ? "collapsed" : "expanded"}`} role="navigation" aria-label={tr("التنقل الرئيسي")}>

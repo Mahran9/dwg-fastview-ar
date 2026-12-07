@@ -375,7 +375,7 @@ canvas, svg {
   background: var(--surface-base);
   --nav-width: 260px;
   --topbar-height: 56px;
-  --chrome-height: 80px;
+  --chrome-height: 56px;
 }
 .app-shell.nav-collapsed {
   --nav-width: 64px;
@@ -510,7 +510,7 @@ canvas, svg {
 /* Navigation Sidebar */
 .nav-sidebar {
   position: fixed;
-  top: var(--chrome-height);
+  top: 0;
   bottom: 0;
   z-index: 200;
   display: flex;
@@ -1324,7 +1324,7 @@ html, body, #root {
   .app-shell {
     --nav-width: 48px;
     --topbar-height: 52px;
-    --chrome-height: 76px;
+    --chrome-height: 56px;
   }
 
   .app-shell.nav-collapsed {

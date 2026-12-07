@@ -225,6 +225,25 @@ function createBlankSheet(file: File, type: "pdf" | "dxf" | "image"): BlueprintS
   };
 }
 
+function createEmptyCanvasSheet(): BlueprintSheet {
+  const id = newSheetId();
+  return {
+    id,
+    sourceKey: `blank:${id}`,
+    code: `S-${(Date.now() % 10000).toString().padStart(4, "0")}`,
+    title: tr("لوحة عمل فارغة"),
+    discipline: tr("معماري") as DisciplineType,
+    fileType: "dxf",
+    fileName: "blank.dxf",
+    fileSize: "0 " + tr("كيلوبايت"),
+    scale: tr("غير معاير"),
+    status: "new",
+    measurementPins: [],
+    markups: [],
+    createdAt: new Date().toISOString(),
+  };
+}
+
 type NavSection = "home" | "viewer" | "sheets" | "takeoff" | "pricing" | "boqAssistant";
 type RibbonTab = "file" | "view";
 type SidebarPanel = "layers" | "measurements" | "notes" | "properties" | null;
@@ -1125,36 +1144,31 @@ export default function App() {
             )}
 
             {(activeNav === "viewer" || activeNav === "sheets") && (!sheets.length || !activeSheet) && (
-              <div className="qto-viewer-enter absolute inset-0 flex items-center justify-center p-6" style={{ background: "var(--bg-app)" }}>
-                <div className="w-full max-w-2xl text-center">
-                  <div className="mb-6 flex justify-center">
-                    <div className="grid h-20 w-20 place-items-center rounded-2xl" style={{ background: "var(--accent-soft)", color: "var(--accent)" }}>
-                      <LayoutDashboard className="h-10 w-10" />
-                    </div>
-                  </div>
-                  <h2 className="mb-2 text-2xl font-extrabold" style={{ color: "var(--text-primary)" }}>{tr("DWG FastView")}</h2>
-                  <p className="mb-8 text-sm" style={{ color: "var(--text-muted)" }}>{tr("عارض ومقياس المخططات الهندسية (DWG/DXF/PDF)")}</p>
-                  {sheets.length > 0 ? (
-                    <div className="mb-6">
-                      <p className="mb-3 text-sm font-bold" style={{ color: "var(--text-secondary)" }}>{tr("المخططات المحفوظة")}</p>
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        {sheets.map((s) => (
-                          <button key={s.id} onClick={() => { setActiveSheetId(s.id); setActiveNav("viewer"); }} className="flex items-center gap-3 rounded-xl border p-3 text-start transition hover:shadow-md" style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}>
-                            <FileText className="h-8 w-8 shrink-0" style={{ color: "var(--accent)" }} />
-                            <div className="min-w-0">
-                              <div className="truncate text-sm font-bold" style={{ color: "var(--text-primary)" }}>{s.title}</div>
-                              <div className="text-xs" style={{ color: "var(--text-muted)" }}>{s.fileType.toUpperCase()} · {s.code}</div>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-                  <button onClick={handleNewFile} className="btn btn-primary mx-auto" style={{ padding: "12px 24px", fontSize: "16px" }}>
-                    <Plus className="h-5 w-5" /> {tr("فتح ملف (DWG / DXF / PDF)")}
-                  </button>
-                  <p className="mt-4 text-xs" style={{ color: "var(--text-muted)" }}>{tr("أو اسحب ملفاً وأفلته هنا")}</p>
-                </div>
+              <div className="qto-viewer-enter absolute inset-0">
+                <BlueprintViewer
+                  sheet={createEmptyCanvasSheet()}
+                  sheets={sheets}
+                  onSheetChange={(id) => { setActiveSheetId(id); setActiveNav("viewer"); }}
+                  onAddMeasurementPin={handleAddMeasurementPin}
+                  onRemoveMeasurementPin={handleRemoveMeasurementPin}
+                  onConvertPinToItem={handleConvertPinToItem}
+                  onCalibrateSheet={handleCalibrateSheet}
+                  onSaveMarkups={handleSaveMarkups}
+                  onPdfPageChange={handlePdfPageChange}
+                  onExportSheetState={handleExportSheetState}
+                  onImportSheetState={() => sheetStateInputRef.current?.click()}
+                  onNote={showToast}
+                  takeoffItems={takeoffItems}
+                  layerState={{}}
+                  onLayerStateChange={handleLayerStateChange}
+                  frozenLayerState={{}}
+                  onFrozenLayerStateChange={handleFrozenLayerStateChange}
+                  selectedPinId={selectedPinId}
+                  onSelectedPinChange={setSelectedPinId}
+                  onSelectedEntityChange={setSelectedEntity}
+                  onAddTakeoffItems={handleAddTakeoffItems}
+                  onRemoveTakeoffItem={handleRemoveTakeoffItem}
+                />
               </div>
             )}
 

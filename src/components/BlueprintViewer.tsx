@@ -1337,8 +1337,16 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
     if (toolMode === "count" || toolMode === "length" || toolMode === "area" || toolMode === "angle" || toolMode === "radius") {
       setSelectedPinId(null);
+      if (toolMode === "length" && activePoints.length >= 1) {
+        setActivePoints((prev) => [...prev, { x: normX, y: normY }]);
+        setPreviewPt(null);
+        // auto-finish after 2 points
+        setTimeout(() => finishMeasure(), 0);
+        return;
+      }
       setActivePoints((prev) => [...prev, { x: normX, y: normY }]);
       setPreviewPt(null);
+      return;
     }
   };
 

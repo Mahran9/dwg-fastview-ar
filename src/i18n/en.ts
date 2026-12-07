@@ -675,6 +675,7 @@ export const EN: Record<string, string> = {
   "لديك {0} مخططاً محملاً. اختر واحداً من القائمة الجانبية أو من الأسفل.": "You have {0} drawings loaded. Choose one from the sidebar or bottom navigation.",
   "فتح ملف جديد": "Open a New File",
   "المخططات الحالية": "Current Drawings",
+  "المخططات (ملفات المخططات)": "Drawings (Drawing Files)",
   "قائمة القياسات في ملف الحالة غير صالحة.": "The measurement list in the state file is invalid.",
   "قائمة التعليقات في ملف الحالة غير صالحة.": "The markup list in the state file is invalid.",
   "تعليقات صفحات PDF في ملف الحالة غير صالحة.": "The PDF page markups in the state file are invalid.",

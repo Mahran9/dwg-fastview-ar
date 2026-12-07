@@ -1044,19 +1044,22 @@ export default function App() {
 
                 <div className="welcome-recent">
                   <div className="welcome-recent-header">
-                    <h3 className="welcome-recent-title">{tr("المخططات الحالية")}</h3>
+                    <h3 className="welcome-recent-title">{tr("المخططات (ملفات المخططات)")}</h3>
                   </div>
                   <div className="recent-list">
-                    {sheets.map((sheet) => (
-                      <button key={sheet.id} onClick={() => { setActiveSheetId(sheet.id); setActiveNav("viewer"); }} className="recent-item">
-                        <div className="recent-icon"><FileText className="w-5 h-5" /></div>
-                        <div className="recent-info">
-                          <div className="recent-name">{sheet.title}</div>
-                          <div className="recent-meta">{td(sheet.fileSize)} • {tr("القياسات")}: <span dir="ltr">{sheet.measurementPins?.length || 0}</span></div>
-                        </div>
-                        <ExternalLink className="w-4 h-4 text-text-muted" />
-                      </button>
-                    ))}
+                    {sheets.map((sheet) => {
+                      const ext = sheet.fileName.split(".").pop()?.toUpperCase() || sheet.fileType.toUpperCase();
+                      return (
+                        <button key={sheet.id} onClick={() => { setActiveSheetId(sheet.id); setActiveNav("viewer"); }} className="recent-item">
+                          <div className="recent-icon"><FileText className="w-5 h-5" /></div>
+                          <div className="recent-info">
+                            <div className="recent-name">{sheet.title}</div>
+                            <div className="recent-meta" dir="ltr">{ext} • {td(sheet.fileSize)} • {tr("القياسات")}: <span dir="ltr">{sheet.measurementPins?.length || 0}</span></div>
+                          </div>
+                          <ExternalLink className="w-4 h-4 text-text-muted" />
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>

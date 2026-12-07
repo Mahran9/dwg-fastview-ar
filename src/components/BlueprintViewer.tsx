@@ -265,6 +265,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [showMoveDialog, setShowMoveDialog] = useState(false);
   const [moveDx, setMoveDx] = useState("0");
   const [moveDy, setMoveDy] = useState("0");
+  const [showCopyDialog, setShowCopyDialog] = useState(false);
+  const [copyDx, setCopyDx] = useState("0");
+  const [copyDy, setCopyDy] = useState("0");
+  const [showOffsetDialog, setShowOffsetDialog] = useState(false);
+  const [offsetDistance, setOffsetDistance] = useState("0");
   const [showRotateDialog, setShowRotateDialog] = useState(false);
   const [rotateAngle, setRotateAngle] = useState("0");
   const [showScaleDialog, setShowScaleDialog] = useState(false);
@@ -1609,16 +1614,33 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     syncDrawnToBOQ(moved, "add");
   };
 
-  const copyDrawn = () => {
+  const applyCopy = () => {
+    const dx = parseFloat(copyDx) || 0;
+    const dy = parseFloat(copyDy) || 0;
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
-    const copy = { ...el, points: el.points.map((p) => ({ x: p.x + 0.05, y: p.y + 0.05 })) };
+    const copy = { ...el, points: el.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
     setDrawnElements((prev) => [...prev, copy]);
     const newIndex = drawnElements.length;
     setSelectedDrawnIndex(newIndex);
     historyRef.current.push({ type: "add", element: copy });
     redoRef.current = [];
     syncDrawnToBOQ(copy, "add");
+    setShowCopyDialog(false);
+    setCopyDx("0");
+    setCopyDy("0");
+  };
+
+  const applyOffset = (distance: number) => {
+    if (selectedDrawnIndex === null) return;
+    const el = drawnElements[selectedDrawnIndex];
+    const offsetted = { ...el, points: el.points.map((p) => ({ x: p.x + distance, y: p.y + distance })) };
+    setDrawnElements((prev) => [...prev, offsetted]);
+    historyRef.current.push({ type: "add", element: offsetted });
+    redoRef.current = [];
+    syncDrawnToBOQ(offsetted, "add");
+    setShowOffsetDialog(false);
+    setOffsetDistance("0");
   };
 
   const applyMove = () => {
@@ -2070,11 +2092,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             </>, "draw"),
             rbGroup(tr("تعديل"), <>
               <button onClick={() => setShowMoveDialog(true)} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><Move className="w-5 h-5" />{tr("تحريك")}</button>
-              <button onClick={copyDrawn} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><Copy className="w-5 h-5" />{tr("نسخ")}</button>
+              <button onClick={() => setShowCopyDialog(true)} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><Copy className="w-5 h-5" />{tr("نسخ")}</button>
               <button onClick={() => { setShowRotateDialog(true); }} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><RotateCw className="w-5 h-5" />{tr("تدوير")}</button>
               <button onClick={() => { setShowScaleDialog(true); }} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><Square className="w-5 h-5" />{tr("تحجيم")}</button>
               <button onClick={() => { pickTool("mirror"); setActivePoints([]); }} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><FlipVertical2 className="w-5 h-5" />{tr("مرآة")}</button>
               <button onClick={applyErase} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><Trash2 className="w-5 h-5" />{tr("مسح")}</button>
+              <button onClick={() => setShowOffsetDialog(true)} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><RotateCw className="w-5 h-5" />{tr("الإزاحة الموازية")}</button>
             </>, "modify"),
             rbGroup(tr("العرض"), <>
               {sheet.dxfLayers && sheet.dxfLayers.length > 0 && (
@@ -3108,6 +3131,44 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             <div className="flex gap-2 justify-end">
               <button onClick={() => setShowMoveDialog(false)} className="px-3 py-1 rounded border text-xs">{tr("إلغاء")}</button>
               <button onClick={applyMove} className="px-3 py-1 rounded bg-accent text-white text-xs">{tr("تطبيق")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showCopyDialog && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-surface-panel rounded-xl p-4 shadow-xl w-72" dir={dir()}>
+            <h3 className="text-sm font-bold mb-3">{tr("نسخ العنصر")}</h3>
+            <div className="flex gap-2 mb-3">
+              <label className="flex-1 text-xs">
+                dX
+                <input type="text" lang="en" inputMode="decimal" dir="ltr" value={copyDx} onChange={(e) => setCopyDx(e.target.value)} className="w-full h-8 rounded border px-2 text-sm" />
+              </label>
+              <label className="flex-1 text-xs">
+                dY
+                <input type="text" lang="en" inputMode="decimal" dir="ltr" value={copyDy} onChange={(e) => setCopyDy(e.target.value)} className="w-full h-8 rounded border px-2 text-sm" />
+              </label>
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button onClick={() => setShowCopyDialog(false)} className="px-3 py-1 rounded border text-xs">{tr("إلغاء")}</button>
+              <button onClick={applyCopy} className="px-3 py-1 rounded bg-accent text-white text-xs">{tr("تطبيق")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showOffsetDialog && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-surface-panel rounded-xl p-4 shadow-xl w-72" dir={dir()}>
+            <h3 className="text-sm font-bold mb-3">{tr("الإزاحة الموازية")}</h3>
+            <div className="flex gap-2 mb-3">
+              <label className="flex-1 text-xs">
+                {tr("مسافة الإزاحة")}
+                <input type="text" lang="en" inputMode="decimal" dir="ltr" value={offsetDistance} onChange={(e) => setOffsetDistance(e.target.value)} className="w-full h-8 rounded border px-2 text-sm" />
+              </label>
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button onClick={() => setShowOffsetDialog(false)} className="px-3 py-1 rounded border text-xs">{tr("إلغاء")}</button>
+              <button onClick={() => applyOffset(parseFloat(offsetDistance) || 0)} className="px-3 py-1 rounded bg-accent text-white text-xs">{tr("تطبيق")}</button>
             </div>
           </div>
         </div>

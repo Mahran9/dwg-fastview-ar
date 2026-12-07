@@ -123,7 +123,7 @@ interface BlueprintViewerProps {
   onSelectedEntityChange?: (entity: DrawingEntityProperties | null) => void;
 }
 
-type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | SmartMode;
+type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawPolyline" | SmartMode;
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point"];
@@ -254,9 +254,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [loadedImage, setLoadedImage] = useState<{ url?: string; aspect: number } | null>(null);
   const imageAspect = loadedImage && loadedImage.url === sheet.imageUrl ? loadedImage.aspect : undefined;
   const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle" | "radius"; value: number; unit: string; points: { x: number; y: number }[] } | null>(null);
-  const [drawnElements, setDrawnElements] = useState<{ type: "line" | "rect"; points: { x: number; y: number }[]; color: string }[]>([]);
-  const historyRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect"; points: { x: number; y: number }[]; color: string } }[]>([]);
-  const redoRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect"; points: { x: number; y: number }[]; color: string } }[]>([]);
+  const [drawnElements, setDrawnElements] = useState<{ type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string }[]>([]);
+  const historyRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string } }[]>([]);
+  const redoRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string } }[]>([]);
   const [draftName, setDraftName] = useState("");
   const [draftCat, setDraftCat] = useState("");
   const [localSelectedPinId, setLocalSelectedPinId] = useState<string | null>(null);
@@ -1214,18 +1214,25 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
 
-    if (toolMode === "drawLine" || toolMode === "drawRect") {
+    if (toolMode === "drawLine" || toolMode === "drawRect" || toolMode === "drawCircle") {
       setSelectedPinId(null);
       if (activePoints.length === 0) {
         setActivePoints([{ x: normX, y: normY }]);
       } else if (activePoints.length === 1) {
         const pts = [activePoints[0], { x: normX, y: normY }];
-        const newEl = { type: toolMode === "drawLine" ? "line" as const : "rect" as const, points: pts, color: "#0d9488" };
+        const newEl = { type: toolMode === "drawLine" ? "line" as const : toolMode === "drawRect" ? "rect" as const : "circle" as const, points: pts, color: "#0d9488" };
         setDrawnElements((prev) => [...prev, newEl]);
         historyRef.current.push({ type: "add", element: newEl });
         redoRef.current = [];
         setActivePoints([]);
       }
+      setPreviewPt(null);
+      return;
+    }
+
+    if (toolMode === "drawPolyline") {
+      setSelectedPinId(null);
+      setActivePoints((prev) => [...prev, { x: normX, y: normY }]);
       setPreviewPt(null);
       return;
     }
@@ -1328,6 +1335,15 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       else pickTool("select");
     }
     else if (e.key === "Enter" && !draft) {
+      if (toolMode === "drawPolyline" && activePoints.length >= 2) {
+        stop();
+        const newEl = { type: "polyline" as const, points: [...activePoints], color: "#0d9488" };
+        setDrawnElements((prev) => [...prev, newEl]);
+        historyRef.current.push({ type: "add", element: newEl });
+        redoRef.current = [];
+        setActivePoints([]);
+        return;
+      }
       if (showCommandLine && commandInput.trim()) { executeCommand(commandInput.trim()); setCommandInput(""); }
       else finishMeasure();
     }
@@ -1570,6 +1586,16 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 const w = Math.abs(el.points[1].x - el.points[0].x) * size.w;
                 const h = Math.abs(el.points[1].y - el.points[0].y) * size.h;
                 return <rect key={i} x={x} y={y} width={w} height={h} stroke={el.color} fill="none" strokeWidth={2} />;
+              }
+              if (el.type === "circle") {
+                const cx = el.points[0].x * size.w;
+                const cy = el.points[0].y * size.h;
+                const r = Math.hypot(el.points[1].x - el.points[0].x, el.points[1].y - el.points[0].y) * size.w;
+                return <circle key={i} cx={cx} cy={cy} r={r} stroke={el.color} fill="none" strokeWidth={2} />;
+              }
+              if (el.type === "polyline") {
+                const pts = el.points.map((p) => `${p.x * size.w},${p.y * size.h}`).join(" ");
+                return <polyline key={i} points={pts} stroke={el.color} fill="none" strokeWidth={2} />;
               }
               return null;
             })}
@@ -2437,6 +2463,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             rbGroup(tr("رسم"), <>
               <button onClick={() => pickTool("drawLine")} className={rbBtn(toolMode === "drawLine")} aria-pressed={toolMode === "drawLine"}><Minus className="w-5 h-5" />{tr("خط")}</button>
               <button onClick={() => pickTool("drawRect")} className={rbBtn(toolMode === "drawRect")} aria-pressed={toolMode === "drawRect"}><Square className="w-5 h-5" />{tr("مستطيل")}</button>
+              <button onClick={() => pickTool("drawCircle")} className={rbBtn(toolMode === "drawCircle")} aria-pressed={toolMode === "drawCircle"}><Circle className="w-5 h-5" />{tr("دائرة")}</button>
+              <button onClick={() => pickTool("drawPolyline")} className={rbBtn(toolMode === "drawPolyline")} aria-pressed={toolMode === "drawPolyline"}><Pencil className="w-5 h-5" />{tr("متعدد")}</button>
             </>, "draw"),
             rbGroup(tr("العرض"), <>
               {sheet.dxfLayers && sheet.dxfLayers.length > 0 && (

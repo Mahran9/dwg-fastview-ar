@@ -1796,7 +1796,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               </p>
               <div className="flex items-center gap-2">
                 <input
-                  type="number"
+                  type="text" lang="en" inputMode="decimal" dir="ltr"
                   step="0.01"
                   value={calibMetersInput}
                   onChange={(e) => setCalibMetersInput(e.target.value)}
@@ -2119,7 +2119,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                         <div className="mt-2.5 flex items-center gap-2 border-t border-border-subtle pt-2">
                           <label className="text-xs font-bold text-text-muted">{tr("الطول المرجعي")}</label>
                           <input
-                            type="number"
+                            type="text" lang="en" inputMode="decimal" dir="ltr"
                             step="0.01"
                             value={refLength}
                             onChange={(e) => {

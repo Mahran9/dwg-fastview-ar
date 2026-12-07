@@ -62,7 +62,7 @@ export const TakeoffTable: React.FC<TakeoffTableProps> = ({ items, mode, onOpenV
                   <td className="px-3 py-3 text-text">{td(item.category)}</td>
                   <td className="px-3 py-3">
                     <input
-                      type="number"
+                      type="text" lang="en" inputMode="decimal"
                       min="0"
                       step="any"
                       value={item.quantity}
@@ -79,7 +79,7 @@ export const TakeoffTable: React.FC<TakeoffTableProps> = ({ items, mode, onOpenV
                   <td className="px-3 py-3">
                     {mode === "pricing" ? (
                       <input
-                        type="number"
+                        type="text" lang="en" inputMode="decimal"
                         min="0"
                         step="any"
                         value={item.unitPrice}

@@ -61,7 +61,7 @@ export function applyLang() {
   if (typeof document === "undefined") return;
   document.documentElement.setAttribute("lang", lang);
   document.documentElement.setAttribute("dir", dir());
-  document.title = lang === "en" ? "DWG FastView - CAD Viewer & Takeoff" : "عارض المخططات الهندسية وحصر الكميات";
+  document.title = lang === "en" ? "DWG FastView - Quantity Takeoff" : "حاصر الكميات وعارض المخططات";
   document.querySelector<HTMLMetaElement>('meta[name="description"]')?.setAttribute(
     "content",
     lang === "en"

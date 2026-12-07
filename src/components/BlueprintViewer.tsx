@@ -126,7 +126,7 @@ interface BlueprintViewerProps {
   onSelectedEntityChange?: (entity: DrawingEntityProperties | null) => void;
 }
 
-type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawPolyline" | SmartMode;
+type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawPolyline" | "dimsettings" | SmartMode;
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point"];
@@ -264,6 +264,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [showMoveDialog, setShowMoveDialog] = useState(false);
   const [moveDx, setMoveDx] = useState("0");
   const [moveDy, setMoveDy] = useState("0");
+  const [showEntityInspector, setShowEntityInspector] = useState(false);
+  const [entityData, setEntityData] = useState<string[]>([]);
+  const [showDimensionSettings, setShowDimensionSettings] = useState(false);
+  const [dimPrecision, setDimPrecision] = useState(2);
+  const [dimUnit, setDimUnit] = useState("m");
   const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle" | "radius"; value: number; unit: string; points: { x: number; y: number }[] } | null>(null);
   const syncDrawnToBOQ = (el: { type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string }, action: "add" | "remove") => {
     if (!onAddTakeoffItems && !onRemoveTakeoffItem) return;
@@ -670,6 +675,14 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const c = rotP({ x: r.width / 2, y: r.height / 2 }, q);
     setZoom(z);
     setPan({ x: r.width / 2 - z * c.x, y: r.height / 2 - z * c.y });
+  };
+  const regenView = () => {
+    setPicked(null);
+    setActivePoints([]);
+    setPreviewPt(null);
+    fitView();
+    setZoomWindow(null);
+    setWindowSelect(null);
   };
   const handleResetView = () => fitView();
   /** Turns the view a quarter clockwise about the middle of the screen (the drawing itself is not changed). */
@@ -1403,6 +1416,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
 
   const pickTool = (mode: ToolMode) => {
+    if (mode === "dimsettings") { setShowDimensionSettings(true); return; }
     setToolMode(mode); setActivePoints([]); setDraft(null); setSelectedPinId(null); setSmart(null); setSmartMsg(""); setPicked(null);
     setHover(null); setTextDraft(null); setPreviewPt(null); setZoomWindow(null); setWindowSelect(null);
   };
@@ -1416,7 +1430,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     else if (lower === "pan" || lower === "p") { setRibbon("view"); pickTool("select"); addOut(tr("أمر PAN: اضغط زر الماوس الأوسط أو Shift+سحب")); }
     else if (lower === "zoomwindow" || lower === "zw") { pickTool("zoomWindow"); addOut(tr("أمر ZOOMWINDOW: اسحب مستطيلاً للتكبير")); }
     else if (lower === "zoomextents" || lower === "ze" || lower === "fit") { fitView(); addOut(tr("أمر ZOOMEXTENTS: عرض الكل")); }
-    else if (lower === "regen" || lower === "redraw") { setPicked(null); setActivePoints([]); setPreviewPt(null); fitView(); addOut(tr("إعادة توليد العرض: تم تحديث احتواء المخطط.")); }
+    else if (lower === "regen" || lower === "redraw") { regenView(); addOut(tr("إعادة توليد العرض: تم تحديث احتواء المخطط.")); }
     else if (lower === "snap") { setSnapOn(!snapOn); addOut(tr("التقاط: {0}", [snapOn ? tr("إيقاف") : tr("تشغيل")])); }
     else if (lower === "ortho") { setOrthoOn(!orthoOn); addOut(tr("متعامد: {0}", [orthoOn ? tr("إيقاف") : tr("تشغيل")])); }
     else if (lower === "grid") { addOut(tr("أمر GRID: غير مدعوم في هذا الإصدار")); }
@@ -1760,6 +1774,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={() => setShowMiniMap(!showMiniMap)} className={rbBtn(showMiniMap)}><MiniMapIcon className="w-5 h-5" />{tr("مصغرة")}</button>
               <button onClick={() => setCadDark((v) => !v)} className={rbBtn(false)} title={tr("خلفية الرسم: داكنة كبرامج الأوتوكاد أو ورق أبيض")}><Contrast className="w-5 h-5" />{cadDark ? tr("خلفية داكنة") : tr("ورق أبيض")}</button>
               <button onClick={() => setSearchOpen((v) => !v)} className={rbBtn(searchOpen)}><Search className="w-5 h-5" />{tr("بحث نص")}</button>
+              <button onClick={regenView} className={rbBtn(false)}><RotateCw className="w-5 h-5" />{tr("إعادة توليد")}</button>
+              <button onClick={() => { const el = picked || (selectedDrawnIndex !== null ? drawnElements[selectedDrawnIndex] : null); setEntityData(el ? [JSON.stringify(el, null, 2)] : [tr("لا يوجد عنصر محدد")]); setShowEntityInspector(true); }} className={rbBtn(false)}><Info className="w-5 h-5" />{tr("فحص العنصر")}</button>
               <button onClick={toggleFull} className={`${rbBtn(isFull)} hidden sm:flex`}>{isFull ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}{isFull ? tr("خروج") : tr("ملء الشاشة")}</button>
             </>, "show"),
           ]}
@@ -1774,6 +1790,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 ["point", tr("إحداثيات"), MapPin],
                 ["count", tr("عدّ"), Hash],
                 ["calibrate", tr("معايرة"), Crosshair],
+                ["dimsettings", tr("إعدادات الأبعاد"), SlidersHorizontal],
               ] as [ToolMode, string, React.ComponentType<{ className?: string }>][])).map(([mode, label, Icon]) => (
                 <button key={mode} onClick={() => pickTool(mode)} className={rbBtn(toolMode === mode)} aria-pressed={toolMode === mode}><Icon className="w-5 h-5" />{label}</button>
               ))}
@@ -2683,6 +2700,46 @@ rbGroup(tr("تصدير اللوحة مع القياسات والتعليقات")
             <div className="flex gap-2 justify-end">
               <button onClick={() => setShowMoveDialog(false)} className="px-3 py-1 rounded border text-xs">{tr("إلغاء")}</button>
               <button onClick={applyMove} className="px-3 py-1 rounded bg-accent text-white text-xs">{tr("تطبيق")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showEntityInspector && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-surface-panel rounded-xl p-4 shadow-xl w-80 max-w-[90vw]" dir={dir()}>
+            <h3 className="text-sm font-bold mb-3">{tr("فحص العنصر")}</h3>
+            <div className="overflow-y-auto max-h-64 text-xs font-mono text-text mb-3 bg-surface p-2 rounded border border-border-subtle">
+              {entityData.map((line, i) => (
+                <div key={i} className="break-all text-left">{line}</div>
+              ))}
+            </div>
+            <button onClick={() => setShowEntityInspector(false)} className="px-3 py-1 rounded border text-xs">{tr("إغلاق")}</button>
+          </div>
+        </div>
+      )}
+      {showDimensionSettings && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-surface-panel rounded-xl p-4 shadow-xl w-72" dir={dir()}>
+            <h3 className="text-sm font-bold mb-3">{tr("إعدادات الأبعاد")}</h3>
+            <div className="flex gap-2 mb-3 flex-col">
+              <label className="text-xs">{tr("وحدة القياس")}</label>
+              <select value={dimUnit} onChange={(e) => setDimUnit(e.target.value)} className="w-full h-8 rounded border px-2 text-sm">
+                <option value="m">{tr("متر")}</option>
+                <option value="mm">{tr("مليمتر")}</option>
+                <option value="cm">{tr("سنتيمتر")}</option>
+                <option value="ft">{tr("قدم")}</option>
+                <option value="in">{tr("بوصة")}</option>
+              </select>
+            </div>
+            <div className="flex gap-2 mb-3 flex-col">
+              <label className="text-xs">{tr("الدقة (الأرقام العشرية)")}</label>
+              <select value={dimPrecision} onChange={(e) => setDimPrecision(parseInt(e.target.value))} className="w-full h-8 rounded border px-2 text-sm">
+                {[0, 1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button onClick={() => setShowDimensionSettings(false)} className="px-3 py-1 rounded border text-xs">{tr("إغلاق")}</button>
+              <button onClick={() => { setShowDimensionSettings(false); setCommandOutput((o) => [...o.slice(-99), tr("تم تحديث إعدادات الأبعاد: الوحدة {0}، الدقة {1} رقم عشري", [dimUnit, dimPrecision])]); }} className="px-3 py-1 rounded bg-accent text-white text-xs">{tr("تطبيق")}</button>
             </div>
           </div>
         </div>

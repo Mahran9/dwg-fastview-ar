@@ -799,7 +799,7 @@ export default function App() {
             </div>
           </div>
 
-          <button onClick={() => setActiveNav("home")} aria-label={tr("العودة للشاشة الرئيسية")} title={tr("العودة للشاشة الرئيسية")} className="btn btn-icon" disabled={activeNav === "home"}>
+          <button onClick={() => setActiveNav("home")} aria-label={tr("العودة للشاشة الرئيسية")} title={tr("العودة للشاشة الرئيسية")} className={`btn btn-icon ${activeNav === "home" ? "hidden" : ""}`}>
             <ArrowLeft className="w-4 h-4" />
           </button>
 

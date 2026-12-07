@@ -61,6 +61,7 @@ import {
   Snowflake,
   Download,
   Upload,
+  FlipVertical2,
 } from "lucide-react";
 import {
   BlueprintSheet,
@@ -127,7 +128,7 @@ interface BlueprintViewerProps {
   onSelectedEntityChange?: (entity: DrawingEntityProperties | null) => void;
 }
 
-type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "dimsettings" | SmartMode;
+type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | SmartMode;
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point"];
@@ -265,6 +266,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [showMoveDialog, setShowMoveDialog] = useState(false);
   const [moveDx, setMoveDx] = useState("0");
   const [moveDy, setMoveDy] = useState("0");
+  const [showRotateDialog, setShowRotateDialog] = useState(false);
+  const [rotateAngle, setRotateAngle] = useState("0");
+  const [showScaleDialog, setShowScaleDialog] = useState(false);
+  const [scaleFactor, setScaleFactor] = useState("1");
   const [showEntityInspector, setShowEntityInspector] = useState(false);
   const [entityData, setEntityData] = useState<string[]>([]);
   const [showDimensionSettings, setShowDimensionSettings] = useState(false);
@@ -1361,6 +1366,74 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
 
+    if (toolMode === "mirror") {
+      setSelectedPinId(null);
+      const nextPoints = [...activePoints, { x: normX, y: normY }];
+      setActivePoints(nextPoints);
+      setPreviewPt(null);
+      if (nextPoints.length >= 2) {
+        applyMirror(nextPoints[0], nextPoints[1]);
+        setActivePoints([]);
+      }
+      return;
+    }
+
+    if (toolMode === "erase" && drawnElements.length > 0) {
+      setSelectedPinId(null);
+      let found = -1;
+      for (let i = drawnElements.length - 1; i >= 0; i--) {
+        const el = drawnElements[i];
+        let hit = false;
+        if (el.type === "line") {
+          const ax = el.points[0].x, ay = el.points[0].y;
+          const bx = el.points[1].x, by = el.points[1].y;
+          const dx = bx - ax, dy = by - ay;
+          const t = Math.max(0, Math.min(1, ((normX - ax) * dx + (normY - ay) * dy) / (dx * dx + dy * dy || 1)));
+          const px = ax + t * dx, py = ay + t * dy;
+          if (Math.hypot(normX - px, normY - py) < 0.02) hit = true;
+        } else if (el.type === "rect") {
+          const x1 = Math.min(el.points[0].x, el.points[1].x);
+          const y1 = Math.min(el.points[0].y, el.points[1].y);
+          const x2 = Math.max(el.points[0].x, el.points[1].x);
+          const y2 = Math.max(el.points[0].y, el.points[1].y);
+          if (normX >= x1 - 0.02 && normX <= x2 + 0.02 && normY >= y1 - 0.02 && normY <= y2 + 0.02) {
+            const nearBorder = normX <= x1 + 0.02 || normX >= x2 - 0.02 || normY <= y1 + 0.02 || normY >= y2 - 0.02;
+            if (nearBorder) hit = true;
+          }
+        } else if (el.type === "circle") {
+          const r = Math.hypot(el.points[1].x - el.points[0].x, el.points[1].y - el.points[0].y);
+          if (Math.abs(Math.hypot(normX - el.points[0].x, normY - el.points[0].y) - r) < 0.02) hit = true;
+        } else if (el.type === "arc") {
+          const cx = el.points[0].x;
+          const cy = el.points[0].y;
+          const r = Math.hypot(el.points[1].x - el.points[0].x, el.points[1].y - el.points[0].y);
+          if (Math.abs(Math.hypot(normX - cx, normY - cy) - r) < 0.02) hit = true;
+        } else if (el.type === "ellipse") {
+          const cx = el.points[0].x;
+          const cy = el.points[0].y;
+          const rx = Math.abs(el.points[1].x - el.points[0].x);
+          const ry = Math.abs(el.points[2].y - el.points[0].y);
+          const d = Math.hypot((normX - cx) / rx, (normY - cy) / ry);
+          if (Math.abs(d - 1) < 0.02) hit = true;
+        } else if (el.type === "polyline") {
+          for (let j = 1; j < el.points.length; j++) {
+            const ax = el.points[j - 1].x, ay = el.points[j - 1].y;
+            const bx = el.points[j].x, by = el.points[j].y;
+            const ddx = bx - ax, ddy = by - ay;
+            const t = Math.max(0, Math.min(1, ((normX - ax) * ddx + (normY - ay) * ddy) / (ddx * ddx + ddy * ddy || 1)));
+            const px = ax + t * ddx, py = ay + t * ddy;
+            if (Math.hypot(normX - px, normY - py) < 0.02) { hit = true; break; }
+          }
+        }
+        if (hit) { found = i; break; }
+      }
+      if (found >= 0) {
+        setSelectedDrawnIndex(found);
+        applyErase();
+      }
+      return;
+    }
+
     if (toolMode === "drawPolyline") {
       setSelectedPinId(null);
       setActivePoints((prev) => [...prev, { x: normX, y: normY }]);
@@ -1423,6 +1496,86 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setShowMoveDialog(false);
     setMoveDx("0");
     setMoveDy("0");
+  };
+
+  const centerOf = (el: { points: { x: number; y: number }[] }) => {
+    const cx = el.points.reduce((s, p) => s + p.x, 0) / el.points.length;
+    const cy = el.points.reduce((s, p) => s + p.y, 0) / el.points.length;
+    return { x: cx, y: cy };
+  };
+
+  const rotatePoint = (p: { x: number; y: number }, c: { x: number; y: number }, angle: number) => {
+    const co = Math.cos(angle);
+    const si = Math.sin(angle);
+    const dx = p.x - c.x;
+    const dy = p.y - c.y;
+    return { x: c.x + dx * co - dy * si, y: c.y + dx * si + dy * co };
+  };
+
+  const scalePoint = (p: { x: number; y: number }, c: { x: number; y: number }, f: number) => ({
+    x: c.x + (p.x - c.x) * f,
+    y: c.y + (p.y - c.y) * f,
+  });
+
+  const reflectPoint = (p: { x: number; y: number }, p1: { x: number; y: number }, p2: { x: number; y: number }) => {
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const t = ((p.x - p1.x) * dx + (p.y - p1.y) * dy) / (dx * dx + dy * dy || 1);
+    const proj = { x: p1.x + t * dx, y: p1.y + t * dy };
+    return { x: 2 * proj.x - p.x, y: 2 * proj.y - p.y };
+  };
+
+  const applyRotate = (angleDeg: number) => {
+    if (selectedDrawnIndex === null) return;
+    const el = drawnElements[selectedDrawnIndex];
+    const c = centerOf(el);
+    const angle = (angleDeg * Math.PI) / 180;
+    const rotated = { ...el, points: el.points.map((p) => rotatePoint(p, c, angle)) };
+    setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? rotated : e)));
+    historyRef.current.push({ type: "add", element: rotated });
+    redoRef.current = [];
+    syncDrawnToBOQ(el, "remove");
+    syncDrawnToBOQ(rotated, "add");
+    setShowRotateDialog(false);
+    setRotateAngle("0");
+  };
+
+  const applyScale = (factor: number) => {
+    if (selectedDrawnIndex === null) return;
+    const el = drawnElements[selectedDrawnIndex];
+    const c = centerOf(el);
+    const scaled = { ...el, points: el.points.map((p) => scalePoint(p, c, factor)) };
+    setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? scaled : e)));
+    historyRef.current.push({ type: "add", element: scaled });
+    redoRef.current = [];
+    syncDrawnToBOQ(el, "remove");
+    syncDrawnToBOQ(scaled, "add");
+    setShowScaleDialog(false);
+    setScaleFactor("1");
+  };
+
+  const applyMirror = (p1: { x: number; y: number }, p2: { x: number; y: number }) => {
+    if (selectedDrawnIndex === null) return;
+    const el = drawnElements[selectedDrawnIndex];
+    const mirrored = { ...el, points: el.points.map((p) => reflectPoint(p, p1, p2)) };
+    setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? mirrored : e)));
+    historyRef.current.push({ type: "add", element: mirrored });
+    redoRef.current = [];
+    syncDrawnToBOQ(el, "remove");
+    syncDrawnToBOQ(mirrored, "add");
+    setToolMode("select");
+    setActivePoints([]);
+  };
+
+  const applyErase = () => {
+    if (selectedDrawnIndex === null) return;
+    const el = drawnElements[selectedDrawnIndex];
+    setDrawnElements((prev) => prev.filter((_, i) => i !== selectedDrawnIndex));
+    historyRef.current.push({ type: "add", element: el });
+    redoRef.current = [];
+    syncDrawnToBOQ(el, "remove");
+    setSelectedDrawnIndex(null);
+    setToolMode("select");
   };
 
   const redoDraw = () => {
@@ -1777,7 +1930,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                <button onClick={() => pickTool("drawPolyline")} className={rbBtn(toolMode === "drawPolyline")} aria-pressed={toolMode === "drawPolyline"}><Pencil className="w-5 h-5" />{tr("متعدد")}</button>
                <button onClick={() => setShowMoveDialog(true)} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><Move className="w-5 h-5" />{tr("تحريك")}</button>
                <button onClick={copyDrawn} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><Copy className="w-5 h-5" />{tr("نسخ")}</button>
-            </>, "draw"),
+               <button onClick={() => { setShowRotateDialog(true); }} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><RotateCw className="w-5 h-5" />{tr("تدوير")}</button>
+               <button onClick={() => { setShowScaleDialog(true); }} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><Square className="w-5 h-5" />{tr("تحجيم")}</button>
+               <button onClick={() => { pickTool("mirror"); setActivePoints([]); }} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><FlipVertical2 className="w-5 h-5" />{tr("مرآة")}</button>
+               <button onClick={applyErase} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><Trash2 className="w-5 h-5" />{tr("مسح")}</button>
+             </>, "draw"),
             rbGroup(tr("العرض"), <>
               {sheet.dxfLayers && sheet.dxfLayers.length > 0 && (
                 <button onClick={() => setShowLayersDropdown(!showLayersDropdown)} className={rbBtn(showLayersDropdown)}><LayersIcon className="w-5 h-5" />{tr("الطبقات {0}", [sheet.dxfLayers.length])}</button>
@@ -2735,6 +2892,40 @@ rbGroup(tr("تصدير اللوحة مع القياسات والتعليقات")
             <div className="flex gap-2 justify-end">
               <button onClick={() => setShowMoveDialog(false)} className="px-3 py-1 rounded border text-xs">{tr("إلغاء")}</button>
               <button onClick={applyMove} className="px-3 py-1 rounded bg-accent text-white text-xs">{tr("تطبيق")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showRotateDialog && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-surface-panel rounded-xl p-4 shadow-xl w-72" dir={dir()}>
+            <h3 className="text-sm font-bold mb-3">{tr("تدوير العنصر")}</h3>
+            <div className="flex gap-2 mb-3">
+              <label className="flex-1 text-xs">
+                {tr("الزاوية (درجة)")}
+                <input type="text" lang="en" inputMode="decimal" dir="ltr" value={rotateAngle} onChange={(e) => setRotateAngle(e.target.value)} className="w-full h-8 rounded border px-2 text-sm" />
+              </label>
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button onClick={() => setShowRotateDialog(false)} className="px-3 py-1 rounded border text-xs">{tr("إلغاء")}</button>
+              <button onClick={() => applyRotate(parseFloat(rotateAngle) || 0)} className="px-3 py-1 rounded bg-accent text-white text-xs">{tr("تطبيق")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showScaleDialog && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-surface-panel rounded-xl p-4 shadow-xl w-72" dir={dir()}>
+            <h3 className="text-sm font-bold mb-3">{tr("تحجيم العنصر")}</h3>
+            <div className="flex gap-2 mb-3">
+              <label className="flex-1 text-xs">
+                {tr("معامل القياس")}
+                <input type="text" lang="en" inputMode="decimal" dir="ltr" value={scaleFactor} onChange={(e) => setScaleFactor(e.target.value)} className="w-full h-8 rounded border px-2 text-sm" />
+              </label>
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button onClick={() => setShowScaleDialog(false)} className="px-3 py-1 rounded border text-xs">{tr("إلغاء")}</button>
+              <button onClick={() => applyScale(parseFloat(scaleFactor) || 1)} className="px-3 py-1 rounded bg-accent text-white text-xs">{tr("تطبيق")}</button>
             </div>
           </div>
         </div>

@@ -975,9 +975,12 @@ export default function App() {
                   </p>
                 </div>
 
-                <div className="welcome-actions">
-                  <button onClick={handleNewFile} className="btn btn-primary" style={{ padding: "0.875rem 2rem", fontSize: "1rem" }}>
-                    <Upload className="w-5 h-5" /> {tr("فتح مخطط جديد")}
+                <div className="welcome-header-actions">
+                  <button onClick={handleNewFile} className="btn btn-primary">
+                    <Plus className="w-5 h-5" /> {tr("فتح مخطط جديد")}
+                  </button>
+                  <button onClick={() => document.getElementById('file-input')?.click()} className="btn btn-outline">
+                    <Upload className="w-5 h-5" /> {tr("فتح ملف")}
                   </button>
                 </div>
 

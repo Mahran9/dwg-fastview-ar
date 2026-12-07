@@ -276,6 +276,20 @@ canvas, svg {
   color: var(--accent-primary);
 }
 
+/* Outline */
+.btn-outline {
+  background: transparent;
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  padding: 0.5rem 1rem;
+  font-size: 0.875rem;
+}
+.btn-outline:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-accent);
+  color: var(--accent-primary);
+}
+
 /* Icon button */
 .btn-icon {
   display: grid;
@@ -543,7 +557,7 @@ canvas, svg {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 40px;
+  height: var(--topbar-height);
   padding: 0 1rem;
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -886,12 +900,21 @@ canvas, svg {
   max-width: 640px;
 }
 
-.welcome-quick-actions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 1rem;
+.welcome-header-actions {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: center;
+  margin-bottom: 2rem;
   width: 100%;
   max-width: 640px;
+}
+
+.welcome-quick-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 1rem;
+  width: 100%;
+  max-width: 720px;
   margin-bottom: 2.5rem;
 }
 .quick-action-card {
@@ -1405,8 +1428,12 @@ html, body, #root {
     margin-bottom: 1.5rem;
   }
 
+  .welcome-header-actions {
+    margin-bottom: 1rem;
+  }
+
   .welcome-quick-actions {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+    grid-template-columns: repeat(2, 1fr);
     gap: 0.625rem;
     margin-bottom: 1.5rem;
   }

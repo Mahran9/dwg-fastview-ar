@@ -72,6 +72,7 @@ import {
 } from "../types";
 // No sample drawings in standalone viewer
 import { renderDxfToCanvas, dxfMetersPerCanvasPixel, ParsedDxfResult, DXF_DARK_BG, getLayerColor, dxfUnitSymbol } from "../utils/dxfParser";
+import { downloadDxf } from "../utils/dxfExport";
 import { ptToMetres, stagePxPerPt } from "../utils/pdfPlan";
 import { pdfScaleDenominator, staleScale } from "../utils/sheetScale";
 import { loadGeometry, pageGeometryKey, PageGeometry } from "../utils/sheetGeometry";
@@ -2435,11 +2436,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             </>, "edit"),
           ]}
           {ribbon === "export" && [
-            rbGroup(tr("تصدير اللوحة مع القياسات والتعليقات"), <>
-              <button onClick={() => void exportSheet("png")} className={rbBtn(false)}><ImageDown className="w-5 h-5" />{tr("حفظ صورة")}</button>
-              <button onClick={() => void exportSheet("print")} className={rbBtn(false)}><Printer className="w-5 h-5" />{tr("طباعة")}</button>
-              <button onClick={() => void exportSheet("share")} className={rbBtn(false)}><Share2 className="w-5 h-5" />{tr("مشاركة")}</button>
-            </>, "out"),
+rbGroup(tr("تصدير اللوحة مع القياسات والتعليقات"), <>
+               <button onClick={() => void exportSheet("png")} className={rbBtn(false)}><ImageDown className="w-5 h-5" />{tr("حفظ صورة")}</button>
+               <button onClick={() => void exportSheet("print")} className={rbBtn(false)}><Printer className="w-5 h-5" />{tr("طباعة")}</button>
+               <button onClick={() => void exportSheet("share")} className={rbBtn(false)}><Share2 className="w-5 h-5" />{tr("مشاركة")}</button>
+               <button onClick={() => sheet.dxfData && downloadDxf(sheet.dxfData, sheet.fileName || "drawing.dxf", dxfLayerState)} disabled={!sheet.dxfData} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-5 h-5" />{tr("تصدير DXF")}</button>
+             </>, "out"),
             rbGroup(tr("حالة القياسات والتعليقات"), <>
               <button onClick={onExportSheetState} disabled={!onExportSheetState} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-5 h-5" />{tr("تصدير الحالة")}</button>
               <button onClick={onImportSheetState} disabled={!onImportSheetState} className={`${rbBtn(false)} disabled:opacity-40`}><Upload className="w-5 h-5" />{tr("استيراد الحالة")}</button>

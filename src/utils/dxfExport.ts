@@ -34,7 +34,7 @@ export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string,
   push(0, "TABLE");
   push(2, "LAYER");
   push(70, Object.keys(parsed.layers || {}).length);
-  for (const [name, layer] of Object.entries(parsed.layers || {})) {
+  for (const [name] of Object.entries(parsed.layers || {})) {
     if (layerState && layerState[name] === false) continue;
     push(0, "LAYER");
     push(2, name);

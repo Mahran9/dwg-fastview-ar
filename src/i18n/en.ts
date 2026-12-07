@@ -374,6 +374,7 @@ export const EN: Record<string, string> = {
   "الكمية غير صالحة في البند «{0}».": "The quantity is invalid for item «{0}».",
   "سعر الوحدة غير صالح في البند «{0}».": "The unit price is invalid for item «{0}».",
   "البند «{0}» غير مسعّر.": "Item «{0}» is unpriced.",
+  "بند بلا اسم": "Unnamed item",
   "الإجمالي غير صالح في البند «{0}».": "The total is invalid for item «{0}».",
   "الإجمالي لا يطابق الكمية × سعر الوحدة في البند «{0}».": "The total does not match quantity × unit price for item «{0}».",
   "كمية البند «{0}» تساوي صفراً؛ تحقق من القيمة.": "Item «{0}» has zero quantity; verify the value.",

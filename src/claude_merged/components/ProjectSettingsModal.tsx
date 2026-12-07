@@ -2,6 +2,7 @@ import React from "react";
 import { X } from "lucide-react";
 import { ProjectMetadata } from "../types";
 import { t } from "../i18n";
+import { NumInput } from "../../components/NumInput";
 
 // Stored in Arabic and translated where shown (td), so the project reads right in either language.
 const SYMBOLS: Record<string, string> = { SAR: "ر.س", AED: "د.إ", USD: "$", EGP: "ج.م", QAR: "ر.ق", KWD: "د.ك" };
@@ -34,7 +35,7 @@ export const ProjectSettingsModal: React.FC<{ metadata: ProjectMetadata; setMeta
             </select>
           </label>
           <label className={lbl}>{t("الضريبة %")}
-            <input type="number" inputMode="decimal" min={0} max={100} className={`${field} font-mono`} value={metadata.taxRate}
+            <NumInput dir="ltr" inputMode="decimal" min={0} max={100} className={`${field} font-mono`} value={metadata.taxRate}
               onChange={(e) => set({ taxRate: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })} />
           </label>
           <label className={`${lbl} col-span-2`}>{t("ملاحظات")}<textarea rows={2} className={field} value={metadata.notes || ""} onChange={(e) => set({ notes: e.target.value })} /></label>

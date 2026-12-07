@@ -9,6 +9,24 @@ import { applyLang } from "./i18n";
 applyLang();
 initTheme();
 
+// Numeric fields are text inputs (type=number is localised by the browser UI
+// locale, which shows Arabic-Indic digits). Normalise typed Arabic-Indic /
+// Persian digits and separators to Latin before React reads the value.
+if (typeof window !== "undefined") {
+  const nativeValueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  window.addEventListener("input", (event) => {
+    const el = event.target;
+    if (!(el instanceof HTMLInputElement) || !nativeValueSetter) return;
+    if (el.inputMode !== "decimal" && el.inputMode !== "numeric") return;
+    const normalised = el.value
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+      .replace(/٫/g, ".")
+      .replace(/[٬،]/g, "");
+    if (normalised !== el.value) nativeValueSetter.call(el, normalised);
+  }, true);
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ErrorBoundary>

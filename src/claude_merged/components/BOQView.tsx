@@ -24,6 +24,7 @@ import { pricingLines, usesStandardTable, isTableRow, tableRowCode, lineFromTabl
 import { LaborCard } from "./LaborCard";
 import { sheetScaleLabel } from "../utils/sheetScale";
 import { t, td, isEn } from "../i18n";
+import { NumInput } from "../../components/NumInput";
 
 interface BOQViewProps {
   metadata: ProjectMetadata;
@@ -109,7 +110,7 @@ export const BOQView: React.FC<BOQViewProps> = ({
     if (it) onUpdateItem({ ...it, quantity: q, totalPrice: Number((q * (it.unitPrice || 0)).toFixed(2)) });
   };
   const qtyCell = (row: QuotationRow, cls: string) => qtyEditable(row)
-    ? <input key={`${row.id}-${row.quantity}`} type="number" min={0} step="any" inputMode="decimal" defaultValue={row.quantity || ""} placeholder="0" aria-label={t("الكمية")}
+    ? <input key={`${row.id}-${row.quantity}`} type="text" lang="en" dir="ltr" min={0} step="any" inputMode="decimal" defaultValue={row.quantity || ""} placeholder="0" aria-label={t("الكمية")}
         onBlur={(e) => setRowQty(row, e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
         className={`${cls} rounded-lg border text-center font-mono focus:outline-none focus:border-amber-500 print:border-none print:bg-transparent ${row.quantity > 0 ? "border-slate-300" : "border-amber-400 bg-amber-50"}`} />
     : null;
@@ -404,8 +405,8 @@ export const BOQView: React.FC<BOQViewProps> = ({
                         </div>
                         <label>
                           <div className="text-[10px] text-slate-500">{t("سعر الوحدة")}</div>
-                          <input
-                            type="number" min={0} step="any" inputMode="decimal" value={row.unitPrice} aria-label={t("سعر الوحدة")}
+                          <NumInput
+                            dir="ltr" min={0} step="any" inputMode="decimal" value={row.unitPrice} aria-label={t("سعر الوحدة")}
                             onChange={(e) => {
                               if (!item) return;
                               setRowPrice(row.ids, Math.max(0, Number(e.target.value) || 0));
@@ -475,8 +476,8 @@ export const BOQView: React.FC<BOQViewProps> = ({
                             {qtyCell(row, "w-24 px-2 py-1 text-xs") ?? row.quantity.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </td>
                           <td className="py-2.5 px-3 text-center">
-                            <input
-                              type="number"
+                            <NumInput
+                              inputMode="decimal" dir="ltr"
                               min={0}
                               step="any"
                               value={row.unitPrice}
@@ -649,8 +650,8 @@ export const BOQView: React.FC<BOQViewProps> = ({
                                 {td(item.unit)}
                               </td>
                               <td className="py-2 px-3 text-center font-mono">
-                                <input
-                                  type="number"
+                                <NumInput
+                                  inputMode="decimal" dir="ltr"
                                   value={item.unitPrice || 0}
                                   onChange={(e) =>
                                     onUpdateItem({
@@ -791,8 +792,8 @@ export const BOQView: React.FC<BOQViewProps> = ({
                             </td>
                             <td className="py-2 px-3 text-center text-slate-600">{td(item.unit)}</td>
                             <td className="py-2 px-3 text-center font-mono">
-                              <input
-                                type="number"
+                              <NumInput
+                                inputMode="decimal" dir="ltr"
                                 value={item.unitPrice || 0}
                                 onChange={(e) =>
                                   onUpdateItem({

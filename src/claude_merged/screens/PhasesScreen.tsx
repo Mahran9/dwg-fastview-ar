@@ -7,6 +7,7 @@ import {
 } from "../utils/projectExecution";
 import { BottomSheet, SubScreenHeader } from "../components/BottomSheet";
 import { t, td, isEn } from "../i18n";
+import { NumInput } from "../../components/NumInput";
 
 interface Props {
   metadata: ProjectMetadata;
@@ -209,7 +210,7 @@ const PhaseForm: React.FC<{
           <input autoFocus className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder={t("مثال: أعمال اللياسة")} />
         </label>
         <label className={`${lbl} col-span-2`}>{t("الوزن من المشروع %")}
-          <input type="number" inputMode="decimal" min={0} max={100} className={field} value={weight} onChange={(e) => setWeight(e.target.value)} />
+          <NumInput dir="ltr" inputMode="decimal" min={0} max={100} className={field} value={weight} onChange={(e) => setWeight(e.target.value)} />
         </label>
         <label className={lbl}>{t("بداية مخطّطة")}
           <input type="date" className={field} value={start} onChange={(e) => setStart(e.target.value)} />

@@ -16,6 +16,7 @@ import { sheetsFromFile } from "../utils/importFile";
 import { decodeDxfBuffer, explainUnreadableDxf } from "../utils/dxfDecode";
 import { nextFreeCode, uniquifyCodes } from "../utils/sheetCodes";
 import { t, td } from "../i18n";
+import { NumInput } from "../../components/NumInput";
 
 interface UploadModalProps {
   isOpen: boolean;
@@ -439,8 +440,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                   <label className="text-[11px] font-bold text-slate-600 block mb-1">
                     {importAllPages ? t("من صفحة:") : t("رقم الصفحة:")}
                   </label>
-                  <input
-                    type="number"
+                  <NumInput
+                    inputMode="decimal" dir="ltr"
                     min={1}
                     max={pdfTotalPages}
                     value={selectedPage}
@@ -451,8 +452,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 {importAllPages && (
                   <div>
                     <label className="text-[11px] font-bold text-slate-600 block mb-1">{t("إلى صفحة:")}</label>
-                    <input
-                      type="number"
+                    <NumInput
+                      inputMode="decimal" dir="ltr"
                       min={selectedPage}
                       max={pdfTotalPages}
                       value={pageRangeEnd}

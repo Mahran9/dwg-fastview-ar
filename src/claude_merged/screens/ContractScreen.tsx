@@ -6,6 +6,7 @@ import { deleteProjectFile, loadProjectFile, saveProjectFile } from "../utils/pr
 import { saveBlob } from "../utils/saveFile";
 import { BottomSheet, SubScreenHeader } from "../components/BottomSheet";
 import { t, td, isEn } from "../i18n";
+import { NumInput } from "../../components/NumInput";
 
 interface Props {
   projectId: string;
@@ -149,13 +150,13 @@ export const ContractScreen: React.FC<Props> = ({ projectId, metadata, contract,
             <input type="date" className={field} value={c.startDate ?? ""} onChange={(e) => set({ startDate: e.target.value || undefined })} />
           </label>
           <label className={lbl}>{t("مدة التنفيذ (يوم)")}
-            <input type="number" inputMode="numeric" min={0} className={field} value={numVal(c.durationDays)} onChange={(e) => set({ durationDays: numIn(e.target.value) })} />
+            <NumInput dir="ltr" inputMode="numeric" min={0} className={field} value={numVal(c.durationDays)} onChange={(e) => set({ durationDays: numIn(e.target.value) })} />
           </label>
           <div className={lbl}>{t("تاريخ الانتهاء")}
             <div className="mt-1 flex h-11 items-center rounded-xl bg-slate-50 px-3 text-sm font-bold text-slate-800">{end ? dateAr(end) : "—"}</div>
           </div>
           <label className={`${lbl} col-span-2`}>{t("قيمة العقد قبل الضريبة ({0})", [sym])}
-            <input type="number" inputMode="decimal" min={0} className={`${field} font-mono`} dir="ltr" value={numVal(c.value)} onChange={(e) => set({ value: numIn(e.target.value) })} />
+            <NumInput inputMode="decimal" min={0} className={`${field} font-mono`} dir="ltr" value={numVal(c.value)} onChange={(e) => set({ value: numIn(e.target.value) })} />
           </label>
           {quotationSubtotal > 0 && c.value !== quotationSubtotal && (
             <button onClick={() => set({ value: quotationSubtotal })} className="col-span-2 -mt-1 flex items-center gap-1.5 self-start text-[12.5px] font-bold text-teal-700">
@@ -163,10 +164,10 @@ export const ContractScreen: React.FC<Props> = ({ projectId, metadata, contract,
             </button>
           )}
           <label className={lbl}>{t("الدفعة المقدمة %")}
-            <input type="number" inputMode="decimal" min={0} max={100} className={field} value={numVal(c.advancePercent)} onChange={(e) => set({ advancePercent: numIn(e.target.value) })} />
+            <NumInput dir="ltr" inputMode="decimal" min={0} max={100} className={field} value={numVal(c.advancePercent)} onChange={(e) => set({ advancePercent: numIn(e.target.value) })} />
           </label>
           <label className={lbl}>{t("المحتجز (ضمان) %")}
-            <input type="number" inputMode="decimal" min={0} max={100} className={field} value={numVal(c.retentionPercent)} onChange={(e) => set({ retentionPercent: numIn(e.target.value) })} />
+            <NumInput dir="ltr" inputMode="decimal" min={0} max={100} className={field} value={numVal(c.retentionPercent)} onChange={(e) => set({ retentionPercent: numIn(e.target.value) })} />
           </label>
           <label className={`${lbl} col-span-2`}>{t("ملاحظات وشروط خاصة")}
             <textarea rows={3} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900" value={c.notes ?? ""} onChange={(e) => set({ notes: e.target.value || undefined })} />

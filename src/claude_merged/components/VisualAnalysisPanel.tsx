@@ -3,6 +3,7 @@ import { Activity, Crosshair, Ruler, ScanSearch, AlertTriangle, CheckCircle2 } f
 import { analyzePlanImage, VisualAnalysisResult } from "../utils/visualAnalyzer";
 import { BlueprintSheet } from "../types";
 import { t } from "../i18n";
+import { NumInput } from "../../components/NumInput";
 
 export const VisualAnalysisPanel: React.FC<{ sheet: BlueprintSheet }> = ({ sheet }) => {
   const [result, setResult] = useState<VisualAnalysisResult | null>(null);
@@ -75,11 +76,11 @@ export const VisualAnalysisPanel: React.FC<{ sheet: BlueprintSheet }> = ({ sheet
           <div className="rounded-xl border border-slate-700 bg-slate-800/60 p-4 space-y-3">
             <div className="flex items-center gap-2 text-white font-bold text-sm"><Crosshair className="w-4 h-4 text-red-400"/> {t("معايرة المقياس")}</div>
             <label className="block text-xs text-slate-300">{t("المسافة الحقيقية بين النقطتين (متر)")}</label>
-            <input type="number" min="0" step="0.01" value={knownLength} onChange={(e) => setKnownLength(e.target.value)} placeholder={t("مثال: 5.00")} className="w-full rounded-lg bg-slate-950 border border-slate-700 p-2 text-white" />
+            <NumInput inputMode="decimal" dir="ltr" min="0" step="0.01" value={knownLength} onChange={(e) => setKnownLength(e.target.value)} placeholder={t("مثال: 5.00")} className="w-full rounded-lg bg-slate-950 border border-slate-700 p-2 text-white" />
             {calibration ? <div className="rounded-lg bg-emerald-950/40 p-3 text-emerald-300 text-sm"><CheckCircle2 className="inline w-4 h-4 me-1"/>{t("معايرة: {0} متر/بكسل", [calibration.toFixed(6)])}</div> : <p className="text-xs text-amber-300">{t("حدد نقطتين وأدخل المسافة الحقيقية لتفعيل القياس.")}</p>}
             <div className="border-t border-slate-700 pt-3">
               <label className="block text-xs text-slate-300 mb-1">{t("قياس طول مرسوم (بكسل)")}</label>
-              <input type="number" min="0" value={lengthValue} onChange={(e) => setLengthValue(e.target.value)} placeholder={t("أدخل طول الخط بالبكسل")} className="w-full rounded-lg bg-slate-950 border border-slate-700 p-2 text-white" />
+              <NumInput inputMode="decimal" dir="ltr" min="0" value={lengthValue} onChange={(e) => setLengthValue(e.target.value)} placeholder={t("أدخل طول الخط بالبكسل")} className="w-full rounded-lg bg-slate-950 border border-slate-700 p-2 text-white" />
               {calibration && Number(lengthValue) > 0 && <p className="mt-2 text-sm text-cyan-300"><Ruler className="inline w-4 h-4 me-1"/>{t("{0} متر", [(Number(lengthValue) * calibration).toFixed(3)])}</p>}
             </div>
           </div>

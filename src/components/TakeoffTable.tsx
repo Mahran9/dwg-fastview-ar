@@ -2,6 +2,7 @@ import React from "react";
 import { FileSpreadsheet, Plus } from "lucide-react";
 import { t as tr, td, dir, reviewStatusLabel } from "../i18n";
 import type { TakeoffItem } from "../types";
+import { NumInput } from "./NumInput";
 
 interface TakeoffTableProps {
   items: TakeoffItem[];
@@ -61,8 +62,8 @@ export const TakeoffTable: React.FC<TakeoffTableProps> = ({ items, mode, onOpenV
                   </td>
                   <td className="px-3 py-3 text-text">{td(item.category)}</td>
                   <td className="px-3 py-3">
-                    <input
-                      type="text" lang="en" inputMode="decimal"
+                    <NumInput
+                      inputMode="decimal"
                       min="0"
                       step="any"
                       value={item.quantity}
@@ -78,8 +79,8 @@ export const TakeoffTable: React.FC<TakeoffTableProps> = ({ items, mode, onOpenV
                   <td className="px-3 py-3 font-mono text-text" dir="ltr">{td(item.unit)}</td>
                   <td className="px-3 py-3">
                     {mode === "pricing" ? (
-                      <input
-                        type="text" lang="en" inputMode="decimal"
+                      <NumInput
+                        inputMode="decimal"
                         min="0"
                         step="any"
                         value={item.unitPrice}

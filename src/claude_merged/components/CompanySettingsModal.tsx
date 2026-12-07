@@ -4,6 +4,7 @@ import { CompanyProfile } from "../types";
 import { fileToResizedDataUrl } from "../utils/imageUtils";
 import { t, getLang, setLang } from "../i18n";
 import { LANG_NAMES } from "./Nav";
+import { NumInput } from "../../components/NumInput";
 
 interface Props {
   isOpen: boolean;
@@ -188,8 +189,8 @@ export const CompanySettingsModal: React.FC<Props> = ({ isOpen, onClose, profile
             </div>
             <div>
               <label className={labelCls}>{t("هامش علوي للورق الرسمي (سم)")}</label>
-              <input
-                type="number" step="0.5" min={0} max={10}
+              <NumInput
+                inputMode="decimal" dir="ltr" step="0.5" min={0} max={10}
                 className={inputCls}
                 value={draft.letterheadTopCm}
                 onChange={(e) => set("letterheadTopCm", Math.min(10, Math.max(0, Number(e.target.value))))}
@@ -197,8 +198,8 @@ export const CompanySettingsModal: React.FC<Props> = ({ isOpen, onClose, profile
             </div>
             <div>
               <label className={labelCls}>{t("هامش سفلي (سم)")}</label>
-              <input
-                type="number" step="0.5" min={0} max={10}
+              <NumInput
+                inputMode="decimal" dir="ltr" step="0.5" min={0} max={10}
                 className={inputCls}
                 value={draft.letterheadBottomCm}
                 onChange={(e) => set("letterheadBottomCm", Math.min(10, Math.max(0, Number(e.target.value))))}

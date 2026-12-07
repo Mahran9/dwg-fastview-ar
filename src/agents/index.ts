@@ -104,7 +104,7 @@ export function auditEngineeringContext(context: AgentContext): EngineeringAudit
   const linkedPinIds = new Set<string>();
 
   for (const item of items) {
-    const label = item.description || item.itemCode || "بند بلا اسم";
+    const label = item.description ? td(item.description) : item.itemCode || t("بند بلا اسم");
     if (typeof item.description !== "string" || !item.description.trim()) findings.push({ severity: "error", message: t("يوجد بند بلا وصف.") });
     if (!item.unit?.trim()) findings.push({ severity: "error", message: t("الوحدة مفقودة في البند «{0}».", [label]) });
     if (!Number.isFinite(item.quantity) || item.quantity < 0) {

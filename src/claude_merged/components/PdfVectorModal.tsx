@@ -5,6 +5,7 @@ import { VisualAnalysisPanel } from "./VisualAnalysisPanel";
 import { buildPdfItems, denominatorFromKnownLength, GroupAssignment, GroupMode, measureGroup, suggestRole, COMMON_SCALES } from "../utils/pdfPlan";
 import { t, td } from "../i18n";
 import { pdfScaleDenominator, siblingScale } from "../utils/sheetScale";
+import { NumInput } from "../../components/NumInput";
 
 export { siblingScale };
 
@@ -273,7 +274,7 @@ export const PdfVectorModal: React.FC<Props> = ({ isOpen, onClose, sheet, onAddI
                         </td>
                         <td className="p-2"><input className={`${cell} w-44`} value={a.description} onChange={(e) => set(g.id, { description: e.target.value })} disabled={a.mode === "skip"} /></td>
                         <td className="p-2">
-                          <input className={`${cell} w-16`} dir="ltr" type="number" min={0} step="0.1" placeholder="—" disabled={a.mode !== "length"} value={a.height ?? ""} onChange={(e) => set(g.id, { height: e.target.value ? Number(e.target.value) : undefined })} />
+                          <NumInput className={`${cell} w-16`} dir="ltr" min={0} step="0.1" placeholder="—" disabled={a.mode !== "length"} value={a.height ?? ""} onChange={(e) => set(g.id, { height: e.target.value ? Number(e.target.value) : undefined })} />
                         </td>
                       </tr>
                     );

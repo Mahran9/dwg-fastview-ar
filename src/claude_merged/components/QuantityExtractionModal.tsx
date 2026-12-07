@@ -38,6 +38,7 @@ import {
   ScanSearch,
 } from "lucide-react";
 import { t, td, dir, arNumLocale } from "../i18n";
+import { NumInput } from "../../components/NumInput";
 
 export interface QuantityExtractionModalProps {
   sheet?: BlueprintSheet;
@@ -826,8 +827,8 @@ export const QuantityExtractionModal: React.FC<QuantityExtractionModalProps> = (
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-xs">
                 <div>
                   <label className="block text-slate-400 mb-1">{t("ارتفاع الجدران من المخطط (م):")}</label>
-                  <input
-                    type="number"
+                  <NumInput
+                    inputMode="decimal" dir="ltr"
                     step="0.1"
                     min="0"
                     max="10"
@@ -840,8 +841,8 @@ export const QuantityExtractionModal: React.FC<QuantityExtractionModalProps> = (
 
                 <div>
                   <label className="block text-slate-400 mb-1">{t("سمك بلاطة السقف من المخطط (م):")}</label>
-                  <input
-                    type="number"
+                  <NumInput
+                    inputMode="decimal" dir="ltr"
                     step="0.01"
                     min="0"
                     max="1"
@@ -854,8 +855,8 @@ export const QuantityExtractionModal: React.FC<QuantityExtractionModalProps> = (
 
                 <div>
                   <label className="block text-slate-400 mb-1">{t("عمق القواعد من المخطط (م):")}</label>
-                  <input
-                    type="number"
+                  <NumInput
+                    inputMode="decimal" dir="ltr"
                     step="0.05"
                     min="0"
                     max="3"
@@ -868,8 +869,8 @@ export const QuantityExtractionModal: React.FC<QuantityExtractionModalProps> = (
 
                 <div>
                   <label className="block text-slate-400 mb-1">{t("سمك خرسانة الأرضية SOG (م):")}</label>
-                  <input
-                    type="number"
+                  <NumInput
+                    inputMode="decimal" dir="ltr"
                     step="0.01"
                     min="0"
                     max="1"
@@ -882,8 +883,8 @@ export const QuantityExtractionModal: React.FC<QuantityExtractionModalProps> = (
 
                 <div>
                   <label className="block text-slate-400 mb-1">{t("سمك صبة النظافة (م):")}</label>
-                  <input
-                    type="number"
+                  <NumInput
+                    inputMode="decimal" dir="ltr"
                     step="0.01"
                     min="0"
                     max="0.5"
@@ -1317,8 +1318,8 @@ export const QuantityExtractionModal: React.FC<QuantityExtractionModalProps> = (
 
                 <div>
                   <label className="block text-slate-300 mb-1 font-semibold">{t("سعر الوحدة التقديري (ر.س):")}</label>
-                  <input
-                    type="number"
+                  <NumInput
+                    inputMode="decimal" dir="ltr"
                     min="0"
                     value={manualUnitPrice}
                     onChange={(e) => setManualUnitPrice(Number(e.target.value) || 0)}
@@ -1337,8 +1338,8 @@ export const QuantityExtractionModal: React.FC<QuantityExtractionModalProps> = (
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
                   <div>
                     <label className="block text-slate-400 mb-1">{t("العدد / التكرار:")}</label>
-                    <input
-                      type="number"
+                    <NumInput
+                      inputMode="decimal" dir="ltr"
                       min="1"
                       value={manualCount}
                       onChange={(e) => setManualCount(Number(e.target.value) || 1)}
@@ -1349,8 +1350,8 @@ export const QuantityExtractionModal: React.FC<QuantityExtractionModalProps> = (
                   {manualType !== "count" && (
                     <div>
                       <label className="block text-slate-400 mb-1">{t("الطول (م):")}</label>
-                      <input
-                        type="number"
+                      <NumInput
+                        inputMode="decimal" dir="ltr"
                         step="0.01"
                         min="0"
                         value={manualLength}
@@ -1363,8 +1364,8 @@ export const QuantityExtractionModal: React.FC<QuantityExtractionModalProps> = (
                   {(manualType === "volume" || manualType === "area") && (
                     <div>
                       <label className="block text-slate-400 mb-1">{t("العرض (م):")}</label>
-                      <input
-                        type="number"
+                      <NumInput
+                        inputMode="decimal" dir="ltr"
                         step="0.01"
                         min="0"
                         value={manualWidth}
@@ -1377,8 +1378,8 @@ export const QuantityExtractionModal: React.FC<QuantityExtractionModalProps> = (
                   {manualType === "volume" && (
                     <div>
                       <label className="block text-slate-400 mb-1">{t("الارتفاع / السُمك (م):")}</label>
-                      <input
-                        type="number"
+                      <NumInput
+                        inputMode="decimal" dir="ltr"
                         step="0.01"
                         min="0"
                         value={manualHeight}
@@ -1390,8 +1391,8 @@ export const QuantityExtractionModal: React.FC<QuantityExtractionModalProps> = (
 
                   <div>
                     <label className="block text-slate-400 mb-1">{t("الخصم (فتحات/فراغات):")}</label>
-                    <input
-                      type="number"
+                    <NumInput
+                      inputMode="decimal" dir="ltr"
                       step="0.01"
                       min="0"
                       value={manualDeduction}

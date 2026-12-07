@@ -7,6 +7,7 @@ import { defaultQuotationMeta, exportQuotationExcel } from "../utils/boqExporter
 import { quotationChanges, seedQuotation } from "../utils/projectQuotation";
 import "../quotation.css";
 import { t as tr, inLang, td } from "../i18n";
+import { NumInput } from "../../components/NumInput";
 
 interface Props {
   isOpen: boolean;
@@ -309,7 +310,7 @@ export const QuotationModal: React.FC<Props> = ({ isOpen, onClose, metadata, com
               </label>
               <div className="grid grid-cols-2 gap-3">
                 <label className="block font-semibold text-slate-600">{tr("الصلاحية (يوم)")}
-                  <input type="number" min={1} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                  <NumInput inputMode="decimal" dir="ltr" min={1} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
                     value={meta.validityDays}
                     onChange={(e) => setMeta({ ...meta, validityDays: Math.max(1, Number(e.target.value) || 1) })} />
                 </label>

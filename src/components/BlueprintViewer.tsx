@@ -88,6 +88,7 @@ import { MiniMap } from "./MiniMap";
 import { StatisticsPanel } from "./StatisticsPanel";
 import { computeDxfStatistics } from "../utils/dxfStatistics";
 import { t as tr, dir, td } from "../i18n";
+import { NumInput } from "./NumInput";
 
 interface BlueprintViewerProps {
   sheet: BlueprintSheet;
@@ -1795,8 +1796,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 {tr("أدخل البعد الحقيقي بالمتر (مثال: المسافة بين محورين = 5.0 م) لمعايرة جميع القياسات على هذه اللوحة.")}
               </p>
               <div className="flex items-center gap-2">
-                <input
-                  type="text" lang="en" inputMode="decimal" dir="ltr"
+                <NumInput
+                  inputMode="decimal" dir="ltr"
                   step="0.01"
                   value={calibMetersInput}
                   onChange={(e) => setCalibMetersInput(e.target.value)}
@@ -2118,8 +2119,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                       {isLengthMode && (
                         <div className="mt-2.5 flex items-center gap-2 border-t border-border-subtle pt-2">
                           <label className="text-xs font-bold text-text-muted">{tr("الطول المرجعي")}</label>
-                          <input
-                            type="text" lang="en" inputMode="decimal" dir="ltr"
+                          <NumInput
+                            inputMode="decimal" dir="ltr"
                             step="0.01"
                             value={refLength}
                             onChange={(e) => {

@@ -28,6 +28,7 @@ import {
 import { TakeoffItem, BlueprintSheet, TradeCategory, DimensionType, ReviewStatus } from "../types";
 import { importBoqFromExcel } from "../utils/boqExporter";
 import { t, td } from "../i18n";
+import { NumInput } from "../../components/NumInput";
 
 /**
  * A line exported from the drawing viewer: its scale state (calibrated with the scale, or not) and its review notes
@@ -67,7 +68,7 @@ const QtyInput: React.FC<{ item: TakeoffItem; className: string; onCommit: (item
     onCommit({ ...item, quantity: q, totalPrice: Number((q * (item.unitPrice || 0)).toFixed(2)) }, r.trim() || undefined);
   };
   return (
-    <input type="number" step="0.01" min={0} inputMode="decimal" aria-label={t("الكمية")} value={v} className={className}
+    <NumInput dir="ltr" step="0.01" min={0} inputMode="decimal" aria-label={t("الكمية")} value={v} className={className}
       onChange={(e) => setV(e.target.value)} onBlur={commit}
       onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { setV(String(item.quantity)); } }} />
   );
@@ -713,29 +714,29 @@ export const TakeoffTable: React.FC<TakeoffTableProps> = ({
             <div>
               <label className="text-slate-600 block mb-1">{t("العدد × الطول × العرض × الارتفاع:")}</label>
               <div className="grid grid-cols-4 gap-1">
-                <input
-                  type="number"
+                <NumInput
+                  inputMode="decimal" dir="ltr"
                   placeholder="عدد"
                   value={newItem.count || ""}
                   onChange={(e) => setNewItem({ ...newItem, count: Number(e.target.value) })}
                   className="px-1.5 py-1 bg-white border border-slate-300 rounded text-center font-mono"
                 />
-                <input
-                  type="number"
+                <NumInput
+                  inputMode="decimal" dir="ltr"
                   placeholder={t("طول")}
                   value={newItem.length || ""}
                   onChange={(e) => setNewItem({ ...newItem, length: Number(e.target.value) })}
                   className="px-1.5 py-1 bg-white border border-slate-300 rounded text-center font-mono"
                 />
-                <input
-                  type="number"
+                <NumInput
+                  inputMode="decimal" dir="ltr"
                   placeholder={t("عرض")}
                   value={newItem.width || ""}
                   onChange={(e) => setNewItem({ ...newItem, width: Number(e.target.value) })}
                   className="px-1.5 py-1 bg-white border border-slate-300 rounded text-center font-mono"
                 />
-                <input
-                  type="number"
+                <NumInput
+                  inputMode="decimal" dir="ltr"
                   placeholder={t("ارتفاع")}
                   value={newItem.height || ""}
                   onChange={(e) => setNewItem({ ...newItem, height: Number(e.target.value) })}
@@ -747,8 +748,8 @@ export const TakeoffTable: React.FC<TakeoffTableProps> = ({
             <div>
               <label className="text-slate-600 block mb-1">{t("الكمية الصافية والوحدة:")}</label>
               <div className="flex gap-1.5">
-                <input
-                  type="number"
+                <NumInput
+                  inputMode="decimal" dir="ltr"
                   value={newItem.quantity || ""}
                   onChange={(e) => setNewItem({ ...newItem, quantity: Number(e.target.value) })}
                   className="w-24 px-2 py-1 bg-white border border-slate-300 rounded font-mono font-bold"
@@ -780,8 +781,8 @@ export const TakeoffTable: React.FC<TakeoffTableProps> = ({
             <div>
               <label className="text-slate-600 block mb-1">{t("سعر الوحدة التقديري ({0}):", [currencySymbol])}</label>
               <div className="flex gap-2">
-                <input
-                  type="number"
+                <NumInput
+                  inputMode="decimal" dir="ltr"
                   value={newItem.unitPrice || ""}
                   onChange={(e) => setNewItem({ ...newItem, unitPrice: Number(e.target.value) })}
                   className="w-24 px-2 py-1 bg-white border border-slate-300 rounded font-mono font-bold"
@@ -880,8 +881,8 @@ export const TakeoffTable: React.FC<TakeoffTableProps> = ({
                               <span className="ms-1 font-sans text-[11px] font-normal text-slate-500">{td(item.unit)}</span>
                             </span>
                             <span className="text-slate-300">×</span>
-                            <input
-                              type="number" min={0} step="any" inputMode="decimal" aria-label={t("سعر الوحدة")}
+                            <NumInput
+                              dir="ltr" min={0} step="any" inputMode="decimal" aria-label={t("سعر الوحدة")}
                               value={item.unitPrice || ""} placeholder={t("السعر")}
                               onChange={(e) => { const price = Math.max(0, Number(e.target.value) || 0); onUpdateItem({ ...item, unitPrice: price, totalPrice: Number((item.quantity * price).toFixed(2)) }); }}
                               className={`w-[84px] rounded-lg border px-2 py-1.5 text-center font-mono text-sm focus:outline-none focus:border-amber-500 ${item.unitPrice > 0 ? "border-slate-300 bg-white" : "border-amber-400 bg-amber-50"}`}
@@ -1080,8 +1081,8 @@ export const TakeoffTable: React.FC<TakeoffTableProps> = ({
                     </td>
 
                     <td className="py-2.5 px-3 text-center font-mono">
-                      <input
-                        type="number"
+                      <NumInput
+                        inputMode="decimal" dir="ltr"
                         value={item.unitPrice || 0}
                         onChange={(e) =>
                           onUpdateItem({

@@ -13,7 +13,8 @@ import {
   SlidersHorizontal,
   PlusCircle,
   X,
-  Undo2,
+   Undo2,
+   Redo2,
   Copy,
   Type,
   Spline,
@@ -1296,6 +1297,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     else if (((e.ctrlKey || e.metaKey) && k === "z" && !e.shiftKey) || e.key === "Backspace") {
       if (activePoints.length) { stop(); setActivePoints((p) => p.slice(0, -1)); }
     }
+    else if ((e.ctrlKey || e.metaKey) && k === "y") { stop(); /* Redo placeholder - requires history stack */ }
+    else if ((e.ctrlKey || e.metaKey) && e.shiftKey && k === "z") { stop(); /* Redo placeholder - requires history stack */ }
+    else if (e.key === "Delete" && selectedPinId) { stop(); onRemoveMeasurementPin(selectedPinId); setSelectedPinId(null); }
   };
   useEffect(() => {
     const on = (e: KeyboardEvent) => keyRef.current(e);
@@ -2431,10 +2435,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                   className={`h-[22px] w-[22px] rounded-full border-2 ${markupColor === c ? "border-teal-600 ring-2 ring-teal-300" : "border-border-subtle"}`} style={{ backgroundColor: c }} />
               ))}
             </div>, "colour"),
-            rbGroup(tr("تعديل"), <>
-              <button disabled={!markups.length} onClick={() => saveMarkups(markups.slice(0, -1))} className={`${rbBtn(false)} disabled:opacity-40`}><Undo2 className="w-5 h-5" />{tr("تراجع")}</button>
-              <button disabled={!markups.length} onClick={() => { if (window.confirm(tr("حذف كل التعليقات ({0}) من هذه اللوحة؟", [markups.length]))) saveMarkups([]); }} className={`${rbBtn(false)} disabled:opacity-40`}><X className="w-4 h-4" />{tr("حذف الكل")}</button>
-            </>, "edit"),
+rbGroup(tr("تعديل"), <>
+               <button disabled={!markups.length} onClick={() => saveMarkups(markups.slice(0, -1))} className={`${rbBtn(false)} disabled:opacity-40`}><Undo2 className="w-5 h-5" />{tr("تراجع")}</button>
+               <button disabled className={`${rbBtn(false)} disabled:opacity-40`}><Redo2 className="w-5 h-5" />{tr("إعادة")}</button>
+               <button disabled={!markups.length} onClick={() => { if (window.confirm(tr("حذف كل التعليقات ({0}) من هذه اللوحة؟", [markups.length]))) saveMarkups([]); }} className={`${rbBtn(false)} disabled:opacity-40`}><X className="w-4 h-4" />{tr("حذف الكل")}</button>
+             </>, "edit"),
           ]}
           {ribbon === "export" && [
 rbGroup(tr("تصدير اللوحة مع القياسات والتعليقات"), <>

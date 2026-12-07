@@ -852,7 +852,7 @@ export default function App() {
                 </div>
                 <div className="brand-text min-w-0">
                   <h1 className="brand-title truncate">{tr("DWG FastView")}</h1>
-                  <p className="brand-subtitle truncate text-xs">{tr("عارض المخططات الهندسية")}</p>
+                  <p className="brand-subtitle text-xs">{tr("عارض المخططات الهندسية")}</p>
                 </div>
               </div>
               <div className="flex items-center gap-2 min-w-0">

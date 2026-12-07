@@ -313,7 +313,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         sheetTitle: sheet.title,
         itemCode: `DRAWN-${el.type.toUpperCase()}`,
         description: `Drawn ${el.type}`,
-        category: "أعمال عامة",
+        category: tr("أعمال عامة"),
         dimensionType,
         location: sheet.title,
         count: 1,

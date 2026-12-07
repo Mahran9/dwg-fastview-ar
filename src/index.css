@@ -595,10 +595,13 @@ canvas, svg {
 .brand-subtitle {
   font-size: 0.6875rem;
   color: var(--text-muted);
-  white-space: nowrap;
+  white-space: normal;
   overflow: hidden;
   text-overflow: ellipsis;
-  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-height: 1.25;
 }
 
 /* Collapsed state: hide brand text, keep only icons centered */

@@ -255,6 +255,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const imageAspect = loadedImage && loadedImage.url === sheet.imageUrl ? loadedImage.aspect : undefined;
   const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle" | "radius"; value: number; unit: string; points: { x: number; y: number }[] } | null>(null);
   const [drawnElements, setDrawnElements] = useState<{ type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string }[]>([]);
+  const [selectedDrawnIndex, setSelectedDrawnIndex] = useState<number | null>(null);
   const historyRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string } }[]>([]);
   const redoRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string } }[]>([]);
   const [draftName, setDraftName] = useState("");
@@ -1214,6 +1215,42 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
 
+    // Click-to-select drawn elements
+    if (toolMode === "select" && drawnElements.length > 0) {
+      let found = -1;
+      for (let i = drawnElements.length - 1; i >= 0; i--) {
+        const el = drawnElements[i];
+        if (el.type === "line") {
+          const ax = el.points[0].x, ay = el.points[0].y;
+          const bx = el.points[1].x, by = el.points[1].y;
+          const dx = bx - ax, dy = by - ay;
+          const t = Math.max(0, Math.min(1, ((normX - ax) * dx + (normY - ay) * dy) / (dx * dx + dy * dy || 1)));
+          const px = ax + t * dx, py = ay + t * dy;
+          const d = Math.hypot(normX - px, normY - py);
+          if (d < 0.02) { found = i; break; }
+        } else if (el.type === "rect") {
+          const x1 = Math.min(el.points[0].x, el.points[1].x);
+          const y1 = Math.min(el.points[0].y, el.points[1].y);
+          const x2 = Math.max(el.points[0].x, el.points[1].x);
+          const y2 = Math.max(el.points[0].y, el.points[1].y);
+          if (normX >= x1 - 0.02 && normX <= x2 + 0.02 && normY >= y1 - 0.02 && normY <= y2 + 0.02) {
+            // check if near border
+            const nearBorder = normX <= x1 + 0.02 || normX >= x2 - 0.02 || normY <= y1 + 0.02 || normY >= y2 - 0.02;
+            if (nearBorder) { found = i; break; }
+          }
+        } else if (el.type === "circle") {
+          const r = Math.hypot(el.points[1].x - el.points[0].x, el.points[1].y - el.points[0].y);
+          const d = Math.abs(Math.hypot(normX - el.points[0].x, normY - el.points[0].y) - r);
+          if (d < 0.02) { found = i; break; }
+        }
+      }
+      if (found >= 0) {
+        setSelectedDrawnIndex(found);
+        return;
+      }
+      setSelectedDrawnIndex(null);
+    }
+
     if (toolMode === "drawLine" || toolMode === "drawRect" || toolMode === "drawCircle") {
       setSelectedPinId(null);
       if (activePoints.length === 0) {
@@ -1353,7 +1390,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     }
     else if ((e.ctrlKey || e.metaKey) && k === "y") { stop(); redoDraw(); }
     else if ((e.ctrlKey || e.metaKey) && e.shiftKey && k === "z") { stop(); redoDraw(); }
-    else if (e.key === "Delete" && selectedPinId) { stop(); onRemoveMeasurementPin(selectedPinId); setSelectedPinId(null); }
+    else if (e.key === "Delete") {
+      if (selectedPinId) { stop(); onRemoveMeasurementPin(selectedPinId); setSelectedPinId(null); }
+      else if (selectedDrawnIndex !== null) { stop(); setDrawnElements((prev) => prev.filter((_, i) => i !== selectedDrawnIndex)); setSelectedDrawnIndex(null); }
+    }
   };
   useEffect(() => {
     const on = (e: KeyboardEvent) => keyRef.current(e);
@@ -1577,25 +1617,28 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         {drawnElements.length > 0 && (
           <svg className="absolute inset-0 pointer-events-none" style={{ width: "100%", height: "100%" }}>
             {drawnElements.map((el, i) => {
+              const isSelected = i === selectedDrawnIndex;
+              const sw = isSelected ? 4 : 2;
+              const color = isSelected ? "#f59e0b" : el.color;
               if (el.type === "line") {
-                return <line key={i} x1={el.points[0].x * size.w} y1={el.points[0].y * size.h} x2={el.points[1].x * size.w} y2={el.points[1].y * size.h} stroke={el.color} strokeWidth={2} />;
+                return <line key={i} x1={el.points[0].x * size.w} y1={el.points[0].y * size.h} x2={el.points[1].x * size.w} y2={el.points[1].y * size.h} stroke={color} strokeWidth={sw} />;
               }
               if (el.type === "rect") {
                 const x = Math.min(el.points[0].x, el.points[1].x) * size.w;
                 const y = Math.min(el.points[0].y, el.points[1].y) * size.h;
                 const w = Math.abs(el.points[1].x - el.points[0].x) * size.w;
                 const h = Math.abs(el.points[1].y - el.points[0].y) * size.h;
-                return <rect key={i} x={x} y={y} width={w} height={h} stroke={el.color} fill="none" strokeWidth={2} />;
+                return <rect key={i} x={x} y={y} width={w} height={h} stroke={color} fill="none" strokeWidth={sw} />;
               }
               if (el.type === "circle") {
                 const cx = el.points[0].x * size.w;
                 const cy = el.points[0].y * size.h;
                 const r = Math.hypot(el.points[1].x - el.points[0].x, el.points[1].y - el.points[0].y) * size.w;
-                return <circle key={i} cx={cx} cy={cy} r={r} stroke={el.color} fill="none" strokeWidth={2} />;
+                return <circle key={i} cx={cx} cy={cy} r={r} stroke={color} fill="none" strokeWidth={sw} />;
               }
               if (el.type === "polyline") {
                 const pts = el.points.map((p) => `${p.x * size.w},${p.y * size.h}`).join(" ");
-                return <polyline key={i} points={pts} stroke={el.color} fill="none" strokeWidth={2} />;
+                return <polyline key={i} points={pts} stroke={color} fill="none" strokeWidth={sw} />;
               }
               return null;
             })}

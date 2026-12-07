@@ -532,7 +532,6 @@ canvas, svg {
   background: var(--surface-panel);
   border-right: 1px solid var(--border-subtle);
   transition: width var(--duration-normal) var(--ease-snap), transform var(--duration-normal) var(--ease-snap);
-  overflow: hidden;
 }
 
 [dir="ltr"] .nav-sidebar {
@@ -544,8 +543,9 @@ canvas, svg {
 
 /* Expanded state */
 .nav-sidebar.expanded {
-  width: 260px;
-  min-width: 220px;
+  width: 250px;
+  min-width: 250px;
+  max-width: 250px;
   flex-shrink: 0;
 }
 
@@ -553,6 +553,7 @@ canvas, svg {
 .nav-sidebar.collapsed {
   width: 64px;
   min-width: 64px;
+  max-width: 64px;
   flex-shrink: 0;
 }
 

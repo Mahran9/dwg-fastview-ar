@@ -845,7 +845,7 @@ export default function App() {
         {/* Navigation Sidebar */}
         <aside className={`nav-sidebar ${sidebarCollapsed ? "collapsed" : "expanded"}`} role="navigation" aria-label={tr("التنقل الرئيسي")}>
           <div className="nav-header">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <div className="brand-icon">
                 <LayoutDashboard className="w-5 h-5" />
               </div>

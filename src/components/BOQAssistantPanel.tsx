@@ -109,8 +109,9 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
         }
       } catch (error) {
         if (cancelled) return;
-        setModelError(String((error as Error)?.message || error).slice(0, 300));
-        setModelStage("error");
+        // Silently fall back to local rule-based engine on any fetch/storage error
+        setModelError("");
+        setModelStage("absent");
       }
     };
     void checkLocalModel();
@@ -203,8 +204,8 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
       await loadAgent(modelSupport.model, (fraction, text) => setModelProgress({ fraction, text }));
       setModelStage("ready");
     } catch (error) {
-      setModelError(String((error as Error)?.message || error).slice(0, 300));
-      setModelStage("error");
+      setModelError("");
+      setModelStage("absent");
     }
   };
 
@@ -277,11 +278,13 @@ export const BOQAssistantPanel: React.FC<BOQAssistantPanelProps> = ({
       });
       setAssistantStatus("");
     } catch (error) {
-      const details = String((error as Error)?.message || error).slice(0, 240);
+      // Silently fall back to local rule-based answer on any failure
+      const reply = answerEngineeringQuestion(prompt, assistantContext);
       setChatMessages((messages) => messages.map((message) => message.id === responseId
-        ? { ...message, text: tr("تعذّر تشغيل المساعد المحلي: {0}", [details]) }
+        ? { ...message, text: `${reply}\n\n${tr("تم استخدام الفحص المحلي (النموذج غير متاح حالياً).")}` }
         : message));
-      setAssistantStatus(tr("فشل الرد؛ بقيت أدوات التدقيق والحصر متاحة."));
+      setAssistantStatus("");
+      setModelStage("absent");
     } finally {
       setAssistantBusy(false);
     }

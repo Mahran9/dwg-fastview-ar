@@ -257,7 +257,7 @@ export default function App() {
   const [langEn, setLangEn] = useState(getLang() === "en");
   const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
   const [toast, setToast] = useState<{ msg: string; type: "info" | "success" | "error" } | null>(null);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 1440);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeNav, setActiveNav] = useState<NavSection>("home");
   const [recentFiles, setRecentFiles] = useState<BlueprintSheet[]>([]);
   const [activeSidebar, setActiveSidebar] = useState<SidebarPanel>(null);

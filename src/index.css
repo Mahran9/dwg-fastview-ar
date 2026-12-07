@@ -544,12 +544,16 @@ canvas, svg {
 
 /* Expanded state */
 .nav-sidebar.expanded {
-  width: var(--nav-width);
+  width: 260px;
+  min-width: 220px;
+  flex-shrink: 0;
 }
 
 /* Collapsed state */
 .nav-sidebar.collapsed {
-  width: var(--nav-width);
+  width: 64px;
+  min-width: 64px;
+  flex-shrink: 0;
 }
 
 /* Nav Header */

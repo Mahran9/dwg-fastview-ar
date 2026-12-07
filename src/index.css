@@ -543,7 +543,7 @@ canvas, svg {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 56px;
+  height: 40px;
   padding: 0 1rem;
   border-bottom: 1px solid var(--border-subtle);
 }

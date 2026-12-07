@@ -570,22 +570,43 @@ canvas, svg {
   justify-content: center;
   padding-inline: 0.5rem;
 }
-.nav-sidebar.collapsed .nav-title {
+
+/* Brand block in nav header (expanded) */
+.brand-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.brand-title {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+.brand-subtitle {
+  font-size: 0.6875rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+/* Collapsed state: hide brand text, keep only icons centered */
+.nav-sidebar.collapsed .brand-text {
   display: none;
 }
-.nav-title {
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  white-space: nowrap;
+.nav-sidebar.collapsed .brand-icon {
   opacity: 1;
-  transition: opacity var(--duration-fast) var(--ease-snap);
-}
-.nav-sidebar.collapsed .nav-title {
-  opacity: 0;
-  pointer-events: none;
 }
 
 /* Nav List */

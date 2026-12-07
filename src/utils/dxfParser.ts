@@ -1,8 +1,11 @@
 import { onPaperColor } from "./paperColor";
-import { explodeDxf, textPose } from "./dxfGeometry";
 import { fixArabicCadTexts } from "./arabicCadFont";
 import { pairedLineFraction, Seg } from "./parallelLines";
-import DxfParser from "dxf-parser";
+import { readDxfText, type CadReadReport } from "./cad/dxfReader";
+import { normalizeParsed } from "./cad/cadLoad";
+import { aciToHex, trueColorToHex } from "./cad/cadStyle";
+import { buildDisplayList } from "./cad/displayList";
+import { renderDisplayList, onDarkColor as cadOnDark, DARK_BG } from "./cad/cadRenderer";
 import { DxfLayerInfo, ExtractedCadQuantity, TradeCategory } from "../types";
 import { t as tr, isEn } from "../i18n";
 
@@ -731,6 +734,8 @@ export interface ParsedDxfResult {
   insunitsMissing?: boolean;
   /** Samples of text/layer names that look like a wrong-encoding read (U+FFFD or Latin-1 mojibake). */
   encodingSuspects?: string[];
+  /** What the reader skipped or could not draw (shown to the person in English and Arabic). */
+  loadReport?: CadReadReport;
 }
 
 export interface HiddenLayerRecord {
@@ -749,6 +754,8 @@ export interface DuplicateRecord {
 export interface AnalyzeOptions {
   /** Keep entities of frozen / off layers (default false: they are excluded). */
   includeHiddenLayers?: boolean;
+  /** Keep this view frame (the one the drawing opened with) so edits do not shift measurements and the view. */
+  frameBounds?: { minX: number; minY: number; maxX: number; maxY: number };
 }
 
 const q6 = (n: number) => Math.round((Number(n) || 0) * 1e6);
@@ -785,18 +792,17 @@ function exactGeometryKey(entity: any, type: string): string | null {
 const MOJIBAKE_RE = /\uFFFD|[ØÙ][\u0080-\u00BF]|Ã[\u0080-\u00BF]/;
 
 export function parseDxfContent(dxfString: string): ParsedDxfResult {
-  const parser = new DxfParser();
-  let parsed: any;
-  try {
-    parsed = parser.parseSync(dxfString);
-  } catch (err: any) {
-    console.error("Failed to parse DXF:", err);
-    throw new Error(tr("تعذر قراءة ملف DXF: ") + (err?.message || tr("تنسيق غير صالح")));
+  // Tolerant reader: a broken entity is skipped and counted, a truncated file keeps what was read.
+  const { parsed, report, styleFonts } = readDxfText(dxfString);
+  // Arabic typed with keyboard-mapped CAD fonts (sosa.shx…): decoded by each text's style font.
+  fixArabicCadTexts(parsed, styleFonts);
+  normalizeParsed(parsed, report);
+  if (!parsed.entities.length && !Object.keys(parsed.blocks).length) {
+    throw new Error(tr("تعذر قراءة ملف DXF: ") + tr("تنسيق غير صالح"));
   }
-  // Arabic typed with keyboard-mapped CAD fonts (sosa.shx…): the styles are not read here, so it is recognised by
-  // the text itself.
-  fixArabicCadTexts(parsed);
-  return analyzeParsedDxfObject(parsed);
+  const result = analyzeParsedDxfObject(parsed);
+  result.loadReport = report;
+  return result;
 }
 
 /**
@@ -829,12 +835,14 @@ export function analyzeParsedDxfObject(parsed: any, options: AnalyzeOptions = {}
       const colorNum = Number(layerData?.colorIndex ?? layerData?.color);
       const frozen = layerData?.frozen === true;
       const off = layerData?.visible === false || (Number.isFinite(colorNum) && colorNum < 0 && layerData?.visible !== true);
+      const layerHex = typeof layerData?.trueColor === "number" && layerData.trueColor >= 0 ? trueColorToHex(layerData.trueColor)
+        : Number.isFinite(colorNum) ? aciToHex(Math.abs(colorNum)) : "#ffffff";
       if (frozen || off) {
         hiddenInfo.set(name, { name, entityCount: 0, reason: frozen ? tr("مجمّدة (Frozen)") : tr("مطفأة (Off)") });
       }
       layersMap[name] = {
         name,
-        color: typeof layerData.color === "number" ? getCadColorHex(Math.abs(layerData.color)) : "#38bdf8",
+        color: layerHex,
         entityCount: 0,
         visible: !(frozen || off),
         lineLength: 0,
@@ -1120,7 +1128,9 @@ export function analyzeParsedDxfObject(parsed: any, options: AnalyzeOptions = {}
 
   // Where the drawing actually is: stray objects far from it (often left at the origin) must not shrink the view to a dot
   // or fake a 100 km span. Quantities still include everything; only framing, span and unit guessing use the main cluster.
-  const main = mainClusterBounds(entities, { minX, minY, maxX, maxY });
+  const main = options.frameBounds
+    ? { bounds: options.frameBounds, stray: 0 }
+    : mainClusterBounds(entities.filter((e: any) => e?.inPaperSpace !== true), { minX, minY, maxX, maxY });
   const viewBounds = main.bounds;
 
   // Smart unit inference when $INSUNITS is 0 (Unitless) based on drawing span — and when the stated unit is impossible:
@@ -1954,24 +1964,20 @@ export interface DxfRenderOptions {
   view?: DxfViewport;
   /** Black model space with the file's own colours (as in CAD programs) instead of paper with darkened colours. */
   dark?: boolean;
+  /** Show lineweights (default true). */
+  showLineweight?: boolean;
+  /** Handles of entities drawn as selected. */
+  selected?: Set<string>;
 }
 
-const blockPrimCache = new WeakMap<object, Map<string, ReturnType<typeof explodeDxf>>>();
-/** Block contents expanded once per file and set of hidden layers: redrawing on every pan must not redo it. */
-function blockPrims(parsedDxf: ParsedDxfResult, inserts: any[], hidden: Set<string>) {
-  const key = [...hidden].sort().join("\u0001");
-  const root = (parsedDxf.parsedData || parsedDxf) as object;
-  let m = blockPrimCache.get(root);
-  if (!m) { m = new Map(); blockPrimCache.set(root, m); }
-  let out = m.get(key);
-  if (!out) {
-    out = explodeDxf({ entities: inserts, blocks: parsedDxf.parsedData?.blocks }, hidden);
-    if (m.size > 8) m.clear();
-    m.set(key, out);
-  }
-  return out;
-}
+/** Model-space background of the dark (CAD) view. */
+export const DXF_DARK_BG = DARK_BG;
 
+/**
+ * Draws the drawing like a CAD program (see utils/cad/cadRenderer): every entity type, block, dimension and hatch,
+ * with the file's colours, linetypes and lineweights. With `opts.view` the canvas is the screen area and the drawing is
+ * drawn sharp at that zoom and pan; without it the canvas is the stage itself (exports).
+ */
 export function renderDxfToCanvas(
   canvas: HTMLCanvasElement,
   parsedDxf: ParsedDxfResult,
@@ -1983,30 +1989,21 @@ export function renderDxfToCanvas(
   if (!ctx) return;
   const view = opts.view;
   const dark = !!opts.dark;
-  // CAD text starts at its insertion point and runs right. A canvas inside the Arabic (RTL) page would otherwise end
-  // each text at that point, shifting every label to the left of where the drawing puts it.
-  ctx.direction = "ltr";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "alphabetic";
-
-  // The fit is always computed on the stage; a viewport only changes where the stage lands on screen.
   const width = view ? view.stageW : canvas.width;
   const height = view ? view.stageH : canvas.height;
   const zoom = view ? view.zoom : 1;
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
-  ctx.fillStyle = dark ? DXF_DARK_BG : "#ffffff"; // paper: line colours are darkened to read on it
+  ctx.fillStyle = dark ? DXF_DARK_BG : "#ffffff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   let vis = { x0: 0, y0: 0, x1: width, y1: height };
   if (view) {
     const q = (((view.rot || 0) % 4) + 4) % 4;
     const cos = [1, 0, -1, 0][q], sin = [0, 1, 0, -1][q];
     const k = view.dpr * view.zoom;
-    // R(stageOffset) then scale and pan
     const ox = view.stageOx * cos - view.stageOy * sin, oy = view.stageOx * sin + view.stageOy * cos;
     ctx.setTransform(k * cos, k * sin, -k * sin, k * cos, view.dpr * (view.panX + ox * view.zoom), view.dpr * (view.panY + oy * view.zoom));
-    // Screen box in stage units (the four screen corners mapped back), to skip texts that are off screen.
     const cw = canvas.width / view.dpr, ch = canvas.height / view.dpr;
     const back = (sx: number, sy: number) => {
       const vx = (sx - view.panX) / view.zoom, vy = (sy - view.panY) / view.zoom;
@@ -2019,199 +2016,32 @@ export function renderDxfToCanvas(
   const { minX, minY, maxX, maxY } = parsedDxf.viewBounds || parsedDxf.bounds;
   const dxfWidth = maxX - minX || 1;
   const dxfHeight = maxY - minY || 1;
-
   const padding = DXF_CANVAS_PADDING;
   const drawWidth = width - padding * 2;
   const drawHeight = height - padding * 2;
-
   const scale = Math.min(drawWidth / dxfWidth, drawHeight / dxfHeight);
   const offsetX = padding + (drawWidth - dxfWidth * scale) / 2;
   const offsetY = padding + (drawHeight - dxfHeight * scale) / 2;
 
-  // Transform coordinates (AutoCAD Y is upwards, Canvas Y is downwards)
-  const tx = (x: number) => offsetX + (x - minX) * scale;
-  const ty = (y: number) => height - (offsetY + (y - minY) * scale);
-  /** A line width in screen pixels, whatever the zoom. */
-  const lw = (px: number) => px / zoom;
-
-  const colourMap = new Map<string, string>();
-  const colourOf = (layer: string) => {
-    let c = colourMap.get(layer);
-    if (!c) { c = getLayerColor(layer, parsedDxf.layers, dark); colourMap.set(layer, c); }
-    return c;
-  };
-  const hlColour = dark ? "#5eead4" : "#0b8a7e";
-
-  const allEntities = (parsedDxf.parsedData?.entities || []).filter(
-    (e: any) => e.inPaperSpace !== true
-  );
-  const hlTarget = highlightedLayer ? highlightedLayer.trim().toUpperCase() : "";
-
-  let textBudget = 1500; // hard cap so a text-heavy sheet can never freeze or blacken the canvas
-  const drawEntity = (entity: any, isHighlighted: boolean) => {
-    const layer = entity.layer || "0";
-    if (layerVisibility[layer] === false) return;
-
-    ctx.save();
-    if (hlTarget) {
-      ctx.globalAlpha = isHighlighted ? 1.0 : 0.2;
-      ctx.lineWidth = lw(isHighlighted ? 3.2 : 1.0);
-      ctx.strokeStyle = isHighlighted ? hlColour : colourOf(layer);
-      ctx.fillStyle = isHighlighted ? "rgba(20, 184, 166, 0.28)" : ctx.strokeStyle;
-    } else {
-      ctx.globalAlpha = 1.0;
-      ctx.lineWidth = lw(view ? 1 : 1.2);
-      ctx.strokeStyle = colourOf(layer);
-      ctx.fillStyle = ctx.strokeStyle;
-    }
-
-    const type = entity.type;
-
-    if (type === "LINE") {
-      ctx.beginPath();
-      ctx.moveTo(tx(entity.vertices?.[0]?.x ?? entity.x1 ?? 0), ty(entity.vertices?.[0]?.y ?? entity.y1 ?? 0));
-      ctx.lineTo(tx(entity.vertices?.[1]?.x ?? entity.x2 ?? 0), ty(entity.vertices?.[1]?.y ?? entity.y2 ?? 0));
-      ctx.stroke();
-    } else if (type === "LWPOLYLINE" || type === "POLYLINE") {
-      const vertices = entity.vertices || [];
-      if (vertices.length > 1) {
-        ctx.beginPath();
-        ctx.moveTo(tx(vertices[0].x), ty(vertices[0].y));
-        for (let i = 1; i < vertices.length; i++) {
-          ctx.lineTo(tx(vertices[i].x), ty(vertices[i].y));
-        }
-        const closed = Boolean(entity.shape || entity.closed || ((entity.flags || 0) & 1));
-        if (closed) {
-          ctx.closePath();
-          if (isHighlighted) ctx.fill();
-        }
-        ctx.stroke();
-      }
-    } else if (type === "HATCH") {
-      const paths = entity.boundaryPaths || entity.boundaries || [];
-      if (Array.isArray(paths)) {
-        for (const p of paths) {
-          const pts = p?.polylineVertices || p?.vertices || [];
-          if (Array.isArray(pts) && pts.length >= 3) {
-            ctx.beginPath();
-            ctx.moveTo(tx(pts[0].x), ty(pts[0].y));
-            for (let i = 1; i < pts.length; i++) ctx.lineTo(tx(pts[i].x), ty(pts[i].y));
-            ctx.closePath();
-            if (isHighlighted) ctx.fill();
-            ctx.stroke();
-          }
-        }
-      }
-    } else if (type === "CIRCLE" && entity.center) {
-      const cx = tx(entity.center.x);
-      const cy = ty(entity.center.y);
-      const r = (entity.radius || 1) * scale;
-      ctx.beginPath();
-      ctx.arc(cx, cy, Math.max(lw(1), r), 0, Math.PI * 2);
-      if (isHighlighted) ctx.fill();
-      ctx.stroke();
-    } else if (type === "ARC" && entity.center) {
-      const cx = tx(entity.center.x);
-      const cy = ty(entity.center.y);
-      const r = (entity.radius || 1) * scale;
-      const startAngle = -((entity.endAngle || 0) * Math.PI) / 180;
-      const endAngle = -((entity.startAngle || 0) * Math.PI) / 180;
-      ctx.beginPath();
-      ctx.arc(cx, cy, Math.max(lw(1), r), startAngle, endAngle);
-      ctx.stroke();
-    } else if (type === "INSERT" && entity.position && isHighlighted) {
-      const ix = tx(entity.position.x);
-      const iy = ty(entity.position.y);
-      ctx.beginPath();
-      ctx.arc(ix, iy, lw(8), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    } else if (type === "TEXT" || type === "MTEXT") {
-      // dxf-parser puts TEXT at startPoint and MTEXT at position; reading x/y left every label stacked at the origin.
-      const pos = entity.startPoint || entity.position || entity.insertionPoint || { x: entity.x || 0, y: entity.y || 0 };
-      const worldH = Number(entity.textHeight ?? entity.height ?? 0);
-      const px = worldH * scale; // stage units
-      const onScreen = px * zoom;
-      const sx = tx(pos.x || 0), sy = ty(pos.y || 0);
-      const inView = sx > vis.x0 - 200 / zoom && sx < vis.x1 + 20 / zoom && sy > vis.y0 - 20 / zoom && sy < vis.y1 + 200 / zoom;
-      // Labels smaller than ~5px on screen are unreadable and only smear the drawing: they appear once zoomed in.
-      if (inView && (onScreen >= 5 || (isHighlighted && px > 0))) {
-        const raw = String(entity.text ?? entity.string ?? "");
-        const label = cleanDxfText(raw).replace(/\s+/g, " ").trim();
-        if (label && textBudget-- > 0) {
-          const fontPx = view ? Math.max(px, 6 / zoom) : Math.min(48, Math.max(6, px));
-          ctx.font = `${fontPx}px sans-serif`;
-          ctx.fillStyle = isHighlighted ? hlColour : colourOf(layer);
-          const pose = textPose(entity); // mirror flags and the Arabic CAD fonts' right-to-left run
-          if (pose.rtl) { ctx.direction = "rtl"; ctx.textAlign = "right"; }
-          ctx.translate(sx, sy);
-          const rot = pose.rot;
-          if (rot) ctx.rotate(-(rot * Math.PI) / 180);
-          ctx.fillText(label.slice(0, 80), 0, 0);
-        }
-      }
-    }
-    ctx.restore();
-  };
-
-  // Block contents (symbols, details) are drawn from their definitions: an INSERT alone was invisible.
-  const hidden = new Set(Object.keys(layerVisibility).filter((k) => layerVisibility[k] === false));
-  const blockInserts = allEntities.filter((e: any) => e.type === "INSERT");
-  if (blockInserts.length) {
-    const { prims, texts } = blockPrims(parsedDxf, blockInserts, hidden);
-    ctx.save();
-    ctx.lineWidth = lw(1.0);
-    ctx.globalAlpha = hlTarget && hlTarget !== "BLOCK_INSERTS" ? 0.2 : 1;
-    for (const p of prims) {
-      if (p.pts.length < 2) continue;
-      ctx.strokeStyle = colourOf(p.layer);
-      ctx.beginPath();
-      ctx.moveTo(tx(p.pts[0].x), ty(p.pts[0].y));
-      for (let i = 1; i < p.pts.length; i++) ctx.lineTo(tx(p.pts[i].x), ty(p.pts[i].y));
-      if (p.closed) ctx.closePath();
-      ctx.stroke();
-    }
-    // Texts written inside blocks (details, title blocks, schedules), drawn like model-space texts.
-    for (const t of texts) {
-      const px = t.h * scale;
-      if (px * zoom < 5) continue;
-      const sx = tx(t.x), sy = ty(t.y);
-      if (!(sx > vis.x0 - 200 / zoom && sx < vis.x1 + 20 / zoom && sy > vis.y0 - 20 / zoom && sy < vis.y1 + 200 / zoom)) continue;
-      const label = cleanDxfText(t.raw).replace(/\s+/g, " ").trim();
-      if (!label || textBudget-- <= 0) continue;
-      ctx.save();
-      ctx.font = `${view ? Math.max(px, 6 / zoom) : Math.min(48, Math.max(6, px))}px sans-serif`;
-      ctx.fillStyle = colourOf(t.layer);
-      if (t.rtl) { ctx.direction = "rtl"; ctx.textAlign = "right"; }
-      ctx.translate(sx, sy);
-      if (t.rot) ctx.rotate(-(t.rot * Math.PI) / 180);
-      ctx.fillText(label.slice(0, 80), 0, 0);
-      ctx.restore();
-    }
-    ctx.restore();
-  }
-
-  // Pass 1: draw non-highlighted entities
-  for (const entity of allEntities) {
-    const layer = (entity.layer || "0").trim().toUpperCase();
-    const blockMatch = entity.type === "INSERT" && entity.name && hlTarget === "BLOCK_INSERTS";
-    const isMatch = Boolean(hlTarget && (layer === hlTarget || blockMatch));
-    if (!isMatch) drawEntity(entity, false);
-  }
-  // Pass 2: draw highlighted layer entities on top
-  if (hlTarget) {
-    for (const entity of allEntities) {
-      const layer = (entity.layer || "0").trim().toUpperCase();
-      const blockMatch = entity.type === "INSERT" && entity.name && hlTarget === "BLOCK_INSERTS";
-      const isMatch = layer === hlTarget || blockMatch;
-      if (isMatch) drawEntity(entity, true);
-    }
+  const parsed = parsedDxf.parsedData || {};
+  const list = buildDisplayList(parsed);
+  try {
+    renderDisplayList(ctx, list, { scale, offsetX, offsetY, minX, minY, H: height }, {
+      dark,
+      layerVisibility,
+      layerTable: parsed.tables?.layer?.layers || {},
+      lineTypes: parsed.tables?.lineType?.lineTypes || {},
+      ltScale: Number(parsed.header?.$LTSCALE) > 0 ? Number(parsed.header.$LTSCALE) : 1,
+      showLineweight: opts.showLineweight !== false,
+      highlightLayer: highlightedLayer,
+      selected: opts.selected,
+    }, zoom, vis);
+  } catch (err) {
+    // Never a blank screen because of one drawing problem: report it and keep what was drawn.
+    console.error("CAD render error", err);
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
-
-/** Model-space background of the dark (CAD) view. */
-export const DXF_DARK_BG = "#1b1f24";
 
 /** A layer's colour: the file's own on the dark model space (black lines turn white), darkened on paper. */
 export function getLayerColor(layerName: string, layers: Pick<DxfLayerInfo, "name" | "color">[], dark = false): string {
@@ -2223,35 +2053,5 @@ export function getLayerColor(layerName: string, layers: Pick<DxfLayerInfo, "nam
     for (let i = 0; i < layerName.length; i++) hash = layerName.charCodeAt(i) + ((hash << 5) - hash);
     raw = defaultPalettes[Math.abs(hash) % defaultPalettes.length];
   }
-  return dark ? onDarkColor(raw) : onPaperColor(raw);
-}
-
-/** Colours authored for a black screen stay as they are; ones too dark to see on it are lifted (black becomes white). */
-function onDarkColor(hex: string): string {
-  const m = /^#?([0-9a-f]{6})$/i.exec((hex || "").trim());
-  if (!m) return "#e5e7eb";
-  const n = parseInt(m[1], 16);
-  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
-  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-  if (lum >= 0.3) return `#${m[1]}`;
-  if (Math.max(r, g, b) - Math.min(r, g, b) < 30) return "#e5e7eb";
-  const k = 0.3 / Math.max(lum, 0.02);
-  const c = (v: number) => Math.min(255, Math.round(v * k + 40)).toString(16).padStart(2, "0");
-  return `#${c(r)}${c(g)}${c(b)}`;
-}
-
-// AutoCAD color index (ACI) to standard RGB hex approximation
-function getCadColorHex(colorIndex: number): string {
-  const aciColors: Record<number, string> = {
-    1: "#ef4444", // Red
-    2: "#eab308", // Yellow
-    3: "#22c55e", // Green
-    4: "#06b6d4", // Cyan
-    5: "#3b82f6", // Blue
-    6: "#d946ef", // Magenta
-    7: "#f8fafc", // White/Black
-    8: "#64748b", // Gray
-    9: "#94a3b8", // Light gray
-  };
-  return aciColors[colorIndex] || "#38bdf8";
+  return dark ? cadOnDark(raw) : onPaperColor(raw);
 }

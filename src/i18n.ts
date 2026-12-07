@@ -61,7 +61,7 @@ export function applyLang() {
   if (typeof document === "undefined") return;
   document.documentElement.setAttribute("lang", lang);
   document.documentElement.setAttribute("dir", dir());
-  document.title = lang === "en" ? "DWG FastView - Engineering Drawing Editor" : "محرر المخططات الهندسية - DWG FastView";
+  document.title = lang === "en" ? "DWG FastView - CAD Viewer & Takeoff" : "عارض المخططات الهندسية وحصر الكميات";
   document.querySelector<HTMLMetaElement>('meta[name="description"]')?.setAttribute(
     "content",
     lang === "en"
@@ -97,6 +97,15 @@ function fillEn(s: string, params?: Params): string {
     if (!w) return v;
     return `${v} ${v === "1" && PLURALS.has(w) ? singular(w) : w}`;
   });
+}
+
+/** The same message in a given language (for messages shown in both English and Arabic). */
+export function tIn(l: Lang, ar: string, params?: Params): string {
+  if (l === "en") {
+    const en = EN[ar];
+    if (en !== undefined) return fillEn(en, params);
+  }
+  return fill(ar, params);
 }
 
 export function t(ar: string, params?: Params): string {

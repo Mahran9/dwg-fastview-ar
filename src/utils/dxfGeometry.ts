@@ -7,6 +7,8 @@
 import type { PageGeometry } from "./sheetGeometry";
 import { F_CLOSED, F_FILLED, F_STROKED, F_DASHED } from "./sheetGeometry";
 import type { TextToken } from "./smartTakeoff";
+import { buildDisplayList } from "./cad/displayList";
+import { isContinuous } from "./cad/cadStyle";
 
 export const DXF_STAGE_W = 1000, DXF_STAGE_H = 700, DXF_PADDING = 40;
 /** The stage is treated as an A3-like sheet so the tools' symbol sizes and tolerances read as on a printed page. */
@@ -44,44 +46,6 @@ export interface DxfText {
 }
 export interface DxfInsert { name: string; x: number; y: number }
 
-type M = [number, number, number, number, number, number]; // x' = a x + c y + e ; y' = b x + d y + f
-const ID: M = [1, 0, 0, 1, 0, 0];
-const apply = (m: M, p: XY): XY => ({ x: m[0] * p.x + m[2] * p.y + m[4], y: m[1] * p.x + m[3] * p.y + m[5] });
-const mul = (m: M, n: M): M => [
-  m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1],
-  m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
-  m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5],
-];
-
-function arcPts(c: XY, r: number, a0: number, a1: number): XY[] {
-  while (a1 <= a0) a1 += Math.PI * 2;
-  const n = Math.max(4, Math.ceil(((a1 - a0) / (Math.PI * 2)) * 32));
-  return Array.from({ length: n + 1 }, (_, i) => { const a = a0 + ((a1 - a0) * i) / n; return { x: c.x + r * Math.cos(a), y: c.y + r * Math.sin(a) }; });
-}
-
-/** Polyline vertices with bulges turned into arc points. */
-function bulgePts(vs: any[], closed: boolean): XY[] {
-  const out: XY[] = [];
-  const n = vs.length;
-  for (let i = 0; i < n; i++) {
-    const p = { x: Number(vs[i].x) || 0, y: Number(vs[i].y) || 0 };
-    out.push(p);
-    const b = Number(vs[i].bulge) || 0;
-    if (!b || (!closed && i === n - 1)) continue;
-    const q = { x: Number(vs[(i + 1) % n].x) || 0, y: Number(vs[(i + 1) % n].y) || 0 };
-    const chord = Math.hypot(q.x - p.x, q.y - p.y);
-    if (chord < 1e-9) continue;
-    const theta = 4 * Math.atan(b), r = chord / (2 * Math.sin(theta / 2));
-    const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, h = r * Math.cos(theta / 2);
-    const nx = -(q.y - p.y) / chord, ny = (q.x - p.x) / chord;
-    const c = { x: mid.x + nx * h, y: mid.y + ny * h };
-    const a0 = Math.atan2(p.y - c.y, p.x - c.x), a1 = Math.atan2(q.y - c.y, q.x - c.x);
-    const arc = b > 0 ? arcPts(c, Math.abs(r), a0, a1) : arcPts(c, Math.abs(r), a1, a0).reverse();
-    out.push(...arc.slice(1, -1));
-  }
-  return out;
-}
-
 /**
  * A text's angle (degrees) and run direction once its mirror flags are applied: upside down (4) adds a half turn and,
  * like backward (2), reverses the way the text runs from its point. Both together leave a plain half turn.
@@ -92,81 +56,35 @@ export function textPose(e: any): { rot: number; rtl: boolean } {
   return { rot: (Number(e.rotation) || 0) + (down ? 180 : 0), rtl: (e.rtl === true) !== back !== down };
 }
 
-const lineTypeOf = (e: any) => String(e.lineType || e.lineTypeName || "ByLayer");
-const isDashed = (e: any) => { const lt = lineTypeOf(e).toUpperCase(); return !!lt && !/^(BYLAYER|BYBLOCK|CONTINUOUS)$/.test(lt); };
-const colorOf = (e: any) => String(e.color ?? e.colorIndex ?? "");
-
-/** Model-space primitives, texts and top-level block inserts, in drawing units. */
+/**
+ * Model-space primitives, texts and top-level block inserts, in drawing units: the same display list the viewer
+ * draws (blocks, dimensions, hatches, splines, ellipses, solids, leaders), so the takeoff tools see what is drawn.
+ */
 export function explodeDxf(parsed: any, hiddenLayers: Set<string> = new Set()): { prims: DxfPrim[]; texts: DxfText[]; inserts: DxfInsert[] } {
-  const prims: DxfPrim[] = [], texts: DxfText[] = [], inserts: DxfInsert[] = [];
-  const blocks = parsed?.blocks || {};
-  const walk = (ents: any[], m: M, depth: number, parentLayer?: string, parentBlockName?: string) => {
-    for (const e of ents || []) {
-      if (e.inPaperSpace === true) continue;
-      const layer = String(e.layer && e.layer !== "0" ? e.layer : parentLayer || e.layer || "0");
-      if (hiddenLayers.has(layer)) continue;
-      const t = e.type;
-      const base = {
-        layer,
-        color: colorOf(e),
-        dashed: isDashed(e),
-        entityType: String(t || "UNKNOWN"),
-        lineType: lineTypeOf(e),
-        lineWeight: typeof e.lineweight === "number" ? e.lineweight : undefined,
-        handle: typeof e.handle === "string" ? e.handle : undefined,
-        blockName: parentBlockName,
-        vertexCount: t === "LINE" ? 2 : Array.isArray(e.vertices) ? e.vertices.length : undefined,
-      };
-      if (t === "LINE") {
-        const a = e.vertices?.[0] ?? { x: e.x1, y: e.y1 }, b = e.vertices?.[1] ?? { x: e.x2, y: e.y2 };
-        prims.push({ ...base, pts: [apply(m, a), apply(m, b)], closed: false, filled: false });
-      } else if (t === "LWPOLYLINE" || t === "POLYLINE") {
-        const vs = e.vertices || [];
-        if (vs.length < 2) continue;
-        const closed = Boolean(e.shape || e.closed || ((e.flags || 0) & 1));
-        prims.push({ ...base, pts: bulgePts(vs, closed).map((p) => apply(m, p)), closed, filled: false });
-      } else if (t === "CIRCLE" && e.center) {
-        prims.push({ ...base, pts: arcPts(e.center, Number(e.radius) || 0, 0, Math.PI * 2).slice(0, -1).map((p) => apply(m, p)), closed: true, filled: false });
-      } else if (t === "ARC" && e.center) {
-        const a0 = ((Number(e.startAngle) || 0) * Math.PI) / 180, a1 = ((Number(e.endAngle) || 0) * Math.PI) / 180;
-        // dxf-parser gives ARC angles in radians when they are small numbers; degrees otherwise.
-        const deg = Math.abs(Number(e.endAngle) || 0) > 2 * Math.PI + 1e-6 || Math.abs(Number(e.startAngle) || 0) > 2 * Math.PI + 1e-6;
-        const s = deg ? a0 : Number(e.startAngle) || 0, f = deg ? a1 : Number(e.endAngle) || 0;
-        prims.push({ ...base, pts: arcPts(e.center, Number(e.radius) || 0, s, f).map((p) => apply(m, p)), closed: false, filled: false });
-      } else if (t === "HATCH") {
-        for (const bp of e.boundaryPaths || e.boundaries || []) {
-          const vs = bp?.polylineVertices || bp?.vertices || [];
-          if (Array.isArray(vs) && vs.length >= 3) prims.push({ ...base, pts: bulgePts(vs, true).map((p) => apply(m, p)), closed: true, filled: true });
-        }
-      } else if (t === "TEXT" || t === "MTEXT" || t === "ATTRIB") {
-        const pos = e.startPoint || e.position || e.insertionPoint || { x: e.x || 0, y: e.y || 0 };
-        const src = String(e.text ?? e.string ?? "");
-        const raw = src.replace(/\\[A-Za-z][^;]*;|[{}]/g, "").replace(/\\P/g, " ").trim();
-        if (raw) {
-          const k = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) || 1;
-          // Angle from the text's "up" direction, which a mirrored block keeps: taking it from the baseline turned
-          // mirrored text upside down. A mirror reverses the way the text runs from its point instead.
-          const pose = textPose(e);
-          const r0 = (pose.rot * Math.PI) / 180;
-          const ux = -Math.sin(r0), uy = Math.cos(r0);
-          const up = { x: m[0] * ux + m[2] * uy, y: m[1] * ux + m[3] * uy };
-          const rot = (Math.atan2(up.y, up.x) * 180) / Math.PI - 90;
-          const mirrored = m[0] * m[3] - m[1] * m[2] < 0;
-          texts.push({ text: raw, ...apply(m, pos), h: Number(e.textHeight ?? e.height ?? 0) * k, rot, layer, depth, raw: src, rtl: pose.rtl !== mirrored });
-        }
-      } else if (t === "INSERT" && e.name && depth < 4) {
-        const blk = blocks[e.name];
-        const pos = e.position || { x: 0, y: 0 };
-        if (depth === 0) inserts.push({ name: String(e.name), ...apply(m, pos) });
-        if (!blk?.entities?.length) continue;
-        const bp = blk.position || { x: 0, y: 0 };
-        const rot = ((Number(e.rotation) || 0) * Math.PI) / 180, sx = Number(e.xScale ?? 1) || 1, sy = Number(e.yScale ?? 1) || 1;
-        const local: M = [Math.cos(rot) * sx, Math.sin(rot) * sx, -Math.sin(rot) * sy, Math.cos(rot) * sy, pos.x, pos.y];
-        walk(blk.entities, mul(m, mul(local, [1, 0, 0, 1, -bp.x, -bp.y])), depth + 1, layer, String(e.name));
-      }
-    }
-  };
-  walk(parsed?.entities || [], ID, 0);
+  const list = buildDisplayList(parsed, hiddenLayers);
+  const layerTable = parsed?.tables?.layer?.layers || {};
+  const prims: DxfPrim[] = [];
+  for (const p of list.prims) {
+    const pts: XY[] = [];
+    for (let i = 0; i < p.pts.length; i += 2) pts.push({ x: p.pts[i], y: p.pts[i + 1] });
+    const lt = p.ltype === "L" || p.ltype === "B" ? String(layerTable[p.layer]?.lineType || "Continuous") : p.ltype;
+    prims.push({
+      pts,
+      closed: p.closed,
+      filled: p.kind !== "stroke",
+      dashed: !isContinuous(lt),
+      layer: p.layer,
+      color: p.color === "L" || p.color === "B" ? "" : p.color,
+      entityType: p.entityType,
+      lineType: p.ltype === "L" ? "ByLayer" : p.ltype === "B" ? "ByBlock" : p.ltype,
+      lineWeight: p.lw,
+      handle: p.src,
+      blockName: p.blockName,
+      vertexCount: p.entityType === "LINE" ? 2 : pts.length,
+    });
+  }
+  const texts: DxfText[] = list.texts.map((t) => ({ text: t.text.split("\n").join(" "), x: t.x, y: t.y, h: t.h, rot: t.rot, layer: t.layer, depth: t.depth, raw: t.raw, rtl: t.rtl }));
+  const inserts: DxfInsert[] = list.inserts.map((i) => ({ name: i.name, x: i.x, y: i.y }));
   return { prims, texts, inserts };
 }
 

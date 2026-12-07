@@ -79,7 +79,8 @@ export function convertDwgEntity(e: any): any | null {
     case "POLYLINE2D":
     case "POLYLINE3D": {
       const flag = num(e.flag ?? e.flags);
-      if (flag & (16 | 64)) return { ...base, type: "POLYFACE/MESH" };
+      // Polyface / polygon meshes are 3D surfaces (POLYLINE only: LWPOLYLINE flag bits mean other things in DWG).
+      if (type !== "LWPOLYLINE" && flag & (16 | 64)) return { ...base, type: "POLYFACE/MESH" };
       const vs = (e.vertices || e.points || [])
         .filter((v: any) => !(num(v?.flag) & 16)) // spline frame control points are not on the curve
         .map((v: any) => {
@@ -88,7 +89,8 @@ export function convertDwgEntity(e: any): any | null {
         })
         .filter(Boolean);
       if (vs.length < 2) return null;
-      const closed = Boolean(e.closed ?? e.shape ?? (type === "LWPOLYLINE" ? (flag & 512) === 512 || (flag & 1) === 1 : (flag & 1) === 1));
+      // DWG LWPOLYLINE: bit 512 = closed; POLYLINE: bit 1 = closed.
+      const closed = Boolean(e.closed ?? e.shape ?? (type === "LWPOLYLINE" ? (flag & 512) === 512 : (flag & 1) === 1));
       const out: any = { ...base, type: type === "LWPOLYLINE" ? "LWPOLYLINE" : "POLYLINE", vertices: vs, shape: closed };
       if (num(e.constantWidth) > 0) out.width = num(e.constantWidth);
       return out;
@@ -132,8 +134,10 @@ export function convertDwgEntity(e: any): any | null {
       };
     }
     case "TEXT":
-    case "ATTDEF": {
       return textFields(e, base);
+    case "ATTDEF": {
+      // An attribute definition shows its tag when it has no default value.
+      return textFields({ ...e, text: e.text || e.tag || e.prompt || "" }, base);
     }
     case "MTEXT": {
       const p = pt(e.insertionPoint ?? e.startPoint ?? e.position);

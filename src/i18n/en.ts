@@ -1,3 +1,4 @@
+import { EN_CAD } from "./enCad";
 export const EN: Record<string, string> = {
   // Core UI
   "الرئيسية": "Home",
@@ -2777,3 +2778,5 @@ export const EN: Record<string, string> = {
   "قد يكون مكرراً": "May be a duplicate",
   "جديد {0} · في قائمة الأسعار {1} · وحدة تحتاج مراجعة {2} · قد تكون مكررة {3} · موقوفة {4}": "New {0} · in the price list {1} · unit to check {2} · possible duplicates {3} · held back {4}",
 };
+
+Object.assign(EN, EN_CAD);

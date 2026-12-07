@@ -249,6 +249,7 @@ export default function App() {
   const appShellRef = useRef<HTMLDivElement>(null);
   const languageMenuRef = useRef<HTMLDivElement>(null);
   const sheetStateInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [sheets, setSheets] = useState<BlueprintSheet[]>([]);
   const [activeSheetId, setActiveSheetId] = useState<string>("");
   const [dragActive, setDragActive] = useState(false);
@@ -721,7 +722,7 @@ export default function App() {
   };
 
   const handleNewFile = () => {
-    document.getElementById('file-input')?.click();
+    fileInputRef.current?.click();
   };
 
   useEffect(() => {
@@ -768,7 +769,7 @@ export default function App() {
               <div className="drag-icon"><Plus className="w-8 h-8" /></div>
               <h3 className="drag-title">{tr("إسقاط الملف هنا")}</h3>
               <p className="drag-desc">{tr("أفلِت ملف PDF أو DXF أو DWG أو صورة لفتحه فوراً")}</p>
-              <button onClick={() => { setDragActive(false); document.getElementById('file-input')?.click(); }} className="btn btn-primary">
+              <button onClick={() => { setDragActive(false); fileInputRef.current?.click(); }} className="btn btn-primary">
                 {tr("أو اختر ملفاً")}
               </button>
             </div>
@@ -789,22 +790,6 @@ export default function App() {
 
         {/* Top Bar */}
         <header className="top-bar">
-          <div className="brand">
-            <div className="brand-icon">
-              <LayoutDashboard className="w-5 h-5" />
-            </div>
-            <div className="brand-text">
-              <h1 className="brand-title">{tr("DWG FastView")}</h1>
-              <p className="brand-subtitle">{tr("عارض المخططات الهندسية")}</p>
-            </div>
-          </div>
-
-          {activeNav !== "home" && (
-            <button onClick={() => setActiveNav("home")} aria-label={tr("العودة للشاشة الرئيسية")} title={tr("العودة للشاشة الرئيسية")} className="btn btn-icon">
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          )}
-
           <div className="flex items-center gap-1.5 flex-1 justify-end min-w-0">
             <button onClick={handleThemeToggle} aria-label={dark ? tr("الوضع النهاري") : tr("الوضع الليلي")} title={dark ? tr("الوضع النهاري") : tr("الوضع الليلي")} className="btn btn-icon">
               {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -852,7 +837,7 @@ export default function App() {
             <button onClick={handleNewFile} className="btn btn-primary">
               <Plus className="w-4 h-4" /><span className="hidden sm:inline">{tr("فتح ملف")}</span>
             </button>
-            <input type="file" id="file-input" hidden onChange={handleUpload} accept=".pdf,.dxf,.dwg,.png,.jpg,.jpeg" />
+            <input type="file" ref={fileInputRef} hidden onChange={handleUpload} accept=".pdf,.dxf,.dwg,.png,.jpg,.jpeg" />
             <input ref={sheetStateInputRef} type="file" hidden onChange={handleImportSheetState} accept=".json,application/json" />
           </div>
         </header>
@@ -860,17 +845,33 @@ export default function App() {
         {/* Navigation Sidebar */}
         <aside className={`nav-sidebar ${sidebarCollapsed ? "collapsed" : "expanded"}`} role="navigation" aria-label={tr("التنقل الرئيسي")}>
           <div className="nav-header">
-            <span className="nav-title">{tr("القائمة")}</span>
-            <button
-              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-              className="nav-toggle"
-              aria-label={sidebarCollapsed ? tr("توسيع القائمة") : tr("طي القائمة")}
-              aria-expanded={!sidebarCollapsed}
-              aria-controls="app-navigation"
-              title={sidebarCollapsed ? tr("توسيع القائمة") : tr("طي القائمة")}
-            >
-              <Menu className="w-5 h-5" aria-hidden="true" />
-            </button>
+            <div className="flex items-center gap-2">
+              <div className="brand-icon">
+                <LayoutDashboard className="w-5 h-5" />
+              </div>
+              <div className="brand-text">
+                <h1 className="brand-title">{tr("DWG FastView")}</h1>
+                <p className="brand-subtitle">{tr("عارض المخططات الهندسية")}</p>
+              </div>
+              {activeNav !== "home" && (
+                <button onClick={() => setActiveNav("home")} aria-label={tr("العودة للشاشة الرئيسية")} title={tr("العودة للشاشة الرئيسية")} className="btn btn-icon">
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-1">
+              <span className="nav-title">{tr("القائمة")}</span>
+              <button
+                onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+                className="nav-toggle"
+                aria-label={sidebarCollapsed ? tr("توسيع القائمة") : tr("طي القائمة")}
+                aria-expanded={!sidebarCollapsed}
+                aria-controls="app-navigation"
+                title={sidebarCollapsed ? tr("توسيع القائمة") : tr("طي القائمة")}
+              >
+                <Menu className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
           <nav id="app-navigation" className="nav-list" aria-label={tr("أقسام التطبيق")}>
             {navItems.map((item) => (
@@ -981,7 +982,7 @@ export default function App() {
                   <button onClick={handleNewFile} className="btn btn-primary">
                     <Plus className="w-5 h-5" /> {tr("فتح مخطط جديد")}
                   </button>
-                  <button onClick={() => document.getElementById('file-input')?.click()} className="btn btn-outline">
+                  <button onClick={() => fileInputRef.current?.click()} className="btn btn-outline">
                     <Upload className="w-5 h-5" /> {tr("فتح ملف")}
                   </button>
                 </div>

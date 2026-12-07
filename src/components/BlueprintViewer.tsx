@@ -123,7 +123,7 @@ interface BlueprintViewerProps {
   onSelectedEntityChange?: (entity: DrawingEntityProperties | null) => void;
 }
 
-type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | SmartMode;
+type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | SmartMode;
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point"];
@@ -254,6 +254,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [loadedImage, setLoadedImage] = useState<{ url?: string; aspect: number } | null>(null);
   const imageAspect = loadedImage && loadedImage.url === sheet.imageUrl ? loadedImage.aspect : undefined;
   const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle" | "radius"; value: number; unit: string; points: { x: number; y: number }[] } | null>(null);
+  const [drawnElements, setDrawnElements] = useState<{ type: "line" | "rect"; points: { x: number; y: number }[]; color: string }[]>([]);
+  const historyRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect"; points: { x: number; y: number }[]; color: string } }[]>([]);
+  const redoRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect"; points: { x: number; y: number }[]; color: string } }[]>([]);
   const [draftName, setDraftName] = useState("");
   const [draftCat, setDraftCat] = useState("");
   const [localSelectedPinId, setLocalSelectedPinId] = useState<string | null>(null);
@@ -1211,10 +1214,44 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
 
+    if (toolMode === "drawLine" || toolMode === "drawRect") {
+      setSelectedPinId(null);
+      if (activePoints.length === 0) {
+        setActivePoints([{ x: normX, y: normY }]);
+      } else if (activePoints.length === 1) {
+        const pts = [activePoints[0], { x: normX, y: normY }];
+        const newEl = { type: toolMode === "drawLine" ? "line" as const : "rect" as const, points: pts, color: "#0d9488" };
+        setDrawnElements((prev) => [...prev, newEl]);
+        historyRef.current.push({ type: "add", element: newEl });
+        redoRef.current = [];
+        setActivePoints([]);
+      }
+      setPreviewPt(null);
+      return;
+    }
+
     if (toolMode === "count" || toolMode === "length" || toolMode === "area" || toolMode === "angle" || toolMode === "radius") {
       setSelectedPinId(null);
       setActivePoints((prev) => [...prev, { x: normX, y: normY }]);
       setPreviewPt(null);
+    }
+  };
+
+  const undoDraw = () => {
+    const last = historyRef.current.pop();
+    if (!last) return;
+    if (last.type === "add") {
+      setDrawnElements((prev) => prev.filter((_, i) => i !== prev.length - 1));
+      redoRef.current.push(last);
+    }
+  };
+
+  const redoDraw = () => {
+    const last = redoRef.current.pop();
+    if (!last) return;
+    if (last.type === "add") {
+      setDrawnElements((prev) => [...prev, last.element]);
+      historyRef.current.push(last);
     }
   };
 
@@ -1296,9 +1333,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     }
     else if (((e.ctrlKey || e.metaKey) && k === "z" && !e.shiftKey) || e.key === "Backspace") {
       if (activePoints.length) { stop(); setActivePoints((p) => p.slice(0, -1)); }
+      else { stop(); undoDraw(); }
     }
-    else if ((e.ctrlKey || e.metaKey) && k === "y") { stop(); /* Redo placeholder - requires history stack */ }
-    else if ((e.ctrlKey || e.metaKey) && e.shiftKey && k === "z") { stop(); /* Redo placeholder - requires history stack */ }
+    else if ((e.ctrlKey || e.metaKey) && k === "y") { stop(); redoDraw(); }
+    else if ((e.ctrlKey || e.metaKey) && e.shiftKey && k === "z") { stop(); redoDraw(); }
     else if (e.key === "Delete" && selectedPinId) { stop(); onRemoveMeasurementPin(selectedPinId); setSelectedPinId(null); }
   };
   useEffect(() => {
@@ -1520,6 +1558,23 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         }`}
       >
         {dxfView && <canvas ref={dxfCanvasRef} className="absolute inset-0 pointer-events-none" style={{ width: "100%", height: "100%" }} />}
+        {drawnElements.length > 0 && (
+          <svg className="absolute inset-0 pointer-events-none" style={{ width: "100%", height: "100%" }}>
+            {drawnElements.map((el, i) => {
+              if (el.type === "line") {
+                return <line key={i} x1={el.points[0].x * size.w} y1={el.points[0].y * size.h} x2={el.points[1].x * size.w} y2={el.points[1].y * size.h} stroke={el.color} strokeWidth={2} />;
+              }
+              if (el.type === "rect") {
+                const x = Math.min(el.points[0].x, el.points[1].x) * size.w;
+                const y = Math.min(el.points[0].y, el.points[1].y) * size.h;
+                const w = Math.abs(el.points[1].x - el.points[0].x) * size.w;
+                const h = Math.abs(el.points[1].y - el.points[0].y) * size.h;
+                return <rect key={i} x={x} y={y} width={w} height={h} stroke={el.color} fill="none" strokeWidth={2} />;
+              }
+              return null;
+            })}
+          </svg>
+        )}
         <div
           className={`absolute inset-0 ${dxfView ? "" : "transition-transform"} origin-top-left flex items-center justify-center pointer-events-auto`}
           style={{
@@ -2379,6 +2434,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={handleZoomOut} className={rbBtn(false)}><ZoomOut className="w-5 h-5" />{tr("تصغير")}</button>
               <button onClick={rotateView} className={rbBtn(rot !== 0)}><RotateCw className="w-5 h-5" />{tr("تدوير {0}", [rot ? `${rot * 90}°` : ""])}</button>
             </>, "nav"),
+            rbGroup(tr("رسم"), <>
+              <button onClick={() => pickTool("drawLine")} className={rbBtn(toolMode === "drawLine")} aria-pressed={toolMode === "drawLine"}><Minus className="w-5 h-5" />{tr("خط")}</button>
+              <button onClick={() => pickTool("drawRect")} className={rbBtn(toolMode === "drawRect")} aria-pressed={toolMode === "drawRect"}><Square className="w-5 h-5" />{tr("مستطيل")}</button>
+            </>, "draw"),
             rbGroup(tr("العرض"), <>
               {sheet.dxfLayers && sheet.dxfLayers.length > 0 && (
                 <button onClick={() => setShowLayersDropdown(!showLayersDropdown)} className={rbBtn(showLayersDropdown)}><LayersIcon className="w-5 h-5" />{tr("الطبقات {0}", [sheet.dxfLayers.length])}</button>
@@ -2446,7 +2505,7 @@ rbGroup(tr("تصدير اللوحة مع القياسات والتعليقات")
                <button onClick={() => void exportSheet("png")} className={rbBtn(false)}><ImageDown className="w-5 h-5" />{tr("حفظ صورة")}</button>
                <button onClick={() => void exportSheet("print")} className={rbBtn(false)}><Printer className="w-5 h-5" />{tr("طباعة")}</button>
                <button onClick={() => void exportSheet("share")} className={rbBtn(false)}><Share2 className="w-5 h-5" />{tr("مشاركة")}</button>
-               <button onClick={() => sheet.dxfData && downloadDxf(sheet.dxfData, sheet.fileName || "drawing.dxf", dxfLayerState)} disabled={!sheet.dxfData} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-5 h-5" />{tr("تصدير DXF")}</button>
+               <button onClick={() => sheet.dxfData && downloadDxf(sheet.dxfData, sheet.fileName || "drawing.dxf", dxfLayerState, drawnElements)} disabled={!sheet.dxfData} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-5 h-5" />{tr("تصدير DXF")}</button>
              </>, "out"),
             rbGroup(tr("حالة القياسات والتعليقات"), <>
               <button onClick={onExportSheetState} disabled={!onExportSheetState} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-5 h-5" />{tr("تصدير الحالة")}</button>

@@ -10,7 +10,7 @@ function num(v: number): string {
   return Number(v.toFixed(6)).toString();
 }
 
-export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string, boolean>): string {
+export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect"; points: { x: number; y: number }[]; color: string }[]): string {
   const lines: string[] = [];
   const push = (code: number, value: string | number) => {
     lines.push(String(code));
@@ -114,13 +114,39 @@ export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string,
     }
   }
 
+  // Add drawn elements
+  if (drawnElements) {
+    for (const el of drawnElements) {
+      if (el.type === "line") {
+        push(0, "LINE");
+        push(8, "0");
+        push(10, num(el.points[0].x));
+        push(20, num(el.points[0].y));
+        push(11, num(el.points[1].x));
+        push(21, num(el.points[1].y));
+      } else if (el.type === "rect") {
+        const x1 = Math.min(el.points[0].x, el.points[1].x);
+        const y1 = Math.min(el.points[0].y, el.points[1].y);
+        const x2 = Math.max(el.points[0].x, el.points[1].x);
+        const y2 = Math.max(el.points[0].y, el.points[1].y);
+        push(0, "LWPOLYLINE");
+        push(8, "0");
+        push(90, 4);
+        push(70, 1);
+        push(10, num(x1)); push(20, num(y1));
+        push(10, num(x2)); push(20, num(y1));
+        push(10, num(x2)); push(20, num(y2));
+        push(10, num(x1)); push(20, num(y2));
+      }
+    }
+  }
+
   push(0, "ENDSEC");
-  push(0, "EOF");
   return lines.join("\n");
 }
 
-export function downloadDxf(parsed: ParsedDxfResult, fileName: string, layerState?: Record<string, boolean>) {
-  const content = generateDxf(parsed, layerState);
+export function downloadDxf(parsed: ParsedDxfResult, fileName: string, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect"; points: { x: number; y: number }[]; color: string }[]) {
+  const content = generateDxf(parsed, layerState, drawnElements);
   const blob = new Blob([content], { type: "application/dxf" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

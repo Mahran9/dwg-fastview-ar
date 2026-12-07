@@ -799,9 +799,11 @@ export default function App() {
             </div>
           </div>
 
-          <button onClick={() => setActiveNav("home")} aria-label={tr("العودة للشاشة الرئيسية")} title={tr("العودة للشاشة الرئيسية")} className={`btn btn-icon ${activeNav === "home" ? "hidden" : ""}`}>
-            <ArrowLeft className="w-4 h-4" />
-          </button>
+          {activeNav !== "home" && (
+            <button onClick={() => setActiveNav("home")} aria-label={tr("العودة للشاشة الرئيسية")} title={tr("العودة للشاشة الرئيسية")} className="btn btn-icon">
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+          )}
 
           <div className="flex items-center gap-1.5 flex-1 justify-end min-w-0">
             <button onClick={handleThemeToggle} aria-label={dark ? tr("الوضع النهاري") : tr("الوضع الليلي")} title={dark ? tr("الوضع النهاري") : tr("الوضع الليلي")} className="btn btn-icon">

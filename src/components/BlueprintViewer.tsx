@@ -99,6 +99,8 @@ interface BlueprintViewerProps {
   onAddMeasurementPin: (pin: MeasurementPin) => void;
   onRemoveMeasurementPin: (pinId: string) => void;
   onConvertPinToItem: (pin: MeasurementPin) => void;
+  onAddTakeoffItems?: (items: TakeoffItem[]) => void;
+  onRemoveTakeoffItem?: (id: string) => void;
   onCalibrateSheet: (calibration: SheetCalibration, pageNumber?: number) => void;
   onOpenVisualSearch?: () => void;
   onOpenExtractionModal?: () => void;
@@ -214,6 +216,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   onAddMeasurementPin,
   onRemoveMeasurementPin,
   onConvertPinToItem,
+
+  onAddTakeoffItems,
+  onRemoveTakeoffItem,
   onCalibrateSheet,
   highlightedTokens = [],
   highlightLabel = "",
@@ -253,9 +258,60 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   // Aspect of the page image as drawn: tells a rotated page apart on sheets read before the rotation was kept.
   const [loadedImage, setLoadedImage] = useState<{ url?: string; aspect: number } | null>(null);
   const imageAspect = loadedImage && loadedImage.url === sheet.imageUrl ? loadedImage.aspect : undefined;
-  const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle" | "radius"; value: number; unit: string; points: { x: number; y: number }[] } | null>(null);
   const [drawnElements, setDrawnElements] = useState<{ type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string }[]>([]);
   const [selectedDrawnIndex, setSelectedDrawnIndex] = useState<number | null>(null);
+  const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle" | "radius"; value: number; unit: string; points: { x: number; y: number }[] } | null>(null);
+  const syncDrawnToBOQ = (el: { type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string }, action: "add" | "remove") => {
+    if (!onAddTakeoffItems && !onRemoveTakeoffItem) return;
+    const id = `drawn-${el.type}-${el.points.map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`).join("-")}`;
+    if (action === "add") {
+      let quantity = 0;
+      let unit = "m";
+      let dimensionType: "linear" | "area" = "linear";
+      if (el.type === "line" || el.type === "polyline") {
+        let len = 0;
+        for (let i = 1; i < el.points.length; i++) {
+          len += Math.hypot(el.points[i].x - el.points[i-1].x, el.points[i].y - el.points[i-1].y);
+        }
+        quantity = len * 100; // scale factor
+        unit = "m";
+        dimensionType = "linear";
+      } else if (el.type === "rect") {
+        const w = Math.abs(el.points[1].x - el.points[0].x);
+        const h = Math.abs(el.points[1].y - el.points[0].y);
+        quantity = w * h * 10000;
+        unit = "m²";
+        dimensionType = "area";
+      } else if (el.type === "circle") {
+        const r = Math.hypot(el.points[1].x - el.points[0].x, el.points[1].y - el.points[0].y);
+        quantity = Math.PI * r * r * 10000;
+        unit = "m²";
+        dimensionType = "area";
+      }
+      const item: TakeoffItem = {
+        id,
+        sheetId: sheet.id,
+        sheetCode: sheet.code,
+        sheetTitle: sheet.title,
+        itemCode: `DRAWN-${el.type.toUpperCase()}`,
+        description: `Drawn ${el.type}`,
+        category: "أعمال عامة",
+        dimensionType,
+        location: sheet.title,
+        count: 1,
+        quantity,
+        unit,
+        unitPrice: 0,
+        totalPrice: 0,
+        reviewStatus: "draft",
+        extractionSource: "manual_input",
+        sourceDetails: { entityType: `DRAWN_${el.type.toUpperCase()}`, sourceKey: id },
+      };
+      onAddTakeoffItems?.([item]);
+    } else if (action === "remove") {
+      onRemoveTakeoffItem?.(id);
+    }
+  };
   const historyRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string } }[]>([]);
   const redoRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "polyline"; points: { x: number; y: number }[]; color: string } }[]>([]);
   const [draftName, setDraftName] = useState("");
@@ -1261,6 +1317,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         setDrawnElements((prev) => [...prev, newEl]);
         historyRef.current.push({ type: "add", element: newEl });
         redoRef.current = [];
+        syncDrawnToBOQ(newEl, "add");
         setActivePoints([]);
       }
       setPreviewPt(null);
@@ -1287,6 +1344,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (last.type === "add") {
       setDrawnElements((prev) => prev.filter((_, i) => i !== prev.length - 1));
       redoRef.current.push(last);
+      syncDrawnToBOQ(last.element, "remove");
     }
   };
 
@@ -1296,6 +1354,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (last.type === "add") {
       setDrawnElements((prev) => [...prev, last.element]);
       historyRef.current.push(last);
+      syncDrawnToBOQ(last.element, "add");
     }
   };
 
@@ -1378,6 +1437,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         setDrawnElements((prev) => [...prev, newEl]);
         historyRef.current.push({ type: "add", element: newEl });
         redoRef.current = [];
+        syncDrawnToBOQ(newEl, "add");
         setActivePoints([]);
         return;
       }
@@ -1392,7 +1452,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     else if ((e.ctrlKey || e.metaKey) && e.shiftKey && k === "z") { stop(); redoDraw(); }
     else if (e.key === "Delete") {
       if (selectedPinId) { stop(); onRemoveMeasurementPin(selectedPinId); setSelectedPinId(null); }
-      else if (selectedDrawnIndex !== null) { stop(); setDrawnElements((prev) => prev.filter((_, i) => i !== selectedDrawnIndex)); setSelectedDrawnIndex(null); }
+      else if (selectedDrawnIndex !== null) { stop(); const el = drawnElements[selectedDrawnIndex]; syncDrawnToBOQ(el, "remove"); setDrawnElements((prev) => prev.filter((_, i) => i !== selectedDrawnIndex)); setSelectedDrawnIndex(null); }
     }
   };
   useEffect(() => {

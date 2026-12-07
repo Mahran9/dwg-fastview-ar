@@ -500,6 +500,10 @@ export default function App() {
     setTakeoffItems((previous) => previous.map((item) => item.id === id ? { ...item, ...patch } : item));
   };
 
+  const handleRemoveTakeoffItem = (id: string) => {
+    setTakeoffItems((previous) => previous.filter((item) => item.id !== id));
+  };
+
   const handleAddTakeoffItems = (items: TakeoffItem[]) => {
     const sourceKeys = new Set(takeoffItems.map((item) => item.sourceDetails?.sourceKey).filter(Boolean));
     const itemIds = new Set(takeoffItems.map((item) => item.id));
@@ -1162,7 +1166,9 @@ export default function App() {
                   onSheetChange={(id) => { setActiveSheetId(id); setActiveNav("viewer"); }}
                   onAddMeasurementPin={handleAddMeasurementPin}
                   onRemoveMeasurementPin={handleRemoveMeasurementPin}
-                  onConvertPinToItem={handleConvertPinToItem}
+                   onConvertPinToItem={handleConvertPinToItem}
+                   onAddTakeoffItems={handleAddTakeoffItems}
+                   onRemoveTakeoffItem={handleRemoveTakeoffItem}
                   onCalibrateSheet={handleCalibrateSheet}
                   onSaveMarkups={handleSaveMarkups}
                   onPdfPageChange={handlePdfPageChange}

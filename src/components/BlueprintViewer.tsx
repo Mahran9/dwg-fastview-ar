@@ -128,10 +128,10 @@ interface BlueprintViewerProps {
   onSelectedEntityChange?: (entity: DrawingEntityProperties | null) => void;
 }
 
-type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | SmartMode;
+type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "mtext" | "leader" | SmartMode;
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
-const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point"];
+const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point", "dimLinear", "mtext", "leader"];
 type Ribbon = "view" | "measure" | "markup" | "export";
 const getRibbons = (): [Ribbon, string][] => [["view", tr("عرض اللوحة")], ["measure", tr("قياس")], ["markup", tr("تعليق")], ["export", tr("تصدير")]];
 const getMarkupTools = (): [MarkupKind | "eraser", string, React.ComponentType<{ className?: string }>] [] => [
@@ -263,7 +263,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   // Aspect of the page image as drawn: tells a rotated page apart on sheets read before the rotation was kept.
   const [loadedImage, setLoadedImage] = useState<{ url?: string; aspect: number } | null>(null);
   const imageAspect = loadedImage && loadedImage.url === sheet.imageUrl ? loadedImage.aspect : undefined;
-  const [drawnElements, setDrawnElements] = useState<{ type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string }[]>([]);
+  const [drawnElements, setDrawnElements] = useState<{ type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string }[]>([]);
   const [selectedDrawnIndex, setSelectedDrawnIndex] = useState<number | null>(null);
   const [showMoveDialog, setShowMoveDialog] = useState(false);
   const [moveDx, setMoveDx] = useState("0");
@@ -278,7 +278,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [dimPrecision, setDimPrecision] = useState(2);
   const [dimUnit, setDimUnit] = useState("m");
   const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle" | "radius"; value: number; unit: string; points: { x: number; y: number }[]; bulges?: number[] } | null>(null);
-  const syncDrawnToBOQ = (el: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string }, action: "add" | "remove") => {
+  const [dimText, setDimText] = useState("");
+  const syncDrawnToBOQ = (el: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string }, action: "add" | "remove") => {
     if (!onAddTakeoffItems && !onRemoveTakeoffItem) return;
     const id = `drawn-${el.type}-${el.points.map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`).join("-")}`;
     if (action === "add") {
@@ -329,8 +330,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       onRemoveTakeoffItem?.(id);
     }
   };
-  const historyRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string } }[]>([]);
-  const redoRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string } }[]>([]);
+  const historyRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string } }[]>([]);
+  const redoRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string } }[]>([]);
   const [draftName, setDraftName] = useState("");
   const [draftCat, setDraftCat] = useState("");
   const [localSelectedPinId, setLocalSelectedPinId] = useState<string | null>(null);
@@ -1368,6 +1369,22 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           const r = Math.hypot(el.points[1].x - el.points[0].x, el.points[1].y - el.points[0].y);
           const d = Math.abs(Math.hypot(normX - el.points[0].x, normY - el.points[0].y) - r);
           if (d < 0.02) { found = i; break; }
+        } else if (el.type === "dimLinear" && el.points.length >= 2) {
+          const ax = el.points[0].x, ay = el.points[0].y;
+          const bx = el.points[1].x, by = el.points[1].y;
+          const ddx = bx - ax, ddy = by - ay;
+          const t = Math.max(0, Math.min(1, ((normX - ax) * ddx + (normY - ay) * ddy) / (ddx * ddx + ddy * ddy || 1)));
+          const px = ax + t * ddx, py = ay + t * ddy;
+          if (Math.hypot(normX - px, normY - py) < 0.03) { found = i; break; }
+        } else if (el.type === "mtext" && el.points.length >= 1) {
+          if (Math.hypot(normX - el.points[0].x, normY - el.points[0].y) < 0.03) { found = i; break; }
+        } else if (el.type === "leader" && el.points.length >= 2) {
+          const ax = el.points[0].x, ay = el.points[0].y;
+          const bx = el.points[1].x, by = el.points[1].y;
+          const ddx = bx - ax, ddy = by - ay;
+          const t = Math.max(0, Math.min(1, ((normX - ax) * ddx + (normY - ay) * ddy) / (ddx * ddx + ddy * ddy || 1)));
+          const px = ax + t * ddx, py = ay + t * ddy;
+          if (Math.hypot(normX - px, normY - py) < 0.03) { found = i; break; }
         }
       }
       if (found >= 0) {
@@ -1471,6 +1488,22 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             const px = ax + t * ddx, py = ay + t * ddy;
             if (Math.hypot(normX - px, normY - py) < 0.02) { hit = true; break; }
           }
+        } else if (el.type === "dimLinear" && el.points.length >= 2) {
+          const ax = el.points[0].x, ay = el.points[0].y;
+          const bx = el.points[1].x, by = el.points[1].y;
+          const ddx = bx - ax, ddy = by - ay;
+          const t = Math.max(0, Math.min(1, ((normX - ax) * ddx + (normY - ay) * ddy) / (ddx * ddx + ddy * ddy || 1)));
+          const px = ax + t * ddx, py = ay + t * ddy;
+          if (Math.hypot(normX - px, normY - py) < 0.03) hit = true;
+        } else if (el.type === "mtext" && el.points.length >= 1) {
+          if (Math.hypot(normX - el.points[0].x, normY - el.points[0].y) < 0.03) hit = true;
+        } else if (el.type === "leader" && el.points.length >= 2) {
+          const ax = el.points[0].x, ay = el.points[0].y;
+          const bx = el.points[1].x, by = el.points[1].y;
+          const ddx = bx - ax, ddy = by - ay;
+          const t = Math.max(0, Math.min(1, ((normX - ax) * ddx + (normY - ay) * ddy) / (ddx * ddx + ddy * ddy || 1)));
+          const px = ax + t * ddx, py = ay + t * ddy;
+          if (Math.hypot(normX - px, normY - py) < 0.03) hit = true;
         }
         if (hit) { found = i; break; }
       }
@@ -1484,6 +1517,60 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (toolMode === "drawPolyline") {
       setSelectedPinId(null);
       setActivePoints((prev) => [...prev, { x: normX, y: normY }]);
+      setPreviewPt(null);
+      return;
+    }
+
+    if (toolMode === "dimLinear") {
+      setSelectedPinId(null);
+      if (activePoints.length === 0) {
+        setActivePoints([{ x: normX, y: normY }]);
+        setDimText("");
+        setPreviewPt(null);
+        return;
+      }
+      const p0 = activePoints[0], p1 = { x: normX, y: normY };
+      const lenM = Math.hypot((p1.x - p0.x) * STAGE_W, (p1.y - p0.y) * STAGE_H) * metersPerPixel;
+      const nativeVal = valueToNative("length", lenM);
+      const unit = nativeUnitLabel("length");
+      const newEl = { type: "dimLinear" as const, points: [p0, p1], color: "#0d9488", text: `${nativeVal.toFixed(2)} ${unit}` };
+      setDrawnElements((prev) => [...prev, newEl]);
+      historyRef.current.push({ type: "add", element: newEl });
+      redoRef.current = [];
+      syncDrawnToBOQ(newEl, "add");
+      setActivePoints([]);
+      setDimText("");
+      setPreviewPt(null);
+      return;
+    }
+
+    if (toolMode === "mtext") {
+      setSelectedPinId(null);
+      const newEl = { type: "mtext" as const, points: [{ x: normX, y: normY }], color: "#0d9488", text: dimText.trim() || tr("نص") };
+      setDrawnElements((prev) => [...prev, newEl]);
+      historyRef.current.push({ type: "add", element: newEl });
+      redoRef.current = [];
+      syncDrawnToBOQ(newEl, "add");
+      setDimText("");
+      setPreviewPt(null);
+      return;
+    }
+
+    if (toolMode === "leader") {
+      setSelectedPinId(null);
+      if (activePoints.length === 0) {
+        setActivePoints([{ x: normX, y: normY }]);
+        setDimText("");
+        setPreviewPt(null);
+        return;
+      }
+      const newEl = { type: "leader" as const, points: [activePoints[0], { x: normX, y: normY }], color: "#0d9488", text: dimText.trim() || tr("ملاحظة") };
+      setDrawnElements((prev) => [...prev, newEl]);
+      historyRef.current.push({ type: "add", element: newEl });
+      redoRef.current = [];
+      syncDrawnToBOQ(newEl, "add");
+      setActivePoints([]);
+      setDimText("");
       setPreviewPt(null);
       return;
     }
@@ -2042,6 +2129,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               {MARKUP_TOOLS.map(([k, label, Icon]) => (
                 <button key={k} onClick={() => { pickTool("markup"); setMarkupKind(k); }} className={rbBtn(toolMode === "markup" && markupKind === k)} aria-pressed={toolMode === "markup" && markupKind === k}><Icon className="w-5 h-5" />{label}</button>
               ))}
+              <button key="dimLinear" onClick={() => pickTool("dimLinear")} className={rbBtn(toolMode === "dimLinear")} aria-pressed={toolMode === "dimLinear"}><Ruler className="w-5 h-5" />{tr("البعد الخطي")}</button>
+              <button key="mtext" onClick={() => pickTool("mtext")} className={rbBtn(toolMode === "mtext")} aria-pressed={toolMode === "mtext"}><ListTodo className="w-5 h-5" />{tr("نص متعدد الأسطر")}</button>
+              <button key="leader" onClick={() => pickTool("leader")} className={rbBtn(toolMode === "leader")} aria-pressed={toolMode === "leader"}><Activity className="w-5 h-5" />{tr("قائد")}</button>
             </>, "tools"),
             rbGroup(tr("اللون"), <div className="grid grid-cols-3 gap-1 px-1">
               {MARKUP_COLOURS.map((c) => (
@@ -2142,6 +2232,63 @@ rbGroup(tr("تصدير اللوحة مع القياسات والتعليقات")
                 const pts = el.points.map((p) => `${p.x * size.w},${p.y * size.h}`).join(" ");
                 return <polyline key={i} points={pts} stroke={color} fill="none" strokeWidth={sw} />;
               }
+              if (el.type === "dimLinear" && el.points.length >= 2) {
+                const x0 = el.points[0].x * size.w, y0 = el.points[0].y * size.h;
+                const x1 = el.points[1].x * size.w, y1 = el.points[1].y * size.h;
+                const dx = x1 - x0, dy = y1 - y0;
+                const dist = Math.hypot(dx, dy);
+                if (dist < 2) return null;
+                const ux = dx / dist, uy = dy / dist;
+                const nx = -uy, ny = ux;
+                const off = 14 / zoom;
+                const ex0x = x0 + nx * off, ex0y = y0 + ny * off;
+                const ex1x = x1 + nx * off, ex1y = y1 + ny * off;
+                const tx = (x0 + x1) / 2 + nx * (off + 6 / zoom);
+                const ty = (y0 + y1) / 2 + ny * (off + 6 / zoom);
+                const arrow = (ax: number, ay: number, bx: number, by: number) => {
+                  const adx = bx - ax, ady = by - ay;
+                  const alen = Math.hypot(adx, ady) || 1;
+                  const uax = adx / alen, uay = ady / alen;
+                  const aw = 7 / zoom;
+                  return <path key="arr" d={`M${ax} ${ay}L${bx - uax * aw + uay * (aw * 0.5)} ${by - uay * aw - uax * (aw * 0.5)}L${bx - uax * aw - uay * (aw * 0.5)} ${by - uay * aw + uax * (aw * 0.5)}Z`} fill={color} />;
+                };
+                return (
+                  <g key={i}>
+                    <line x1={ex0x} y1={ex0y} x2={x0} y2={y0} stroke={color} strokeWidth={sw} vectorEffect="non-scaling-stroke" />
+                    <line x1={ex1x} y1={ex1y} x2={x1} y2={y1} stroke={color} strokeWidth={sw} vectorEffect="non-scaling-stroke" />
+                    <line x1={ex0x} y1={ex0y} x2={ex1x} y2={ex1y} stroke={color} strokeWidth={sw} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                    {arrow(ex0x, ex0y, ex1x, ex1y)}
+                    {arrow(ex1x, ex1y, ex0x, ex0y)}
+                    <text x={tx} y={ty} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" textAnchor="middle" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
+                  </g>
+                );
+              }
+              if (el.type === "mtext" && el.points.length >= 1) {
+                const tx = el.points[0].x * size.w, ty = el.points[0].y * size.h;
+                const lines = (el.text || "").split("\n");
+                return (
+                  <g key={i}>
+                    {lines.map((ln, li) => (
+                      <text key={li} x={tx} y={ty + li * (14 / zoom)} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" dominantBaseline="alphabetic" pointerEvents="none">{ln}</text>
+                    ))}
+                  </g>
+                );
+              }
+              if (el.type === "leader" && el.points.length >= 2) {
+                const sx = el.points[0].x * size.w, sy = el.points[0].y * size.h;
+                const ex = el.points[1].x * size.w, ey = el.points[1].y * size.h;
+                const dx = ex - sx, dy = ey - sy;
+                const dist = Math.hypot(dx, dy) || 1;
+                const ux = dx / dist, uy = dy / dist;
+                const aw = 8 / zoom;
+                return (
+                  <g key={i}>
+                    <line x1={sx} y1={sy} x2={ex} y2={ey} stroke={color} strokeWidth={sw} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                    <path d={`M${sx} ${sy}L${sx + ux * aw - uy * (aw * 0.5)} ${sy + uy * aw + ux * (aw * 0.5)}L${sx + ux * aw + uy * (aw * 0.5)} ${sy + uy * aw - ux * (aw * 0.5)}Z`} fill={color} />
+                    <text x={ex + 4 / zoom} y={ey} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
+                  </g>
+                );
+              }
               return null;
             })}
           </svg>
@@ -2226,7 +2373,11 @@ rbGroup(tr("تصدير اللوحة مع القياسات والتعليقات")
                       <polyline points={activePoints.slice(0, 3).map((q) => `${q.x * STAGE_W},${q.y * STAGE_H}`).join(" ")} fill="none" stroke="#d97706" strokeWidth={(3.5) / zoom} strokeDasharray={`${8 / zoom} ${5 / zoom}`} vectorEffect="non-scaling-stroke" />
                       <path d={`M${activePoints[1].x * STAGE_W} ${activePoints[1].y * STAGE_H}L${activePoints[0].x * STAGE_W} ${activePoints[0].y * STAGE_H}M${activePoints[1].x * STAGE_W} ${activePoints[1].y * STAGE_H}L${activePoints[2].x * STAGE_W} ${activePoints[2].y * STAGE_H}`} fill="none" stroke="#d97706" strokeWidth={(2.5) / zoom} strokeDasharray={`${6 / zoom} ${4 / zoom}`} vectorEffect="non-scaling-stroke" />
                     </>
-                  : null)}
+                  : toolMode === "dimLinear" && activePoints.length >= 2
+                    ? <polyline points={activePoints.map((q) => `${q.x * STAGE_W},${q.y * STAGE_H}`).join(" ")} fill="none" stroke="#0d9488" strokeWidth={(3) / zoom} strokeDasharray={`${8 / zoom} ${5 / zoom}`} vectorEffect="non-scaling-stroke" />
+                    : toolMode === "leader" && activePoints.length >= 2
+                      ? <polyline points={activePoints.map((q) => `${q.x * STAGE_W},${q.y * STAGE_H}`).join(" ")} fill="none" stroke="#0d9488" strokeWidth={(3) / zoom} strokeDasharray={`${8 / zoom} ${5 / zoom}`} vectorEffect="non-scaling-stroke" />
+                      : null)}
             {picked && toolMode === "select" && <path d={picked.d} fill={picked.closed ? "#22d3ee" : "none"} fillOpacity={0.15} stroke="#22d3ee" strokeWidth={(3.5) / zoom} vectorEffect="non-scaling-stroke" />}
             {smart?.segs && <path d={smart.segs} fill="none" stroke="#f59e0b" strokeWidth={(3) / zoom} strokeOpacity={0.85} vectorEffect="non-scaling-stroke" />}
             {smart?.poly && <polygon points={smart.poly.map((q) => `${q.x * STAGE_W},${q.y * STAGE_H}`).join(" ")} fill="#f59e0b" fillOpacity={0.25} stroke="#d97706" strokeWidth={(2.5) / zoom} vectorEffect="non-scaling-stroke" />}
@@ -2795,7 +2946,10 @@ rbGroup(tr("تصدير اللوحة مع القياسات والتعليقات")
                       : toolMode === "area" ? tr("اضغط زوايا المساحة بالترتيب")
                       : toolMode === "angle" ? tr("اضغط 3 نقاط: البداية، الرأس، النهاية")
                       : toolMode === "radius" ? tr("اضغط 3 نقاط على الدائرة أو القوس")
-                      : tr("اضغط على كل عنصر لتعدّه")
+                      : toolMode === "dimLinear" ? tr("اضغط نقطتي بداية ونهاية البعد الخطي")
+                      : toolMode === "mtext" ? tr("اضغط مكان وضع النص على اللوحة")
+                      : toolMode === "leader" ? tr("اضغط نقطة بداية خط القائد")
+                      : tr("اضغط على كل عنصر لتعدّ")
                       : toolMode === "count" ? tr("{0} عنصر", [n])
                       : (toolMode === "angle" || toolMode === "radius") && n < 3 ? tr("{0} نقطة من 3", [n])
                       : tr("{0} نقطة", [n])}
@@ -2807,13 +2961,25 @@ rbGroup(tr("تصدير اللوحة مع القياسات والتعليقات")
                       <NumInput value={String(activeBulges[n - 2] ?? 0)} onChange={(e) => { const v = parseFloat(e.target.value); setActiveBulges((prev) => { const n2 = [...prev]; n2[n - 2] = Number.isFinite(v) ? v : 0; return n2; }); }} className="w-20" />
                     </div>
                   )}
+                  {(toolMode === "mtext" || toolMode === "leader") && n >= 0 && (
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-text-muted" style={{ textTransform: "uppercase", letterSpacing: "0.05em" }}>{toolMode === "mtext" ? tr("محتوى النص") : tr("نص القائد")}</span>
+                      <input
+                        value={dimText}
+                        onChange={(e) => setDimText(e.target.value)}
+                        className="w-32 h-7 rounded border border-border-subtle bg-surface-panel text-text px-2 text-xs outline-none"
+                        placeholder={toolMode === "mtext" ? tr("اكتب النص هنا…") : tr("اكتب نص القائد…")}
+                        dir="ltr"
+                      />
+                    </div>
+                  )}
                   {(toolMode !== "count" && toolMode !== "angle" && toolMode !== "point") && scaleState === "none" && (
                     <button onClick={() => { setToolMode("calibrate"); setActivePoints([]); }} className="text-[12px] font-bold text-amber-800 underline">{tr("المقياس غير معاير: عايره أولاً")}</button>
                   )}
                 </div>
                 <div className="flex shrink-0 items-center justify-end gap-2">
                   {n > 0 && <button onClick={() => setActivePoints((p) => p.slice(0, -1))} aria-label={tr("تراجع")} className="grid h-11 w-11 place-items-center rounded-xl border" style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}><Undo2 className="w-5 h-5" /></button>}
-                  {toolMode !== "point" && <button disabled={n < minPoints} onClick={finishMeasure} className="qto-cta h-11 rounded-xl px-4 text-sm disabled:opacity-40">{tr("إنهاء")}</button>}
+                  {!["point", "dimLinear", "mtext", "leader"].includes(toolMode) && <button disabled={n < minPoints} onClick={finishMeasure} className="qto-cta h-11 rounded-xl px-4 text-sm disabled:opacity-40">{tr("إنهاء")}</button>}
                 </div>
               </div>
             );

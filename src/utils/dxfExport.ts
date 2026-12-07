@@ -10,7 +10,7 @@ function num(v: number): string {
   return Number(v.toFixed(6)).toString();
 }
 
-export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string }[], pins?: { id: string; type: string; points: { x: number; y: number }[]; bulges?: number[]; color?: string }[]): string {
+export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string }[], pins?: { id: string; type: string; points: { x: number; y: number }[]; bulges?: number[]; color?: string }[]): string {
   const lines: string[] = [];
   const push = (code: number, value: string | number) => {
     lines.push(String(code));
@@ -181,6 +181,39 @@ export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string,
         push(11, num(rx));
         push(21, num(ry));
         push(31, num(0));
+      } else if (el.type === "dimLinear" && el.points.length >= 2) {
+        push(0, "LINE");
+        push(8, "0");
+        push(10, num(el.points[0].x));
+        push(20, num(el.points[0].y));
+        push(11, num(el.points[1].x));
+        push(21, num(el.points[1].y));
+        push(0, "TEXT");
+        push(8, "0");
+        push(10, num((el.points[0].x + el.points[1].x) / 2));
+        push(20, num((el.points[0].y + el.points[1].y) / 2));
+        push(40, num(2.5));
+        push(1, String(el.text || ""));
+      } else if (el.type === "mtext" && el.points.length >= 1) {
+        push(0, "MTEXT");
+        push(8, "0");
+        push(10, num(el.points[0].x));
+        push(20, num(el.points[0].y));
+        push(40, num(2.5));
+        push(1, String(el.text || ""));
+      } else if (el.type === "leader" && el.points.length >= 2) {
+        push(0, "LINE");
+        push(8, "0");
+        push(10, num(el.points[0].x));
+        push(20, num(el.points[0].y));
+        push(11, num(el.points[1].x));
+        push(21, num(el.points[1].y));
+        push(0, "TEXT");
+        push(8, "0");
+        push(10, num(el.points[1].x));
+        push(20, num(el.points[1].y));
+        push(40, num(2.5));
+        push(1, String(el.text || ""));
       }
     }
   }
@@ -207,7 +240,7 @@ export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string,
   return lines.join("\n");
 }
 
-export function downloadDxf(parsed: ParsedDxfResult, fileName: string, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string }[], pins?: { id: string; type: string; points: { x: number; y: number }[]; bulges?: number[]; color?: string }[]) {
+export function downloadDxf(parsed: ParsedDxfResult, fileName: string, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string }[], pins?: { id: string; type: string; points: { x: number; y: number }[]; bulges?: number[]; color?: string }[]) {
   const content = generateDxf(parsed, layerState, drawnElements, pins);
   const blob = new Blob([content], { type: "application/dxf" });
   const url = URL.createObjectURL(blob);

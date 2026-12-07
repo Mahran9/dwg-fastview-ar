@@ -845,22 +845,21 @@ export default function App() {
         {/* Navigation Sidebar */}
         <aside className={`nav-sidebar ${sidebarCollapsed ? "collapsed" : "expanded"}`} role="navigation" aria-label={tr("التنقل الرئيسي")}>
           <div className="nav-header">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="brand-icon">
-                <LayoutDashboard className="w-5 h-5" />
-              </div>
-              <div className="brand-text">
-                <h1 className="brand-title">{tr("DWG FastView")}</h1>
-                <p className="brand-subtitle">{tr("عارض المخططات الهندسية")}</p>
-              </div>
+            <div className="flex items-center gap-4 w-full min-w-0 justify-end">
               {activeNav !== "home" && (
                 <button onClick={() => setActiveNav("home")} aria-label={tr("العودة للشاشة الرئيسية")} title={tr("العودة للشاشة الرئيسية")} className="btn btn-icon">
                   <ArrowLeft className="w-4 h-4" />
                 </button>
               )}
-            </div>
-            <div className="flex items-center gap-1">
-              <span className="nav-title">{tr("القائمة")}</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="brand-icon">
+                  <LayoutDashboard className="w-5 h-5" />
+                </div>
+                <div className="brand-text min-w-0">
+                  <h1 className="brand-title">{tr("DWG FastView")}</h1>
+                  <p className="brand-subtitle">{tr("عارض المخططات الهندسية")}</p>
+                </div>
+              </div>
               <button
                 onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
                 className="nav-toggle"
@@ -872,6 +871,7 @@ export default function App() {
                 <Menu className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
+            <span className="nav-title">{tr("القائمة")}</span>
           </div>
           <nav id="app-navigation" className="nav-list" aria-label={tr("أقسام التطبيق")}>
             {navItems.map((item) => (

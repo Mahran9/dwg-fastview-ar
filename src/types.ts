@@ -153,6 +153,7 @@ export interface MeasurementPin {
   label: string;
   color: string;
   points: { x: number; y: number }[];
+  bulges?: number[];
   calculatedValue: number;
   unit: string;
   coordinates?: { x: number; y: number; unit: string };

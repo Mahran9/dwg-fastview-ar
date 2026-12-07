@@ -10,7 +10,7 @@ function num(v: number): string {
   return Number(v.toFixed(6)).toString();
 }
 
-export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string }[]): string {
+export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string }[], pins?: { id: string; type: string; points: { x: number; y: number }[]; bulges?: number[]; color?: string }[]): string {
   const lines: string[] = [];
   const push = (code: number, value: string | number) => {
     lines.push(String(code));
@@ -185,12 +185,30 @@ export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string,
     }
   }
 
+  // Export area measurement pins as closed LWPOLYLINE (arcs via bulge, code 42).
+  if (pins) {
+    for (const pin of pins) {
+      if (pin.type !== "area" || !pin.points || pin.points.length < 2) continue;
+      push(0, "LWPOLYLINE");
+      push(8, "0");
+      push(90, pin.points.length);
+      push(70, 1);
+      for (let i = 0; i < pin.points.length; i++) {
+        const p = pin.points[i];
+        push(10, num(p.x));
+        push(20, num(p.y));
+        const b = pin.bulges && i < pin.bulges.length ? pin.bulges[i] : 0;
+        if (Math.abs(b) > 1e-6) push(42, num(b));
+      }
+    }
+  }
+
   push(0, "ENDSEC");
   return lines.join("\n");
 }
 
-export function downloadDxf(parsed: ParsedDxfResult, fileName: string, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string }[]) {
-  const content = generateDxf(parsed, layerState, drawnElements);
+export function downloadDxf(parsed: ParsedDxfResult, fileName: string, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string }[], pins?: { id: string; type: string; points: { x: number; y: number }[]; bulges?: number[]; color?: string }[]) {
+  const content = generateDxf(parsed, layerState, drawnElements, pins);
   const blob = new Blob([content], { type: "application/dxf" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

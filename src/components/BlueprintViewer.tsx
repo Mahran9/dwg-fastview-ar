@@ -257,6 +257,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [dragStart, setDragStart] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
   const [activePoints, setActivePoints] = useState<{ x: number; y: number }[]>([]);
+  /** Bulge per segment (activeBulges[i] = bulge for segment activePoints[i] -> activePoints[i+1]); 0 = straight. */
+  const [activeBulges, setActiveBulges] = useState<number[]>([]);
   const [size, setSize] = useState({ w: STAGE_W, h: STAGE_H });
   // Aspect of the page image as drawn: tells a rotated page apart on sheets read before the rotation was kept.
   const [loadedImage, setLoadedImage] = useState<{ url?: string; aspect: number } | null>(null);
@@ -275,7 +277,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [showDimensionSettings, setShowDimensionSettings] = useState(false);
   const [dimPrecision, setDimPrecision] = useState(2);
   const [dimUnit, setDimUnit] = useState("m");
-  const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle" | "radius"; value: number; unit: string; points: { x: number; y: number }[] } | null>(null);
+  const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle" | "radius"; value: number; unit: string; points: { x: number; y: number }[]; bulges?: number[] } | null>(null);
   const syncDrawnToBOQ = (el: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline"; points: { x: number; y: number }[]; color: string }, action: "add" | "remove") => {
     if (!onAddTakeoffItems && !onRemoveTakeoffItem) return;
     const id = `drawn-${el.type}-${el.points.map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`).join("-")}`;
@@ -971,13 +973,56 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     for (let i = 1; i < pts.length; i++) px += Math.hypot((pts[i].x - pts[i - 1].x) * STAGE_W, (pts[i].y - pts[i - 1].y) * STAGE_H);
     return px * metersPerPixel;
   };
-  const polyAreaM2 = (pts: { x: number; y: number }[]) => {
-    let a2 = 0;
-    for (let i = 0; i < pts.length; i++) {
-      const j = (i + 1) % pts.length;
-      a2 += pts[i].x * STAGE_W * pts[j].y * STAGE_H - pts[j].x * STAGE_W * pts[i].y * STAGE_H;
+  const polyAreaM2 = (pts: { x: number; y: number }[], bulges: number[] = []) => {
+    const n = pts.length;
+    if (n < 3) return 0;
+    let total = 0;
+    for (let i = 0; i < n; i++) {
+      const p0 = { x: pts[i].x * STAGE_W, y: pts[i].y * STAGE_H };
+      const p1 = { x: pts[(i + 1) % n].x * STAGE_W, y: pts[(i + 1) % n].y * STAGE_H };
+      const b = i < n - 1 ? (bulges[i] ?? 0) : 0; // closing segment is straight
+      if (Math.abs(b) < 1e-6) {
+        total += p0.x * p1.y - p1.x * p0.y;
+        continue;
+      }
+      const dx = p1.x - p0.x, dy = p1.y - p0.y;
+      const c = Math.hypot(dx, dy);
+      if (c < 1e-6) continue;
+      const theta = 4 * Math.atan(b); // signed included angle, CCW positive
+      const r = c * (1 + b * b) / (4 * Math.abs(b));
+      const mx = (p0.x + p1.x) / 2, my = (p0.y + p1.y) / 2;
+      const off = c * (1 - b * b) / (4 * b); // signed distance from midpoint to center along left normal
+      const cx = mx - (dy / c) * off;
+      const cy = my + (dx / c) * off;
+      total += cx * (p1.y - p0.y) - cy * (p1.x - p0.x) + r * r * theta;
     }
-    return (Math.abs(a2) / 2) * metersPerPixel * metersPerPixel;
+    return (Math.abs(total) / 2) * metersPerPixel * metersPerPixel;
+  };
+
+  /** Build an SVG path for an area polygon where segments may be arcs (bulge != 0). Coordinates in stage px. */
+  const areaPath = (pts: { x: number; y: number }[], bulges: number[] = []): string => {
+    const n = pts.length;
+    if (n < 2) return "";
+    const d: string[] = [`M ${pts[0].x * STAGE_W} ${pts[0].y * STAGE_H}`];
+    for (let i = 0; i < n - 1; i++) {
+      const p0 = pts[i], p1 = pts[i + 1];
+      const b = bulges[i] ?? 0;
+      const x0 = p0.x * STAGE_W, y0 = p0.y * STAGE_H;
+      const x1 = p1.x * STAGE_W, y1 = p1.y * STAGE_H;
+      if (Math.abs(b) < 1e-6) {
+        d.push(`L ${x1} ${y1}`);
+        continue;
+      }
+      const dx = x1 - x0, dy = y1 - y0;
+      const c = Math.hypot(dx, dy);
+      if (c < 1e-6) { d.push(`L ${x1} ${y1}`); continue; }
+      const r = c * (1 + b * b) / (4 * Math.abs(b));
+      const largeArc = Math.abs(b) > 1 ? 1 : 0;
+      const sweep = b > 0 ? 1 : 0;
+      d.push(`A ${r} ${r} 0 ${largeArc} ${sweep} ${x1} ${y1}`);
+    }
+    d.push("Z");
+    return d.join(" ");
   };
 
   /** Calculate angle in degrees between three points (p1-p2-p3, where p2 is the vertex) */
@@ -1011,7 +1056,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   /** Live value of the measurement being drawn. */
   const liveValue = () =>
     toolMode === "length" ? polyLengthM(activePoints) :
-    toolMode === "area" ? polyAreaM2(activePoints) :
+    toolMode === "area" ? polyAreaM2(activePoints, activeBulges) :
     toolMode === "angle" && activePoints.length >= 3 ? calculateAngle(activePoints[0], activePoints[1], activePoints[2]) :
     toolMode === "radius" ? (circleThroughThreePoints(activePoints)?.radius || 0) * metersPerPixel :
     activePoints.length;
@@ -1104,7 +1149,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
     const v = liveValue();
-    setDraft({ type: toolMode, value: Number(v.toFixed(2)), unit: nativeUnitLabel(toolMode as "length" | "area" | "count" | "angle" | "radius"), points: activePoints });
+    setDraft({ type: toolMode, value: Number(v.toFixed(2)), unit: nativeUnitLabel(toolMode as "length" | "area" | "count" | "angle" | "radius"), points: activePoints, bulges: toolMode === "area" ? activeBulges : undefined });
     setDraftName("");
     setDraftCat("");
   };
@@ -1119,6 +1164,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       label: name,
       color: draft.type === "length" ? "#0d9488" : draft.type === "area" ? "#0f766e" : draft.type === "angle" ? "#d97706" : "#d97706",
       points: draft.points,
+      bulges: draft.bulges,
       calculatedValue: valueToNative(draft.type, draft.value),
       unit: nativeUnitLabel(draft.type),
       pageNumber: sheet.fileType === "pdf" ? pageNumber : undefined,
@@ -1128,6 +1174,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     onConvertPinToItem(pin);
     setDraft(null);
     setActivePoints([]);
+    setActiveBulges([]);
   };
 
   const confirmCalibration = () => {
@@ -1451,6 +1498,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         return;
       }
       setActivePoints((prev) => [...prev, { x: normX, y: normY }]);
+      if (toolMode === "area") setActiveBulges((prev) => [...prev, 0]);
       setPreviewPt(null);
       return;
     }
@@ -1590,7 +1638,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
   const pickTool = (mode: ToolMode) => {
     if (mode === "dimsettings") { setShowDimensionSettings(true); return; }
-    setToolMode(mode); setActivePoints([]); setDraft(null); setSelectedPinId(null); setSmart(null); setSmartMsg(""); setPicked(null);
+    setToolMode(mode); setActivePoints([]); setActiveBulges([]); setDraft(null); setSelectedPinId(null); setSmart(null); setSmartMsg(""); setPicked(null);
     setHover(null); setTextDraft(null); setPreviewPt(null); setZoomWindow(null); setWindowSelect(null);
   };
 
@@ -1658,7 +1706,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       else if (searchOpen) setSearchOpen(false);
       else if (draft) setDraft(null);
       else if (showCommandLine) { setShowCommandLine(false); setCommandInput(""); }
-      else if (activePoints.length || smart || picked || pendingCalibPts) { setActivePoints([]); setSmart(null); setPicked(null); setPendingCalibPts(null); }
+      else if (activePoints.length || smart || picked || pendingCalibPts) { setActivePoints([]); setActiveBulges([]); setSmart(null); setPicked(null); setPendingCalibPts(null); }
       else pickTool("select");
     }
     else if (e.key === "Enter" && !draft) {
@@ -1963,7 +2011,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               {(([
                 ["select", tr("تصفح"), MousePointer],
                 ["length", tr("مسافة"), Ruler],
-                ["area", tr("مساحة"), Square],
+                ["area", tr("مساحة شاملة الأقواس"), Square],
                 ["angle", tr("زاوية"), Triangle],
                 ["radius", tr("نصف قطر"), Circle],
                 ["point", tr("إحداثيات"), MapPin],
@@ -2012,7 +2060,7 @@ rbGroup(tr("تصدير اللوحة مع القياسات والتعليقات")
                <button onClick={() => void exportSheet("png")} className={rbBtn(false)}><ImageDown className="w-5 h-5" />{tr("حفظ صورة")}</button>
                <button onClick={() => void exportSheet("print")} className={rbBtn(false)}><Printer className="w-5 h-5" />{tr("طباعة")}</button>
                <button onClick={() => void exportSheet("share")} className={rbBtn(false)}><Share2 className="w-5 h-5" />{tr("مشاركة")}</button>
-               <button onClick={() => sheet.dxfData && downloadDxf(sheet.dxfData, sheet.fileName || "drawing.dxf", dxfLayerState, drawnElements)} disabled={!sheet.dxfData} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-5 h-5" />{tr("تصدير DXF")}</button>
+                <button onClick={() => sheet.dxfData && downloadDxf(sheet.dxfData, sheet.fileName || "drawing.dxf", dxfLayerState, drawnElements, sheet.measurementPins || [])} disabled={!sheet.dxfData} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-5 h-5" />{tr("تصدير DXF")}</button>
              </>, "out"),
             rbGroup(tr("حالة القياسات والتعليقات"), <>
               <button onClick={onExportSheetState} disabled={!onExportSheetState} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-5 h-5" />{tr("تصدير الحالة")}</button>
@@ -2149,7 +2197,7 @@ rbGroup(tr("تصدير اللوحة مع القياسات والتعليقات")
               const pts = pin.points.map((q) => `${q.x * STAGE_W},${q.y * STAGE_H}`).join(" ");
               const on = pin.id === selectedPinId;
               return pin.type === "area"
-                ? <polygon key={pin.id} points={pts} fill={pin.color} fillOpacity={on ? 0.35 : 0.2} stroke={pin.color} strokeWidth={(on ? 4 : 2.5) / zoom} vectorEffect="non-scaling-stroke" />
+                ? <path key={pin.id} d={areaPath(pin.points, pin.bulges)} fill={pin.color} fillOpacity={on ? 0.35 : 0.2} stroke={pin.color} strokeWidth={(on ? 4 : 2.5) / zoom} vectorEffect="non-scaling-stroke" />
                 : pin.type === "radius"
                   ? (() => {
                       const circle = circleThroughThreePoints(pin.points);
@@ -2165,7 +2213,7 @@ rbGroup(tr("تصدير اللوحة مع القياسات والتعليقات")
                   : <polyline key={pin.id} points={pts} fill="none" stroke={pin.color} strokeWidth={(on ? 5 : 3.5) / zoom} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />;
             })}
             {activePoints.length >= 2 && (toolMode === "area"
-              ? <polygon points={activePoints.map((q) => `${q.x * STAGE_W},${q.y * STAGE_H}`).join(" ")} fill="#14b8a6" fillOpacity={0.18} stroke="#0d9488" strokeWidth={(3) / zoom} strokeDasharray={`${8 / zoom} ${5 / zoom}`} vectorEffect="non-scaling-stroke" />
+              ? <path d={areaPath(activePoints, activeBulges)} fill="#14b8a6" fillOpacity={0.18} stroke="#0d9488" strokeWidth={(3) / zoom} strokeDasharray={`${8 / zoom} ${5 / zoom}`} vectorEffect="non-scaling-stroke" />
               : toolMode === "length"
                 ? <polyline points={activePoints.map((q) => `${q.x * STAGE_W},${q.y * STAGE_H}`).join(" ")} fill="none" stroke="#0d9488" strokeWidth={(3.5) / zoom} strokeDasharray={`${8 / zoom} ${5 / zoom}`} vectorEffect="non-scaling-stroke" />
                 : toolMode === "radius" && activePoints.length >= 3
@@ -2753,6 +2801,12 @@ rbGroup(tr("تصدير اللوحة مع القياسات والتعليقات")
                       : tr("{0} نقطة", [n])}
                   </div>
                   {n >= minPoints && <div className="font-mono text-xl font-extrabold" dir="ltr" style={{ color: "var(--text-primary)" }}>{valueToNative(toolMode as "length" | "area" | "count" | "angle" | "radius", liveValue()).toLocaleString("en-US", { maximumFractionDigits: 2 })} <span className="text-xs" style={{ color: "var(--text-muted)" }}>{nativeUnitLabel(toolMode as "length" | "area" | "count" | "angle" | "radius")}</span></div>}
+                  {toolMode === "area" && n >= 2 && (
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-text-muted" style={{ textTransform: "uppercase", letterSpacing: "0.05em" }}>bulge (arc)</span>
+                      <NumInput value={String(activeBulges[n - 2] ?? 0)} onChange={(e) => { const v = parseFloat(e.target.value); setActiveBulges((prev) => { const n2 = [...prev]; n2[n - 2] = Number.isFinite(v) ? v : 0; return n2; }); }} className="w-20" />
+                    </div>
+                  )}
                   {(toolMode !== "count" && toolMode !== "angle" && toolMode !== "point") && scaleState === "none" && (
                     <button onClick={() => { setToolMode("calibrate"); setActivePoints([]); }} className="text-[12px] font-bold text-amber-800 underline">{tr("المقياس غير معاير: عايره أولاً")}</button>
                   )}

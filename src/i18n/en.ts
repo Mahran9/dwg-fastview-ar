@@ -76,6 +76,7 @@ export const EN: Record<string, string> = {
   // Measurement tools
   "مسافة": "Distance",
   "مساحة": "Area",
+  "مساحة شاملة الأقواس": "Area incl. arcs",
   "عدّ": "Count",
   "معايرة": "Calibrate",
   "تصفح": "Select",

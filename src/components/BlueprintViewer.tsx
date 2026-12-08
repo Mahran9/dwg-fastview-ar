@@ -2224,7 +2224,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
       {/* Top Toolbar (main drawing/measurement/annotation/export ribbon) */}
       <div className="shrink-0 border-b border-border-subtle z-20 shadow-sm" style={{ background: "var(--surface-elevated)" }}>
-        <div className="flex min-w-0 items-start gap-1 overflow-x-auto border-b border-border-subtle bg-surface-panel px-1 pr-1 rib-toolbar" dir="ltr" role="toolbar" aria-label={tr("أشرطة الأدوات")}>
+         <div className="flex min-w-0 items-start gap-1 overflow-x-auto border-b border-border-subtle bg-surface-panel px-4 rib-toolbar" dir="ltr" role="toolbar" aria-label={tr("أشرطة الأدوات")} style={{ scrollPadding: "0 2rem" }}>
           <div className="flex shrink-0 items-end gap-0.5 pt-1" role="tablist" aria-label={tr("أشرطة الأدوات")}>
             {RIBBONS.map(([k, label]) => (
               <button key={k} role="tab" aria-selected={ribbon === k} aria-controls="viewer-ribbon-tools" onClick={() => setRibbon(k)}
@@ -2253,7 +2253,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             <button onClick={handleZoomIn} className="hidden sm:grid h-7 w-7 place-items-center rounded-lg border border-border-subtle text-text-muted hover:bg-surface-panel hover:text-accent-primary transition-colors" title={tr("تكبير")} aria-label={tr("تكبير")}><ZoomIn className="w-4 h-4" /></button>
           </div>
         </div>
-        <div id="viewer-ribbon-tools" data-ribbon={ribbon} dir="ltr" className="flex flex-nowrap items-start gap-1 min-w-0 px-2 py-1 pr-2 rib-toolbar overflow-x-auto scroll-smooth" role="toolbar" aria-label={RIBBONS.find((r) => r[0] === ribbon)?.[1]}>
+        <div id="viewer-ribbon-tools" data-ribbon={ribbon} dir="ltr" className="flex flex-nowrap items-start gap-1 min-w-0 px-4 py-1 rib-toolbar overflow-x-auto scroll-smooth" role="toolbar" aria-label={RIBBONS.find((r) => r[0] === ribbon)?.[1]} style={{ scrollPadding: "0 2rem" }}>
           {ribbon === "view" && [
             rbGroup(tr("تنقل"), <>
               <button onClick={() => pickTool("select")} className={rbBtn(toolMode === "select")} aria-pressed={toolMode === "select"}><Hand className="w-4 h-4" />{tr("تحريك")}</button>

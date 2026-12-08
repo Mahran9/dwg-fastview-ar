@@ -125,10 +125,10 @@ interface BlueprintViewerProps {
   onSelectedEntityChange?: (entity: DrawingEntityProperties | null) => void;
 }
 
-type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "mtext" | "leader" | SmartMode;
+type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader" | "info" | SmartMode;
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
-const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point", "dimLinear", "mtext", "leader"];
+const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point", "dimLinear", "dimAligned", "dimRadius", "dimDiameter", "dimArc", "mtext", "leader"];
 type Ribbon = "view" | "measure" | "markup" | "export";
 const getRibbons = (): [Ribbon, string][] => [["view", tr("عرض اللوحة")], ["measure", tr("قياس")], ["markup", tr("تعليق")], ["export", tr("تصدير")]];
 const getMarkupTools = (): [MarkupKind | "eraser", string, React.ComponentType<{ className?: string }>] [] => [
@@ -260,7 +260,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   // Aspect of the page image as drawn: tells a rotated page apart on sheets read before the rotation was kept.
   const [loadedImage, setLoadedImage] = useState<{ url?: string; aspect: number } | null>(null);
   const imageAspect = loadedImage && loadedImage.url === sheet.imageUrl ? loadedImage.aspect : undefined;
-  const [drawnElements, setDrawnElements] = useState<{ type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string }[]>([]);
+  const [drawnElements, setDrawnElements] = useState<{ type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string }[]>([]);
   const [selectedDrawnIndex, setSelectedDrawnIndex] = useState<number | null>(null);
   const [showMoveDialog, setShowMoveDialog] = useState(false);
   const [moveDx, setMoveDx] = useState("0");
@@ -281,7 +281,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [dimUnit, setDimUnit] = useState("m");
   const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle" | "radius"; value: number; unit: string; points: { x: number; y: number }[]; bulges?: number[] } | null>(null);
   const [dimText, setDimText] = useState("");
-  const syncDrawnToBOQ = (el: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string }, action: "add" | "remove") => {
+  const syncDrawnToBOQ = (el: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string }, action: "add" | "remove") => {
     if (!onAddTakeoffItems && !onRemoveTakeoffItem) return;
     const id = `drawn-${el.type}-${el.points.map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`).join("-")}`;
     if (action === "add") {
@@ -332,8 +332,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       onRemoveTakeoffItem?.(id);
     }
   };
-  const historyRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string } }[]>([]);
-  const redoRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string } }[]>([]);
+  const historyRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string } }[]>([]);
+  const redoRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string } }[]>([]);
   const [draftName, setDraftName] = useState("");
   const [draftCat, setDraftCat] = useState("");
   const [localSelectedPinId, setLocalSelectedPinId] = useState<string | null>(null);
@@ -1577,6 +1577,144 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
 
+    if (toolMode === "dimAligned") {
+      setSelectedPinId(null);
+      if (activePoints.length === 0) {
+        setActivePoints([{ x: normX, y: normY }]);
+        setDimText("");
+        setPreviewPt(null);
+        return;
+      }
+      const p0 = activePoints[0], p1 = { x: normX, y: normY };
+      const lenM = Math.hypot((p1.x - p0.x) * STAGE_W, (p1.y - p0.y) * STAGE_H) * metersPerPixel;
+      const nativeVal = valueToNative("length", lenM);
+      const unit = nativeUnitLabel("length");
+      const newEl = { type: "dimAligned" as const, points: [p0, p1], color: "#0d9488", text: `${nativeVal.toFixed(2)} ${unit}` };
+      setDrawnElements((prev) => [...prev, newEl]);
+      historyRef.current.push({ type: "add", element: newEl });
+      redoRef.current = [];
+      syncDrawnToBOQ(newEl, "add");
+      setActivePoints([]);
+      setDimText("");
+      setPreviewPt(null);
+      return;
+    }
+
+    if (toolMode === "dimDiameter") {
+      setSelectedPinId(null);
+      if (activePoints.length === 0) {
+        setActivePoints([{ x: normX, y: normY }]);
+        setDimText("");
+        setPreviewPt(null);
+        return;
+      }
+      const c = activePoints[0], e = { x: normX, y: normY };
+      const r = Math.hypot((e.x - c.x) * STAGE_W, (e.y - c.y) * STAGE_H) * metersPerPixel;
+      const d = 2 * r;
+      const nativeVal = valueToNative("length", d);
+      const unit = nativeUnitLabel("length");
+      const newEl = { type: "dimDiameter" as const, points: [c, e], color: "#0d9488", text: `Ø${nativeVal.toFixed(2)} ${unit}` };
+      setDrawnElements((prev) => [...prev, newEl]);
+      historyRef.current.push({ type: "add", element: newEl });
+      redoRef.current = [];
+      syncDrawnToBOQ(newEl, "add");
+      setActivePoints([]);
+      setDimText("");
+      setPreviewPt(null);
+      return;
+    }
+
+    if (toolMode === "dimArc") {
+      setSelectedPinId(null);
+      if (activePoints.length < 3) {
+        setActivePoints((prev) => [...prev, { x: normX, y: normY }]);
+        setPreviewPt(null);
+        return;
+      }
+      const p0 = activePoints[0], p1 = activePoints[1], p2 = activePoints[2];
+      const r = Math.hypot((p1.x - p0.x) * STAGE_W, (p1.y - p0.y) * STAGE_H);
+      const start = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+      const end = Math.atan2(p2.y - p0.y, p2.x - p0.x);
+      let sweep = end - start;
+      while (sweep < 0) sweep += 2 * Math.PI;
+      while (sweep > 2 * Math.PI) sweep -= 2 * Math.PI;
+      const arcLenM = (r * sweep / STAGE_W) * metersPerPixel;
+      const nativeVal = valueToNative("length", arcLenM);
+      const unit = nativeUnitLabel("length");
+      const newEl = { type: "dimArc" as const, points: [p0, p1, p2], color: "#0d9488", text: `${nativeVal.toFixed(2)} ${unit}` };
+      setDrawnElements((prev) => [...prev, newEl]);
+      historyRef.current.push({ type: "add", element: newEl });
+      redoRef.current = [];
+      syncDrawnToBOQ(newEl, "add");
+      setActivePoints([]);
+      setDimText("");
+      setPreviewPt(null);
+      return;
+    }
+
+    if (toolMode === "info") {
+      setSelectedPinId(null);
+      let found = -1;
+      for (let i = drawnElements.length - 1; i >= 0; i--) {
+        const el = drawnElements[i];
+        let hit = false;
+        if (el.type === "line" || el.type === "dimLinear" || el.type === "dimAligned" || el.type === "dimDiameter") {
+          const ax = el.points[0].x, ay = el.points[0].y;
+          const bx = el.points[1].x, by = el.points[1].y;
+          const ddx = bx - ax, ddy = by - ay;
+          const t = Math.max(0, Math.min(1, ((normX - ax) * ddx + (normY - ay) * ddy) / (ddx * ddx + ddy * ddy || 1)));
+          const px = ax + t * ddx, py = ay + t * ddy;
+          if (Math.hypot(normX - px, normY - py) < 0.03) { hit = true; }
+        } else if (el.type === "circle") {
+          const r = Math.hypot(el.points[1].x - el.points[0].x, el.points[1].y - el.points[0].y);
+          if (Math.abs(Math.hypot(normX - el.points[0].x, normY - el.points[0].y) - r) < 0.02) hit = true;
+        } else if (el.type === "arc") {
+          const cx = el.points[0].x, cy = el.points[0].y;
+          const r = Math.hypot(el.points[1].x - el.points[0].x, el.points[1].y - el.points[0].y);
+          if (Math.abs(Math.hypot(normX - cx, normY - cy) - r) < 0.02) hit = true;
+        } else if (el.type === "rect") {
+          const x1 = Math.min(el.points[0].x, el.points[1].x);
+          const y1 = Math.min(el.points[0].y, el.points[1].y);
+          const x2 = Math.max(el.points[0].x, el.points[1].x);
+          const y2 = Math.max(el.points[0].y, el.points[1].y);
+          if (normX >= x1 - 0.02 && normX <= x2 + 0.02 && normY >= y1 - 0.02 && normY <= y2 + 0.02) hit = true;
+        } else if (el.type === "dimRadius" || el.type === "dimArc") {
+          const cx = el.points[0].x, cy = el.points[0].y;
+          const r = Math.hypot(el.points[1].x - el.points[0].x, el.points[1].y - el.points[0].y);
+          if (Math.abs(Math.hypot(normX - cx, normY - cy) - r) < 0.02) hit = true;
+        } else if (el.type === "mtext" && el.points.length >= 1) {
+          if (Math.hypot(normX - el.points[0].x, normY - el.points[0].y) < 0.03) hit = true;
+        } else if (el.type === "leader" && el.points.length >= 2) {
+          const ax = el.points[0].x, ay = el.points[0].y;
+          const bx = el.points[1].x, by = el.points[1].y;
+          const ddx = bx - ax, ddy = by - ay;
+          const t = Math.max(0, Math.min(1, ((normX - ax) * ddx + (normY - ay) * ddy) / (ddx * ddx + ddy * ddy || 1)));
+          const px = ax + t * ddx, py = ay + t * ddy;
+          if (Math.hypot(normX - px, normY - py) < 0.03) hit = true;
+        } else if (el.type === "ellipse") {
+          const cx = el.points[0].x, cy = el.points[0].y;
+          const rx = Math.abs(el.points[1].x - el.points[0].x);
+          const ry = Math.abs(el.points[2].y - el.points[0].y);
+          const d = Math.hypot((normX - cx) / rx, (normY - cy) / ry);
+          if (Math.abs(d - 1) < 0.02) hit = true;
+        } else if (el.type === "polyline") {
+          for (let j = 1; j < el.points.length; j++) {
+            const ax = el.points[j - 1].x, ay = el.points[j - 1].y;
+            const bx = el.points[j].x, by = el.points[j].y;
+            const ddx = bx - ax, ddy = by - ay;
+            const t = Math.max(0, Math.min(1, ((normX - ax) * ddx + (normY - ay) * ddy) / (ddx * ddx + ddy * ddy || 1)));
+            const px = ax + t * ddx, py = ay + t * ddy;
+            if (Math.hypot(normX - px, normY - py) < 0.02) { hit = true; break; }
+          }
+        }
+        if (hit) { found = i; break; }
+      }
+      setSelectedDrawnIndex(found >= 0 ? found : null);
+      setToolMode("select");
+      setPreviewPt(null);
+      return;
+    }
+
     if (toolMode === "count" || toolMode === "length" || toolMode === "area" || toolMode === "angle" || toolMode === "radius") {
       setSelectedPinId(null);
       if (toolMode === "length" && activePoints.length >= 1) {
@@ -2123,6 +2261,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 ["area", tr("مساحة شاملة الأقواس"), Square],
                 ["count", tr("عدّ"), Hash],
                 ["calibrate", tr("معايرة"), Crosshair],
+                ["dimAligned", tr("البعد المائل"), Ruler],
               ] as [ToolMode, string, React.ComponentType<{ className?: string }>][])).map(([mode, label, Icon]) => (
                 <button key={mode} onClick={() => pickTool(mode)} className={rbBtn(toolMode === mode)} aria-pressed={toolMode === mode}><Icon className="w-5 h-5" />{label}</button>
               ))}
@@ -2132,6 +2271,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 ["angle", tr("زاوية"), Triangle],
                 ["radius", tr("نصف قطر"), Circle],
                 ["point", tr("إحداثيات"), MapPin],
+                ["dimDiameter", tr("نصف القطر والقطر"), Circle],
+                ["dimArc", tr("طول القوس"), Activity],
               ] as [ToolMode, string, React.ComponentType<{ className?: string }>][])).map(([mode, label, Icon]) => (
                 <button key={mode} onClick={() => pickTool(mode)} className={rbBtn(toolMode === mode)} aria-pressed={toolMode === mode}><Icon className="w-5 h-5" />{label}</button>
               ))}
@@ -2298,6 +2439,81 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                     <line x1={sx} y1={sy} x2={ex} y2={ey} stroke={color} strokeWidth={sw} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
                     <path d={`M${sx} ${sy}L${sx + ux * aw - uy * (aw * 0.5)} ${sy + uy * aw + ux * (aw * 0.5)}L${sx + ux * aw + uy * (aw * 0.5)} ${sy + uy * aw - ux * (aw * 0.5)}Z`} fill={color} />
                     <text x={ex + 4 / zoom} y={ey} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
+                    </g>
+                );
+              }
+              if (el.type === "dimAligned" && el.points.length >= 2) {
+                const x0 = el.points[0].x * size.w, y0 = el.points[0].y * size.h;
+                const x1 = el.points[1].x * size.w, y1 = el.points[1].y * size.h;
+                const dx = x1 - x0, dy = y1 - y0;
+                const dist = Math.hypot(dx, dy);
+                if (dist < 2) return null;
+                const ux = dx / dist, uy = dy / dist;
+                const nx = -uy, ny = ux;
+                const off = 14 / zoom;
+                const ex0x = x0 + nx * off, ex0y = y0 + ny * off;
+                const ex1x = x1 + nx * off, ex1y = y1 + ny * off;
+                const tx = (x0 + x1) / 2 + nx * (off + 6 / zoom);
+                const ty = (y0 + y1) / 2 + ny * (off + 6 / zoom);
+                const arrow = (ax: number, ay: number, bx: number, by: number) => {
+                  const adx = bx - ax, ady = by - ay;
+                  const alen = Math.hypot(adx, ady) || 1;
+                  const uax = adx / alen, uay = ady / alen;
+                  const aw = 7 / zoom;
+                  return <path key="arr" d={`M${ax} ${ay}L${bx - uax * aw + uay * (aw * 0.5)} ${by - uay * aw - uax * (aw * 0.5)}L${bx - uax * aw - uay * (aw * 0.5)} ${by - uay * aw + uax * (aw * 0.5)}Z`} fill={color} />;
+                };
+                return (
+                  <g key={i}>
+                    <line x1={ex0x} y1={ex0y} x2={ex1x} y2={ex1y} stroke={color} strokeWidth={sw} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                    {arrow(ex0x, ex0y, ex1x, ex1y)}
+                    {arrow(ex1x, ex1y, ex0x, ex0y)}
+                    <text x={tx} y={ty} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" textAnchor="middle" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
+                  </g>
+                );
+              }
+              if (el.type === "dimDiameter" && el.points.length >= 2) {
+                const cx = el.points[0].x * size.w, cy = el.points[0].y * size.h;
+                const ex = el.points[1].x * size.w, ey = el.points[1].y * size.h;
+                const r = Math.hypot(ex - cx, ey - cy);
+                return (
+                  <g key={i}>
+                    <circle cx={cx} cy={cy} r={r} stroke={color} fill="none" strokeWidth={sw} vectorEffect="non-scaling-stroke" />
+                    <line x1={cx} y1={cy} x2={ex} y2={ey} stroke={color} strokeWidth={sw} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                    <path d={`M${ex - 3 * (ex - cx) / Math.max(r, 1)} ${ey - 3 * (ey - cy) / Math.max(r, 1)}L${ex} ${ey}L${ex - 3 * (ey - cy) / Math.max(r, 1)} ${ey + 3 * (ex - cx) / Math.max(r, 1)}Z`} fill={color} />
+                    <text x={ex + 4 / zoom} y={ey} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
+                  </g>
+                );
+              }
+              if (el.type === "dimRadius" && el.points.length >= 2) {
+                const cx = el.points[0].x * size.w, cy = el.points[0].y * size.h;
+                const ex = el.points[1].x * size.w, ey = el.points[1].y * size.h;
+                const r = Math.hypot(ex - cx, ey - cy);
+                return (
+                  <g key={i}>
+                    <circle cx={cx} cy={cy} r={r} stroke={color} fill="none" strokeWidth={sw} vectorEffect="non-scaling-stroke" />
+                    <line x1={cx} y1={cy} x2={ex} y2={ey} stroke={color} strokeWidth={sw} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                    <path d={`M${ex - 3 * (ex - cx) / Math.max(r, 1)} ${ey - 3 * (ey - cy) / Math.max(r, 1)}L${ex} ${ey}L${ex - 3 * (ey - cy) / Math.max(r, 1)} ${ey + 3 * (ex - cx) / Math.max(r, 1)}Z`} fill={color} />
+                    <text x={ex + 4 / zoom} y={ey - 8 / zoom} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
+                  </g>
+                );
+              }
+              if (el.type === "dimArc" && el.points.length >= 3) {
+                const cx = el.points[0].x * size.w, cy = el.points[0].y * size.h;
+                const r = Math.hypot(el.points[1].x * size.w - cx, el.points[1].y * size.h - cy);
+                const start = Math.atan2(el.points[1].y * size.h - cy, el.points[1].x * size.w - cx);
+                const end = Math.atan2(el.points[2].y * size.h - cy, el.points[2].x * size.w - cx);
+                let sweep = end - start;
+                while (sweep < 0) sweep += 2 * Math.PI;
+                while (sweep > 2 * Math.PI) sweep -= 2 * Math.PI;
+                const x1 = cx + r * Math.cos(start), y1 = cy + r * Math.sin(start);
+                const x2 = cx + r * Math.cos(end), y2 = cy + r * Math.sin(end);
+                const largeArc = sweep > Math.PI ? 1 : 0;
+                const midAngle = start + sweep / 2;
+                const mx = cx + r * Math.cos(midAngle) * 0.6, my = cy + r * Math.sin(midAngle) * 0.6;
+                return (
+                  <g key={i}>
+                    <path d={`M ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 0 ${x2} ${y2}`} stroke={color} fill="none" strokeWidth={sw} vectorEffect="non-scaling-stroke" />
+                    <text x={mx} y={my} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" textAnchor="middle" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
                   </g>
                 );
               }

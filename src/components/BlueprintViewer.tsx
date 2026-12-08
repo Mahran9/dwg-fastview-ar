@@ -2173,11 +2173,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         })()
       : null);
   const rbBtn = (on: boolean) =>
-    `flex h-[50px] md:h-[54px] min-w-[52px] md:min-w-[58px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] font-bold leading-none whitespace-nowrap qto-btn-press qto-transition ${on ? "qto-btn-selected bg-accent-primary text-white" : "text-text-muted hover:bg-surface-panel hover:text-text border-transparent"}`;
+    `flex h-[42px] md:h-[46px] min-w-[44px] md:min-w-[50px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-[10px] md:text-[11px] font-bold leading-none whitespace-nowrap qto-btn-press qto-transition ${on ? "qto-btn-selected bg-accent-primary text-white" : "text-text-muted hover:bg-surface-panel hover:text-text border-transparent"}`;
   const rbGroup = (caption: string, children: React.ReactNode, key?: string) => (
     <div key={key || caption} className="flex shrink-0 flex-col items-stretch border-e border-slate-200 px-1 last:border-e-0 scroll-mx-2">
       <div className="flex items-center gap-0.5">{children}</div>
-      <div className="hidden md:block pt-0.5 text-center text-[10px] font-bold text-slate-400">{caption}</div>
+      <div className="pt-0.5 pb-1 text-center text-[10px] font-bold text-slate-400">{caption}</div>
     </div>
   );
   const svgContent = "";

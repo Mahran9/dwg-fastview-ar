@@ -2253,7 +2253,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             <button onClick={handleZoomIn} className="hidden sm:grid h-7 w-7 place-items-center rounded-lg border border-border-subtle text-text-muted hover:bg-surface-panel hover:text-accent-primary transition-colors" title={tr("تكبير")} aria-label={tr("تكبير")}><ZoomIn className="w-4 h-4" /></button>
           </div>
         </div>
-        <div id="viewer-ribbon-tools" data-ribbon={ribbon} className="flex flex-wrap items-start gap-1 min-w-0 px-5 py-1 pr-8 rib-toolbar" role="toolbar" aria-label={RIBBONS.find((r) => r[0] === ribbon)?.[1]}>
+        <div id="viewer-ribbon-tools" data-ribbon={ribbon} className="flex flex-nowrap items-start gap-1 min-w-0 px-5 py-1 pr-8 rib-toolbar overflow-x-auto" role="toolbar" aria-label={RIBBONS.find((r) => r[0] === ribbon)?.[1]}>
           {ribbon === "view" && [
             rbGroup(tr("تنقل"), <>
               <button onClick={() => pickTool("select")} className={rbBtn(toolMode === "select")} aria-pressed={toolMode === "select"}><Hand className="w-4 h-4" />{tr("تحريك")}</button>

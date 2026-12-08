@@ -2164,7 +2164,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         })()
       : null);
   const rbBtn = (on: boolean) =>
-    `flex h-[50px] md:h-[54px] min-w-[52px] md:min-w-[58px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] font-bold leading-none qto-btn-press qto-transition ${on ? "qto-btn-selected bg-accent-primary text-white" : "text-text-muted hover:bg-surface-panel hover:text-text border-transparent"}`;
+    `flex h-[50px] md:h-[54px] min-w-[52px] md:min-w-[58px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] font-bold leading-none whitespace-nowrap qto-btn-press qto-transition ${on ? "qto-btn-selected bg-accent-primary text-white" : "text-text-muted hover:bg-surface-panel hover:text-text border-transparent"}`;
   const rbGroup = (caption: string, children: React.ReactNode, key?: string) => (
     <div key={key || caption} className="flex shrink-0 flex-col items-stretch border-e border-slate-200 px-1 last:border-e-0">
       <div className="flex items-center gap-0.5">{children}</div>
@@ -2214,8 +2214,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       )}
 
       {/* Top Toolbar (main drawing/measurement/annotation/export ribbon) */}
-      <div className="shrink-0 border-b border-border-subtle z-20" dir={dir()} style={{ background: "var(--surface-elevated)" }}>
-        <div className="flex min-w-0 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-surface-panel px-1.5">
+      <div className="shrink-0 border-b border-border-subtle z-20" style={{ background: "var(--surface-elevated)" }}>
+        <div className="flex min-w-0 items-start gap-1 overflow-x-auto border-b border-border-subtle bg-surface-panel px-1.5 rib-toolbar" role="toolbar" aria-label={tr("أشرطة الأدوات")}>
           <div className="flex shrink-0 items-end gap-0.5 pt-1" role="tablist" aria-label={tr("أشرطة الأدوات")}>
             {RIBBONS.map(([k, label]) => (
               <button key={k} role="tab" aria-selected={ribbon === k} aria-controls="viewer-ribbon-tools" onClick={() => setRibbon(k)}

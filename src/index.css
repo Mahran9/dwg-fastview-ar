@@ -748,6 +748,30 @@ canvas, svg {
   outline-offset: 2px;
 }
 
+/* Ribbon toolbar: horizontal scroll with visible scrollbar */
+.rib-toolbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-subtle) transparent;
+}
+.rib-toolbar::-webkit-scrollbar {
+  height: 6px;
+}
+.rib-toolbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.rib-toolbar::-webkit-scrollbar-thumb {
+  background: var(--border-subtle);
+  border-radius: 3px;
+}
+.rib-toolbar::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Ensure ribbon groups don't cause left-edge cutoff */
+.rib-toolbar > div {
+  min-width: 0;
+}
+
 /* Main Content Area */
 .main-content {
   flex: 1;

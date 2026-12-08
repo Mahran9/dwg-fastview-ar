@@ -2175,9 +2175,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const rbBtn = (on: boolean) =>
     `flex h-[42px] md:h-[46px] min-w-[44px] md:min-w-[50px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-[10px] md:text-[11px] font-bold leading-none whitespace-nowrap qto-btn-press qto-transition ${on ? "qto-btn-selected bg-accent-primary text-white" : "text-text-muted hover:bg-surface-panel hover:text-text border-transparent"}`;
   const rbGroup = (caption: string, children: React.ReactNode, key?: string) => (
-    <div key={key || caption} className="flex shrink-0 flex-col items-stretch border-e border-slate-200 px-1 last:border-e-0 scroll-mx-2">
+    <div key={key || caption} className="flex shrink-0 flex-col items-center border border-border-subtle bg-surface-panel/60 rounded-lg px-1 py-0.5 gap-0.5 min-w-[72px]">
       <div className="flex items-center gap-0.5">{children}</div>
-      <div className="pt-0.5 pb-1 text-center text-[10px] font-bold text-slate-400">{caption}</div>
+      <div className="pt-0.5 pb-0.5 text-center text-[9px] font-bold text-slate-400">{caption}</div>
     </div>
   );
   const svgContent = "";
@@ -2224,7 +2224,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
       {/* Top Toolbar (main drawing/measurement/annotation/export ribbon) */}
       <div className="shrink-0 border-b border-border-subtle z-20" style={{ background: "var(--surface-elevated)" }}>
-        <div className="flex min-w-0 items-start gap-1 overflow-x-auto border-b border-border-subtle bg-surface-panel px-1.5 pr-2 rib-toolbar" role="toolbar" aria-label={tr("أشرطة الأدوات")}>
+        <div className="flex min-w-0 items-start gap-1 overflow-x-auto border-b border-border-subtle bg-surface-panel px-2 pr-4 rib-toolbar" role="toolbar" aria-label={tr("أشرطة الأدوات")}>
           <div className="flex shrink-0 items-end gap-0.5 pt-1" role="tablist" aria-label={tr("أشرطة الأدوات")}>
             {RIBBONS.map(([k, label]) => (
               <button key={k} role="tab" aria-selected={ribbon === k} aria-controls="viewer-ribbon-tools" onClick={() => setRibbon(k)}
@@ -2253,7 +2253,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             <button onClick={handleZoomIn} className="hidden sm:grid h-7 w-7 place-items-center rounded-lg border border-border-subtle text-text-muted hover:bg-surface-panel hover:text-accent-primary transition-colors" title={tr("تكبير")} aria-label={tr("تكبير")}><ZoomIn className="w-4 h-4" /></button>
           </div>
         </div>
-        <div id="viewer-ribbon-tools" data-ribbon={ribbon} className="flex items-stretch min-w-0 overflow-x-auto px-5 py-1 pr-8 rib-toolbar" role="toolbar" aria-label={RIBBONS.find((r) => r[0] === ribbon)?.[1]}>
+        <div id="viewer-ribbon-tools" data-ribbon={ribbon} className="flex flex-wrap items-start gap-1 min-w-0 px-5 py-1 pr-8 rib-toolbar" role="toolbar" aria-label={RIBBONS.find((r) => r[0] === ribbon)?.[1]}>
           {ribbon === "view" && [
             rbGroup(tr("تنقل"), <>
               <button onClick={() => pickTool("select")} className={rbBtn(toolMode === "select")} aria-pressed={toolMode === "select"}><Hand className="w-5 h-5" />{tr("تحريك")}</button>

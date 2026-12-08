@@ -157,6 +157,11 @@ export const EN: Record<string, string> = {
 
   // Status bar
   "التقاط": "Snap",
+  "شبكة": "Grid",
+  "تنبيه الربط بالكميات": "BOQ linkage warning",
+  "هذا العنصر مرتبط ببند كميات في جدول الحصر. الحذف سيزيل البند المرتبط.": "This element is linked to a takeoff item; deleting it will remove the linked item.",
+  "هذا العنصر مرتبط ببند كميات في جدول الحصر. التعديل سيحدث البند المرتبط.": "This element is linked to a takeoff item; modifying it will update the linked item.",
+  "حذف على أي حال": "Delete anyway",
   "لا توجد كتابة هنا؛ اضغط على العلامة نفسها": "No text here; tap the mark itself",
   "هذه الأداة تحتاج خطوط اللوحة: ارفع ملف PDF من جديد": "This tool needs sheet geometry: re-upload the PDF file",
 

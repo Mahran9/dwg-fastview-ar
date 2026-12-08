@@ -59,6 +59,7 @@ import {
   Download,
   Upload,
   FlipVertical2,
+  LayoutGrid,
 } from "lucide-react";
 import {
   BlueprintSheet,
@@ -213,6 +214,7 @@ const getQuick = (): Record<"length" | "area" | "count" | "angle" | "radius", { 
 });
 export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   sheet,
+  onNote,
   onAddMeasurementPin,
   onRemoveMeasurementPin,
   onConvertPinToItem,
@@ -337,6 +339,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [draftName, setDraftName] = useState("");
   const [draftCat, setDraftCat] = useState("");
   const [localSelectedPinId, setLocalSelectedPinId] = useState<string | null>(null);
+  const [boqWarnEl, setBoqWarnEl] = useState<{ type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string; action: "delete" | "modify" } | null>(null);
   const selectedPinId = selectedPinIdProp === undefined ? localSelectedPinId : selectedPinIdProp;
   const setSelectedPinId = (id: string | null) => {
     if (selectedPinIdProp === undefined) setLocalSelectedPinId(id);
@@ -405,6 +408,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [rot, setRot] = useState(0);
   const [snapOn, setSnapOn] = useState(() => { try { return localStorage.getItem("qto-snap") !== "0"; } catch { return true; } });
   const [orthoOn, setOrthoOn] = useState(false);
+  const [showGrid, setShowGrid] = useState(false);
   useEffect(() => { try { localStorage.setItem("qto-snap", snapOn ? "1" : "0"); } catch { /* private mode */ } }, [snapOn]);
   /** Where the next point would land (stage px), shown as a snap marker and a rubber band. */
   const [hover, setHover] = useState<{ p: { x: number; y: number }; kind: string | null } | null>(null);
@@ -550,10 +554,29 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       // Clear dxf canvas
       if (dxfCanvasRef.current) {
         const ctx = dxfCanvasRef.current.getContext("2d");
-        ctx?.clearRect(0, 0, dxfCanvasRef.current.width, dxfCanvasRef.current.height);
+      ctx?.clearRect(0, 0, dxfCanvasRef.current.width, dxfCanvasRef.current.height);
       }
-    };
+    }
   }, []);
+
+  const getDrawnElementSourceKey = (el: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[] }) => `drawn-${el.type}-${el.points.map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`).join("-")}`;
+  const isDrawnElementLinkedToBOQ = (el: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[] }) => {
+    const key = getDrawnElementSourceKey(el);
+    return takeoffItems?.some((item) => item.sourceDetails?.sourceKey === key) ?? false;
+  };
+  const confirmLinkedElementAction = (el: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string }, action: "delete" | "modify", proceed: () => void) => {
+    if (isDrawnElementLinkedToBOQ(el)) {
+      if (action === "delete") {
+        setBoqWarnEl({ ...el, action });
+        return;
+      }
+      onNote?.(tr("هذا العنصر مرتبط ببند كميات في جدول الحصر. التعديل سيحدث البند المرتبط."));
+      proceed();
+      return;
+    }
+    proceed();
+  };
+
 
   // Stage pixel -> metres. A person's own calibration wins; otherwise the scale the PDF reader verified from the drawing's
   // own dimension numbers is used (stage = page fitted into 1000x700, so one stage pixel is a fixed number of PDF points).
@@ -1757,28 +1780,32 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const dy = parseFloat(copyDy) || 0;
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
-    const copy = { ...el, points: el.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
-    setDrawnElements((prev) => [...prev, copy]);
-    const newIndex = drawnElements.length;
-    setSelectedDrawnIndex(newIndex);
-    historyRef.current.push({ type: "add", element: copy });
-    redoRef.current = [];
-    syncDrawnToBOQ(copy, "add");
-    setShowCopyDialog(false);
-    setCopyDx("0");
-    setCopyDy("0");
+    confirmLinkedElementAction(el, "modify", () => {
+      const copy = { ...el, points: el.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
+      setDrawnElements((prev) => [...prev, copy]);
+      const newIndex = drawnElements.length;
+      setSelectedDrawnIndex(newIndex);
+      historyRef.current.push({ type: "add", element: copy });
+      redoRef.current = [];
+      syncDrawnToBOQ(copy, "add");
+      setShowCopyDialog(false);
+      setCopyDx("0");
+      setCopyDy("0");
+    });
   };
 
   const applyOffset = (distance: number) => {
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
-    const offsetted = { ...el, points: el.points.map((p) => ({ x: p.x + distance, y: p.y + distance })) };
-    setDrawnElements((prev) => [...prev, offsetted]);
-    historyRef.current.push({ type: "add", element: offsetted });
-    redoRef.current = [];
-    syncDrawnToBOQ(offsetted, "add");
-    setShowOffsetDialog(false);
-    setOffsetDistance("0");
+    confirmLinkedElementAction(el, "modify", () => {
+      const offsetted = { ...el, points: el.points.map((p) => ({ x: p.x + distance, y: p.y + distance })) };
+      setDrawnElements((prev) => [...prev, offsetted]);
+      historyRef.current.push({ type: "add", element: offsetted });
+      redoRef.current = [];
+      syncDrawnToBOQ(offsetted, "add");
+      setShowOffsetDialog(false);
+      setOffsetDistance("0");
+    });
   };
 
   const applyMove = () => {
@@ -1820,54 +1847,62 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const applyRotate = (angleDeg: number) => {
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
-    const c = centerOf(el);
-    const angle = (angleDeg * Math.PI) / 180;
-    const rotated = { ...el, points: el.points.map((p) => rotatePoint(p, c, angle)) };
-    setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? rotated : e)));
-    historyRef.current.push({ type: "add", element: rotated });
-    redoRef.current = [];
-    syncDrawnToBOQ(el, "remove");
-    syncDrawnToBOQ(rotated, "add");
-    setShowRotateDialog(false);
-    setRotateAngle("0");
+    confirmLinkedElementAction(el, "modify", () => {
+      const c = centerOf(el);
+      const angle = (angleDeg * Math.PI) / 180;
+      const rotated = { ...el, points: el.points.map((p) => rotatePoint(p, c, angle)) };
+      setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? rotated : e)));
+      historyRef.current.push({ type: "add", element: rotated });
+      redoRef.current = [];
+      syncDrawnToBOQ(el, "remove");
+      syncDrawnToBOQ(rotated, "add");
+      setShowRotateDialog(false);
+      setRotateAngle("0");
+    });
   };
 
   const applyScale = (factor: number) => {
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
-    const c = centerOf(el);
-    const scaled = { ...el, points: el.points.map((p) => scalePoint(p, c, factor)) };
-    setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? scaled : e)));
-    historyRef.current.push({ type: "add", element: scaled });
-    redoRef.current = [];
-    syncDrawnToBOQ(el, "remove");
-    syncDrawnToBOQ(scaled, "add");
-    setShowScaleDialog(false);
-    setScaleFactor("1");
+    confirmLinkedElementAction(el, "modify", () => {
+      const c = centerOf(el);
+      const scaled = { ...el, points: el.points.map((p) => scalePoint(p, c, factor)) };
+      setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? scaled : e)));
+      historyRef.current.push({ type: "add", element: scaled });
+      redoRef.current = [];
+      syncDrawnToBOQ(el, "remove");
+      syncDrawnToBOQ(scaled, "add");
+      setShowScaleDialog(false);
+      setScaleFactor("1");
+    });
   };
 
   const applyMirror = (p1: { x: number; y: number }, p2: { x: number; y: number }) => {
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
-    const mirrored = { ...el, points: el.points.map((p) => reflectPoint(p, p1, p2)) };
-    setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? mirrored : e)));
-    historyRef.current.push({ type: "add", element: mirrored });
-    redoRef.current = [];
-    syncDrawnToBOQ(el, "remove");
-    syncDrawnToBOQ(mirrored, "add");
-    setToolMode("select");
-    setActivePoints([]);
+    confirmLinkedElementAction(el, "modify", () => {
+      const mirrored = { ...el, points: el.points.map((p) => reflectPoint(p, p1, p2)) };
+      setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? mirrored : e)));
+      historyRef.current.push({ type: "add", element: mirrored });
+      redoRef.current = [];
+      syncDrawnToBOQ(el, "remove");
+      syncDrawnToBOQ(mirrored, "add");
+      setToolMode("select");
+      setActivePoints([]);
+    });
   };
 
   const applyErase = () => {
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
-    setDrawnElements((prev) => prev.filter((_, i) => i !== selectedDrawnIndex));
-    historyRef.current.push({ type: "add", element: el });
-    redoRef.current = [];
-    syncDrawnToBOQ(el, "remove");
-    setSelectedDrawnIndex(null);
-    setToolMode("select");
+    confirmLinkedElementAction(el, "delete", () => {
+      setDrawnElements((prev) => prev.filter((_, i) => i !== selectedDrawnIndex));
+      historyRef.current.push({ type: "add", element: el });
+      redoRef.current = [];
+      syncDrawnToBOQ(el, "remove");
+      setSelectedDrawnIndex(null);
+      setToolMode("select");
+    });
   };
 
   const redoDraw = () => {
@@ -2251,6 +2286,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={regenView} className={rbBtn(false)}><RotateCw className="w-5 h-5" />{tr("إعادة توليد")}</button>
               <button onClick={() => { const el = picked || (selectedDrawnIndex !== null ? drawnElements[selectedDrawnIndex] : null); setEntityData(el ? [JSON.stringify(el, null, 2)] : [tr("لا يوجد عنصر محدد")]); setShowEntityInspector(true); }} className={rbBtn(false)}><Info className="w-5 h-5" />{tr("فحص العنصر")}</button>
               <button onClick={toggleFull} className={`${rbBtn(isFull)} hidden sm:flex`}>{isFull ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}{isFull ? tr("خروج") : tr("ملء الشاشة")}</button>
+              <button onClick={() => setShowGrid((v) => !v)} className={rbBtn(showGrid)} title={tr("شبكة رسم")} aria-pressed={showGrid}><LayoutGrid className="w-5 h-5" />{tr("شبكة")}</button>
+              <button onClick={() => setSnapOn((v) => !v)} className={rbBtn(snapOn)} title="F3" aria-pressed={snapOn}><Magnet className="w-5 h-5" />{tr("التقاط")}</button>
+              <button onClick={() => setOrthoOn((v) => !v)} className={rbBtn(orthoOn)} title="F8" aria-pressed={orthoOn}><CornerDownLeft className="w-5 h-5" />{tr("متعامد")}</button>
             </>, "display"),
           ]}
           {ribbon === "measure" && [
@@ -2527,6 +2565,16 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rot * 90}deg)`,
           }}
         >
+          {showGrid && (
+            <svg className="absolute inset-0 z-5 pointer-events-none" width={STAGE_W} height={STAGE_H} viewBox={`0 0 ${STAGE_W} ${STAGE_H}`} style={{ filter: cadDark ? "invert(0.9) hue-rotate(180deg)" : undefined }}>
+              <defs>
+                <pattern id="grid" x="0" y="0" width={Math.max(20, 40 / zoom)} height={Math.max(20, 40 / zoom)} patternUnits="userSpaceOnUse">
+                  <path d="M 20 0 L 0 0 0 20" fill="none" stroke={cadDark ? "#334155" : "#cbd5e1"} strokeWidth={1 / zoom} />
+                </pattern>
+              </defs>
+              <rect width={STAGE_W} height={STAGE_H} fill="url(#grid)" />
+            </svg>
+          )}
           {sheet.imageUrl ? (
             <img
               ref={imgRef}
@@ -3419,6 +3467,18 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             <div className="flex gap-2 justify-end">
               <button onClick={() => setShowScaleDialog(false)} className="px-3 py-1 rounded border text-xs">{tr("إلغاء")}</button>
               <button onClick={() => applyScale(parseFloat(scaleFactor) || 1)} className="px-3 py-1 rounded bg-accent text-white text-xs">{tr("تطبيق")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {boqWarnEl && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="bg-surface-panel rounded-xl p-5 shadow-2xl w-80 max-w-[90vw]" dir={dir()}>
+            <h3 className="text-sm font-bold mb-3 text-rose-700">{tr("تنبيه الربط بالكميات")}</h3>
+            <p className="text-sm text-text mb-4">{tr("هذا العنصر مرتبط ببند كميات في جدول الحصر. الحذف سيزيل البند المرتبط.")}</p>
+            <div className="flex gap-2 justify-end">
+              <button onClick={() => setBoqWarnEl(null)} className="px-3 py-1 rounded border text-xs">{tr("إلغاء")}</button>
+              <button onClick={() => { const el = boqWarnEl; setDrawnElements((prev) => prev.filter((_, i) => i !== selectedDrawnIndex)); historyRef.current.push({ type: "add", element: el }); redoRef.current = []; syncDrawnToBOQ(el, "remove"); setSelectedDrawnIndex(null); setToolMode("select"); setBoqWarnEl(null); }} className="px-3 py-1 rounded bg-rose-600 text-white text-xs">{tr("حذف على أي حال")}</button>
             </div>
           </div>
         </div>

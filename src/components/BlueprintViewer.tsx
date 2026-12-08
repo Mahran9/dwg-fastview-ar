@@ -2175,7 +2175,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const rbBtn = (on: boolean) =>
     `flex h-[42px] md:h-[46px] min-w-[44px] md:min-w-[50px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-[10px] md:text-[11px] font-bold leading-none whitespace-nowrap qto-btn-press qto-transition ${on ? "qto-btn-selected bg-accent-primary text-white" : "text-text-muted hover:bg-surface-panel hover:text-text border-transparent"}`;
   const rbGroup = (caption: string, children: React.ReactNode, key?: string) => (
-    <div key={key || caption} className="flex shrink-0 flex-col items-center border border-border-subtle bg-surface-panel/60 rounded-lg px-1 py-0.5 gap-0.5 min-w-[72px]">
+    <div key={key || caption} className="flex shrink-0 flex-col items-center px-1.5 gap-0.5 border-l border-border-subtle/60 first:border-l-0">
       <div className="flex items-center gap-0.5">{children}</div>
       <div className="pt-0.5 pb-0.5 text-center text-[9px] font-bold text-slate-400">{caption}</div>
     </div>

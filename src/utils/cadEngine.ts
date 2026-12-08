@@ -236,3 +236,199 @@ export const buildDxfFromEntities = (entities: CadEntity[]): string => {
   lines.push('0', 'ENDSEC', '0', 'EOF');
   return lines.join('\n');
 };
+
+export interface ToolExecutionResult {
+  handled: boolean;
+  statusText: string;
+  nextEntities?: CadEntity[];
+  boqItem?: CadBoqPayload;
+  dxfContent?: string;
+}
+
+export const executeDedicatedTool = (params: {
+  tool: CadToolId;
+  points: CadPoint[];
+  entities: CadEntity[];
+  selectedId?: string | null;
+  numericValue?: number;
+  secondaryValue?: number;
+  activeLayer?: string;
+  textNote?: string;
+}): ToolExecutionResult => {
+  const {
+    tool,
+    points,
+    entities,
+    selectedId,
+    numericValue,
+    secondaryValue,
+    activeLayer = '0',
+    textNote = '',
+  } = params;
+
+  const target =
+    entities.find((e) => e.id === selectedId) ?? entities[entities.length - 1] ?? null;
+
+  // 1) أدوات الرسم الهندسي المباشر
+  if (tool === 'line' && points.length >= 2) {
+    const ent: CadEntity = {
+      id: `line_${Date.now()}`,
+      type: 'line',
+      layer: activeLayer,
+      points: [points[0], points[1]],
+    };
+    return {
+      handled: true,
+      statusText: `Line: ${fmtNum(calcEntityLength(ent))} m`,
+      nextEntities: [...entities, ent],
+    };
+  }
+
+  if (tool === 'rectangle' && points.length >= 2) {
+    const p1 = points[0];
+    const p2 =
+      typeof numericValue === 'number' && numericValue > 0
+        ? {
+            x: p1.x + numericValue,
+            y: p1.y + (typeof secondaryValue === 'number' && secondaryValue > 0 ? secondaryValue : numericValue),
+          }
+        : points[1];
+    const ent: CadEntity = {
+      id: `rect_${Date.now()}`,
+      type: 'rectangle',
+      layer: activeLayer,
+      points: [p1, p2],
+    };
+    return {
+      handled: true,
+      statusText: `Rect Area: ${fmtNum(calcEntityArea(ent))} m2`,
+      nextEntities: [...entities, ent],
+    };
+  }
+
+  if (tool === 'circle' && points.length >= 1) {
+    const r =
+      typeof numericValue === 'number' && numericValue > 0
+        ? numericValue
+        : points.length >= 2
+          ? Math.max(0.01, dist2D(points[0], points[1]))
+          : 1;
+    const ent: CadEntity = {
+      id: `circ_${Date.now()}`,
+      type: 'circle',
+      layer: activeLayer,
+      points: [points[0]],
+      radius: r,
+    };
+    return {
+      handled: true,
+      statusText: `Circle R=${fmtNum(r)}`,
+      nextEntities: [...entities, ent],
+    };
+  }
+
+  if ((tool === 'polyline' || tool === 'freehand') && points.length >= 2) {
+    const ent: CadEntity = {
+      id: `${tool}_${Date.now()}`,
+      type: tool,
+      layer: activeLayer,
+      points: [...points],
+      label: textNote || undefined,
+    };
+    return {
+      handled: true,
+      statusText: `${tool === 'polyline' ? 'Polyline' : 'Freehand'}: ${fmtNum(calcEntityLength(ent))} m`,
+      nextEntities: [...entities, ent],
+    };
+  }
+
+  // 2) أدوات التعديل الـ 7 الإجبارية
+  if (
+    (tool === 'move' ||
+      tool === 'copy' ||
+      tool === 'offset' ||
+      tool === 'rotate' ||
+      tool === 'scale' ||
+      tool === 'mirror' ||
+      tool === 'erase') &&
+    target
+  ) {
+    const v = typeof numericValue === 'number' && Number.isFinite(numericValue) ? numericValue : undefined;
+    const modified = applyModifyToEntity(target, tool, {
+      dx: v ?? (points.length >= 2 ? points[1].x - points[0].x : 1),
+      dy: points.length >= 2 ? points[1].y - points[0].y : 0,
+      angleDeg: v ?? 90,
+      factor: v && v > 0 ? v : 1.25,
+      offsetDist: v ?? 0.5,
+      axisY: points[0]?.y ?? target.points[0]?.y ?? 0,
+    });
+    const replaced: CadEntity[] = [];
+    for (const item of entities) {
+      if (item.id === target.id) {
+        replaced.push(...modified);
+      } else {
+        replaced.push(item);
+      }
+    }
+    return {
+      handled: true,
+      statusText: `Applied ${tool.toUpperCase()}`,
+      nextEntities: replaced,
+    };
+  }
+
+  // 3) أدوات القياس والأبعاد والربط المباشر بـ BOQ
+  if (tool === 'distance' && points.length >= 2) {
+    const d = dist2D(points[0], points[1]);
+    return {
+      handled: true,
+      statusText: `Distance: ${fmtNum(d)} m`,
+      boqItem: {
+        id: `boq_dist_${Date.now()}`,
+        name: textNote || `Distance (${fmtNum(d)} m)`,
+        unit: 'm',
+        quantity: Number(d.toFixed(2)),
+        sourceEntityId: target?.id,
+      },
+    };
+  }
+
+  if (tool === 'area' && (points.length >= 3 || target)) {
+    const areaVal =
+      points.length >= 3
+        ? calcEntityArea({
+            id: 'poly_area_tmp',
+            type: 'polyline',
+            layer: activeLayer,
+            points,
+          })
+        : target
+          ? calcEntityArea(target)
+          : 0;
+    return {
+      handled: true,
+      statusText: `Area: ${fmtNum(areaVal)} m2`,
+      boqItem: {
+        id: `boq_area_${Date.now()}`,
+        name: textNote || `Area (${fmtNum(areaVal)} m2)`,
+        unit: 'm2',
+        quantity: Number(areaVal.toFixed(2)),
+        sourceEntityId: target?.id,
+      },
+    };
+  }
+
+  if (tool === 'object_info' && target) {
+    const len = calcEntityLength(target);
+    const ar = calcEntityArea(target);
+    return {
+      handled: true,
+      statusText: `Info [${target.type}]: L=${fmtNum(len)}m, A=${fmtNum(ar)}m2`,
+    };
+  }
+
+  return {
+    handled: false,
+    statusText: `Ready: ${tool}`,
+  };
+};

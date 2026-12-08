@@ -100,6 +100,8 @@ import {
   applyModifyToEntity,
   buildDxfFromEntities,
   fmtNum,
+  getPagesLayoutConfig,
+  PageDisplayMode,
 } from "../utils/cadEngine";
 
 const CAD_LAYER = "0";
@@ -345,6 +347,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
   const [toolMode, setToolMode] = useState<ToolMode>("select");
   const [zoom, setZoom] = useState<number>(1);
+  const [pageDisplayMode, setPageDisplayMode] = useState<PageDisplayMode>("single");
+  const isRtl = dir() === "rtl";
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [dragStart, setDragStart] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -567,6 +571,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   useEffect(() => { try { localStorage.setItem("qto-cmd-history", JSON.stringify(commandHistory.slice(-50))); } catch { } }, [commandHistory]);
 
   const pageNumber = sheet.pdfPageNumber || 1;
+  const pagesLayout = useMemo(() => getPagesLayoutConfig(pageDisplayMode, sheet.pdfTotalPages || 1, pageNumber, zoom * 100), [pageDisplayMode, sheet.pdfTotalPages, pageNumber, zoom]);
+  const renderScale = pagesLayout.renderScale;
   const visiblePins = (sheet.measurementPins || []).filter((pin) => (pin.pageNumber || 1) === pageNumber);
   const activeCalibration = sheet.fileType === "pdf"
     ? sheet.calibrationByPage && Object.prototype.hasOwnProperty.call(sheet.calibrationByPage, String(pageNumber))
@@ -2376,11 +2382,29 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           </div>
           <div className="ms-auto flex shrink-0 items-center gap-1 py-1 text-xs">
             {sheet.fileType === "pdf" && (sheet.pdfTotalPages || 0) > 1 && (
+              <>
               <div className="flex shrink-0 items-center gap-1 rounded-lg border border-border-subtle px-1" aria-label={tr("التنقل بين صفحات PDF")}>
                 <button onClick={() => void changePdfPage(pageNumber - 1)} disabled={pageNumber <= 1 || isChangingPdfPage} className="grid h-7 w-7 place-items-center rounded-md text-text-muted hover:bg-surface-panel disabled:opacity-40" aria-label={tr("الصفحة السابقة")}><ChevronLeft className="w-4 h-4" /></button>
                 <span className="min-w-[58px] text-center font-mono text-text" dir="ltr">{pageNumber} / {sheet.pdfTotalPages}</span>
                 <button onClick={() => void changePdfPage(pageNumber + 1)} disabled={pageNumber >= (sheet.pdfTotalPages || 1) || isChangingPdfPage} className="grid h-7 w-7 place-items-center rounded-md text-text-muted hover:bg-surface-panel disabled:opacity-40" aria-label={tr("الصفحة التالية")}><ChevronRight className="w-4 h-4" /></button>
               </div>
+              <div dir={isRtl ? 'rtl' : 'ltr'} className="flex items-center gap-1.5 shrink-0 ml-2 border-l border-border-subtle/40 pl-2" aria-label={tr("وضع عرض الصفحات")}>
+                <button
+                  type="button"
+                  onClick={() => setPageDisplayMode('single')}
+                  className={`px-2 py-1 text-xs rounded border ${pageDisplayMode === 'single' ? 'bg-blue-600 text-white border-blue-500' : 'bg-zinc-800 text-zinc-200 border-zinc-700'}`}
+                >
+                  {isRtl ? 'صفحة واحدة' : 'Single Page'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPageDisplayMode('all_sheets')}
+                  className={`px-2 py-1 text-xs rounded border ${pageDisplayMode === 'all_sheets' ? 'bg-blue-600 text-white border-blue-500' : 'bg-zinc-800 text-zinc-200 border-zinc-700'}`}
+                >
+                  {isRtl ? 'كل الصفحات' : 'All Pages'}
+                </button>
+              </div>
+            </>
             )}
             <button
               onClick={() => { setRibbon("measure"); pickTool("calibrate"); }}
@@ -2391,7 +2415,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <span className="truncate">{scaleState === "manual" ? tr("المقياس: معاير ✓") : scaleState === "auto" ? (dxfSummary ? tr("المقياس من الملف ({0})", [dxfUnitShort(dxfSummary)]) : tr("المقياس 1:{0} (من الرسم)", [Number((pdfScaleDenominator(sheet.pdfVector) || 0).toFixed(1))])) : staleScale(sheet.pdfVector) && sheet.pdfVector?.detectedDenominator ? tr("مقياس قديم: أعد رفع الملف أو عايره") : tr("المقياس غير معاير")}</span>
             </button>
             <button onClick={handleZoomOut} className="hidden sm:grid h-7 w-7 place-items-center rounded-lg border border-border-subtle text-text-muted hover:bg-surface-panel hover:text-accent-primary transition-colors" title={tr("تصغير")} aria-label={tr("تصغير")}><ZoomOut className="w-4 h-4" /></button>
-            <button onClick={handleResetView} className="h-7 min-w-[2.75rem] px-1 rounded-lg border border-border-subtle font-mono font-bold text-text hover:bg-surface-panel hover:text-accent-primary transition-colors" title={tr("عرض الكل")}>{Math.round(zoom * 100)}%</button>
+            <button onClick={handleResetView} className="h-7 min-w-[2.75rem] px-1 rounded-lg border border-border-subtle font-mono font-bold text-text hover:bg-surface-panel hover:text-accent-primary transition-colors" title={tr("عرض الكل")}>{Math.round(renderScale * 100)}%</button>
             <button onClick={handleZoomIn} className="hidden sm:grid h-7 w-7 place-items-center rounded-lg border border-border-subtle text-text-muted hover:bg-surface-panel hover:text-accent-primary transition-colors" title={tr("تكبير")} aria-label={tr("تكبير")}><ZoomIn className="w-4 h-4" /></button>
           </div>
         </div>
@@ -2901,8 +2925,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                     </>
                   : <polyline points={[{ x: activePoints[activePoints.length - 1].x * STAGE_W, y: activePoints[activePoints.length - 1].y * STAGE_H }, { x: previewPt.x * STAGE_W, y: previewPt.y * STAGE_H }].map((q) => `${q.x},${q.y}`).join(" ")} fill="none" stroke="#14b8a6" strokeWidth={2.5 / zoom} strokeDasharray={`${6 / zoom} ${4 / zoom}`} vectorEffect="non-scaling-stroke" />}
               </svg>
-            </div>
-          )}
+              </div>
+            )}
 
           {/* Value labels for saved measurement pins on canvas */}
           {visiblePins.map((pin) => {
@@ -3724,7 +3748,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         {seg && <span className="shrink-0 font-mono text-text">{`L ${seg.len.toFixed(2)} m  ∠ ${seg.ang.toFixed(1)}°  ΔX ${seg.dx.toFixed(2)}  ΔY ${seg.dy.toFixed(2)}`}</span>}
         {(hover || loupe)?.kind && <span className="shrink-0 font-sans font-bold text-green-600">{SNAP_NAME[(hover || loupe)!.kind!]}</span>}
         {showCommandLine && <span className="shrink-0 font-sans font-bold text-amber-600">{tr("أمر:")} <kbd className="text-[10px] px-1 py-0.5 rounded bg-amber-100">:</kbd></span>}
-        <span className="shrink-0 font-mono text-text">{Math.round(zoom * 100)}%</span>
+        <span className="shrink-0 font-mono text-text">{Math.round(renderScale * 100)}%</span>
         <span className="hidden sm:inline shrink-0 font-mono text-text-muted">{dxfSummary ? `${tr("الوحدة")}: ${dxfUnitShort(dxfSummary)}` : scaleState === "none" ? tr("المقياس غير معاير") : tr("1 بكسل = {0} م", [metersPerPixel.toPrecision(3)])}</span>
         {sheet.dxfLayers && sheet.dxfLayers.length > 0 && <span className="hidden sm:inline shrink-0 font-mono text-text-muted">{tr("الطبقات ({0}/{1})", [sheet.dxfLayers.filter((l) => renderDxfLayerState[l.name] !== false).length, sheet.dxfLayers.length])}</span>}
         <span className="ml-auto shrink-0 font-sans font-bold text-text" dir={dir()}>{String(toolMode === "markup" ? tr("تعليق: {0}", [MARKUP_TOOLS.find((t) => t[0] === markupKind)?.[1] ?? ""]) : (({ select: tr("تصفح"), calibrate: tr("معايرة"), count: tr("عدّ"), length: tr("مسافة"), area: tr("مساحة"), angle: tr("زاوية"), radius: tr("نصف قطر"), point: tr("إحداثيات"), zoomWindow: tr("تكبير نافذة"), symbols: tr("عدّ المتشابه"), lines: tr("أطوال متشابهة"), shape: tr("مساحة شكل"), text: tr("عدّ نص") } as Record<string, string>)[toolMode] ?? ""))}</span>

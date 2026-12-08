@@ -28,7 +28,6 @@ import {
   Activity,
   Printer,
   Share2,
-  Magnet,
   Cloud,
   Move,
   MoveUpRight,
@@ -76,7 +75,7 @@ import { renderDxfToCanvas, dxfMetersPerCanvasPixel, ParsedDxfResult, DXF_DARK_B
 import { downloadDxf } from "../utils/dxfExport";
 import { ptToMetres, stagePxPerPt } from "../utils/pdfPlan";
 import { pdfScaleDenominator, staleScale } from "../utils/sheetScale";
-import { loadGeometry, pageGeometryKey, PageGeometry } from "../utils/sheetGeometry";
+import { loadGeometry, pageGeometryKey, PageGeometry, F_CLOSED } from "../utils/sheetGeometry";
 import { closedShapeAt, similarLines, similarSymbols, textMatches } from "../utils/smartTakeoff";
 import { buildDxfToolData, sameBlockInserts, pickPrim } from "../utils/dxfGeometry";
 import { buildSnapIndex, snapAt } from "../utils/snap";
@@ -194,6 +193,8 @@ interface BlueprintViewerProps {
   selectedPinId?: string | null;
   onSelectedPinChange?: (id: string | null) => void;
   onSelectedEntityChange?: (entity: DrawingEntityProperties | null) => void;
+  /** Tool ID from the command bar / tool catalog to activate (e.g. "cad.measure.distance", "cad.osnap.center"). */
+  activeToolId?: string;
 }
 
 type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader" | "info" | "move" | "copy" | "offset" | SmartMode;
@@ -210,7 +211,7 @@ const getMarkupTools = (): [MarkupKind | "eraser", string, React.ComponentType<{
 const CS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rotP = (p: { x: number; y: number }, q: number) => { const [c, n] = CS[q]; return { x: p.x * c - p.y * n, y: p.x * n + p.y * c }; };
 const unrotP = (p: { x: number; y: number }, q: number) => { const [c, n] = CS[q]; return { x: p.x * c + p.y * n, y: -p.x * n + p.y * c }; };
-const getSnapName = (): Record<string, string> => ({ end: tr("نهاية"), mid: tr("منتصف"), near: tr("على الخط"), ortho: tr("متعامد") });
+const getSnapName = (): Record<string, string> => ({ end: tr("نهاية"), mid: tr("منتصف"), center: tr("مركز"), intersection: tr("تقاطع"), near: tr("على الخط"), ortho: tr("متعامد") });
 /** Tools that read the drawn geometry: tap one thing, the app finds the rest. */
 type SmartMode = "symbols" | "lines" | "shape" | "text";
 const SMART_MODES: string[] = ["symbols", "lines", "shape", "text"];
@@ -303,6 +304,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   selectedPinId: selectedPinIdProp,
   onSelectedPinChange,
   onSelectedEntityChange,
+  activeToolId,
 }) => {
   const RIBBONS = getRibbons();
   const MARKUP_TOOLS = getMarkupTools();
@@ -421,10 +423,16 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
 
   const [rot, setRot] = useState(0);
-  const [snapOn, setSnapOn] = useState(() => { try { return localStorage.getItem("qto-snap") !== "0"; } catch { return true; } });
+  const [snapModes, setSnapModes] = useState<{ end: boolean; mid: boolean; center: boolean; intersection: boolean }>(() => {
+    try {
+      const saved = localStorage.getItem("qto-snap-modes");
+      return saved ? JSON.parse(saved) : { end: true, mid: true, center: false, intersection: false };
+    } catch { return { end: true, mid: true, center: false, intersection: false }; }
+  });
+  const snapOn = snapModes.end || snapModes.mid || snapModes.center || snapModes.intersection;
   const [orthoOn, setOrthoOn] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
-  useEffect(() => { try { localStorage.setItem("qto-snap", snapOn ? "1" : "0"); } catch { /* private mode */ } }, [snapOn]);
+  useEffect(() => { try { localStorage.setItem("qto-snap-modes", JSON.stringify(snapModes)); } catch { /* private mode */ } }, [snapModes]);
   /** Where the next point would land (stage px), shown as a snap marker and a rubber band. */
   const [hover, setHover] = useState<{ p: { x: number; y: number }; kind: string | null } | null>(null);
   /** Live preview point (stage fractions 0..1) shown as a rubber-band preview while drawing. */
@@ -558,6 +566,20 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     }
     viewStateBySheetRef.current[sheet.id] = { zoom, pan, rot };
   }, [sheet.id, zoom, pan, rot]);
+
+  // Activate tool from command bar (activeToolId prop from App.tsx)
+  useEffect(() => {
+    if (!activeToolId) return;
+    if (activeToolId === "cad.measure.distance") { setRibbon("measure"); pickTool("length"); }
+    else if (activeToolId === "cad.measure.area") { setRibbon("measure"); pickTool("area"); }
+    else if (activeToolId === "cad.measure.count") { setRibbon("measure"); pickTool("count"); }
+    else if (activeToolId === "cad.measure.calibrate") { setRibbon("measure"); pickTool("calibrate"); }
+    else if (activeToolId === "cad.view.select") { setRibbon("view"); pickTool("select"); }
+    else if (activeToolId === "cad.osnap.endpoint") { setSnapModes((s) => ({ ...s, end: true })); }
+    else if (activeToolId === "cad.osnap.midpoint") { setSnapModes((s) => ({ ...s, mid: true })); }
+    else if (activeToolId === "cad.osnap.center") { setSnapModes((s) => ({ ...s, center: true })); }
+    else if (activeToolId === "cad.osnap.intersection") { setSnapModes((s) => ({ ...s, intersection: true })); }
+  }, [activeToolId]);
 
   // Cleanup on unmount: clear timeouts, release canvas
   useEffect(() => {
@@ -1276,12 +1298,83 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
    * Where a point lands: on the nearest drawn end, middle or line within 12 screen px (snap, F3), else straight
    * across or down from the last point (ortho, F8), else where the pointer is. Stage px in and out.
    */
+  /** Center of a closed shape (circle/arc/polygon) approximated as centroid of its vertices. */
+  const shapeCenter = (g: PageGeometry, index: number): { x: number; y: number } | null => {
+    const a = g.starts[index], b = g.starts[index + 1];
+    if (b - a < 2) return null;
+    let sx = 0, sy = 0, n = 0;
+    for (let k = a; k < b; k++) { sx += g.coords[k * 2] * g.vpW; sy += g.coords[k * 2 + 1] * g.vpH; n++; }
+    if (n === 0) return null;
+    return { x: sx / n, y: sy / n };
+  };
+
+  /** Intersection point of two line segments (page points), or null if they don't cross within tolerance. */
+  const segIntersect = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number, px: number, py: number, tol: number): { x: number; y: number } | null => {
+    const d1x = bx - ax, d1y = by - ay;
+    const d2x = dx - cx, d2y = dy - cy;
+    const den = d1x * d2y - d1y * d2x;
+    if (Math.abs(den) < 1e-9) return null;
+    const t = ((cx - ax) * d2y - (cy - ay) * d2x) / den;
+    const u = ((cx - ax) * d1y - (cy - ay) * d1x) / den;
+    if (t < 0 || t > 1 || u < 0 || u > 1) return null;
+    const ix = ax + t * d1x, iy = ay + t * d1y;
+    const d = Math.hypot(ix - px, iy - py);
+    if (d > tol) return null;
+    return { x: ix, y: iy };
+  };
+
   const resolvePoint = (sp: { x: number; y: number }): { p: { x: number; y: number }; kind: string | null } => {
     if (snapOn && snapIdx && toolGeom) {
       const z = viewRef.current.zoom;
       const pt = { x: ((sp.x - imgOx) / imgW) * toolGeom.vpW, y: ((sp.y - imgOy) / imgH) * toolGeom.vpH };
-      const h = snapAt(snapIdx, pt, (12 / z) * (toolGeom.vpW / imgW));
-      if (h) return { p: { x: imgOx + (h.x / toolGeom.vpW) * imgW, y: imgOy + (h.y / toolGeom.vpH) * imgH }, kind: h.kind };
+      const tol = (12 / z) * (toolGeom.vpW / imgW);
+      const h = snapAt(snapIdx, pt, tol);
+      if (h && ((h.kind === "end" && snapModes.end) || (h.kind === "mid" && snapModes.mid) || (h.kind === "near" && snapModes.end))) {
+        return { p: { x: imgOx + (h.x / toolGeom.vpW) * imgW, y: imgOy + (h.y / toolGeom.vpH) * imgH }, kind: h.kind };
+      }
+      // Center snap: nearest closed shape center
+      if (snapModes.center) {
+        const g = toolGeom;
+        const n = g.starts.length - 1;
+        let best: { x: number; y: number } | null = null;
+        let bestD = tol;
+        for (let i = 0; i < n; i++) {
+          if ((g.flags[i] & F_CLOSED) === 0) continue;
+          const c = shapeCenter(g, i);
+          if (!c) continue;
+          const d = Math.hypot(c.x - pt.x, c.y - pt.y);
+          if (d < bestD) { bestD = d; best = c; }
+        }
+        if (best) return { p: { x: imgOx + (best.x / toolGeom.vpW) * imgW, y: imgOy + (best.y / toolGeom.vpH) * imgH }, kind: "center" };
+      }
+      // Intersection snap: nearest segment crossing
+      if (snapModes.intersection) {
+        const g = toolGeom;
+        const segs: { x0: number; y0: number; x1: number; y1: number }[] = [];
+        const n = g.starts.length - 1;
+        for (let i = 0; i < n; i++) {
+          const a = g.starts[i], b = g.starts[i + 1];
+          const closed = (g.flags[i] & F_CLOSED) !== 0;
+          const last = closed ? b : b - 1;
+          for (let k = a; k < last; k++) {
+            const k2 = k + 1 < b ? k + 1 : a;
+            segs.push({ x0: g.coords[k * 2] * g.vpW, y0: g.coords[k * 2 + 1] * g.vpH, x1: g.coords[k2 * 2] * g.vpW, y1: g.coords[k2 * 2 + 1] * g.vpH });
+          }
+        }
+        let best: { x: number; y: number } | null = null;
+        let bestD = tol;
+        for (let i = 0; i < segs.length; i++) {
+          for (let j = i + 1; j < segs.length; j++) {
+            const s0 = segs[i], s1 = segs[j];
+            const hit = segIntersect(s0.x0, s0.y0, s0.x1, s0.y1, s1.x0, s1.y0, s1.x1, s1.y1, pt.x, pt.y, tol);
+            if (hit) {
+              const d = Math.hypot(hit.x - pt.x, hit.y - pt.y);
+              if (d < bestD) { bestD = d; best = hit; }
+            }
+          }
+        }
+        if (best) return { p: { x: imgOx + (best.x / toolGeom.vpW) * imgW, y: imgOy + (best.y / toolGeom.vpH) * imgH }, kind: "intersection" };
+      }
     }
     const last = activePoints[activePoints.length - 1];
     if (orthoOn && last && toolMode !== "count") {
@@ -1940,7 +2033,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     else if (lower === "zoomwindow" || lower === "zw") { pickTool("zoomWindow"); addOut(tr("أمر ZOOMWINDOW: اسحب مستطيلاً للتكبير")); }
     else if (lower === "zoomextents" || lower === "ze" || lower === "fit") { fitView(); addOut(tr("أمر ZOOMEXTENTS: عرض الكل")); }
     else if (lower === "regen" || lower === "redraw") { regenView(); addOut(tr("إعادة توليد العرض: تم تحديث احتواء المخطط.")); }
-    else if (lower === "snap") { setSnapOn(!snapOn); addOut(tr("التقاط: {0}", [snapOn ? tr("إيقاف") : tr("تشغيل")])); }
+    else if (lower === "snap") { const next = !snapOn; setSnapModes({ end: next, mid: next, center: next, intersection: next }); addOut(tr("التقاط: {0}", [next ? tr("تشغيل") : tr("إيقاف")])); }
     else if (lower === "ortho") { setOrthoOn(!orthoOn); addOut(tr("متعامد: {0}", [orthoOn ? tr("إيقاف") : tr("تشغيل")])); }
     else if (lower === "grid") { addOut(tr("أمر GRID: غير مدعوم في هذا الإصدار")); }
     else if (lower === "layer" || lower === "la") { setRibbon("view"); setShowLayersDropdown(true); addOut(tr("أمر LAYER: فتح لوحة الطبقات")); }
@@ -1982,7 +2075,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const k = e.key.toLowerCase();
     const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
     if (e.key === "F1") { stop(); setCommandOutput((prev) => [...prev, tr("اختصارات: F1=مساعدة F3=التقاط F8=متعامد F11=شاشة كاملة Ctrl+1=خصائص Ctrl+2=قياسات Ctrl+`=أوامر Esc=إلغاء")]); }
-    else if (e.key === "F3") { stop(); setSnapOn((v) => !v); }
+    else if (e.key === "F3") { stop(); const next = !snapOn; setSnapModes({ end: next, mid: next, center: next, intersection: next }); }
     else if (e.key === "F8") { stop(); setOrthoOn((v) => !v); }
     else if (e.key === "F11") { stop(); toggleFull(); }
     else if ((e.ctrlKey || e.metaKey) && k === "1") { stop(); setShowProperties(!showProperties); }
@@ -2312,7 +2405,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={() => { const el = picked || (selectedDrawnIndex !== null ? drawnElements[selectedDrawnIndex] : null); setEntityData(el ? [JSON.stringify(el, null, 2)] : [tr("لا يوجد عنصر محدد")]); setShowEntityInspector(true); }} className={rbBtn(false)}><Info className="w-4 h-4" />{tr("فحص العنصر")}</button>
               <button onClick={toggleFull} className={rbBtn(isFull)}>{isFull ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}{isFull ? tr("خروج") : tr("ملء الشاشة")}</button>
               <button onClick={() => setShowGrid((v) => !v)} className={rbBtn(showGrid)} title={tr("شبكة رسم")} aria-pressed={showGrid}><LayoutGrid className="w-4 h-4" />{tr("شبكة")}</button>
-              <button onClick={() => setSnapOn((v) => !v)} className={rbBtn(snapOn)} title="F3" aria-pressed={snapOn}><Magnet className="w-4 h-4" />{tr("التقاط")}</button>
+              <div className="flex items-center gap-1" title={tr("وضع الالتقاط")} aria-label={tr("وضع الالتقاط")}>
+                <button onClick={() => setSnapModes((s) => ({ ...s, end: !s.end }))} className={rbBtn(snapModes.end)} title="F3" aria-pressed={snapModes.end}><MapPin className="w-3 h-3" /></button>
+                <button onClick={() => setSnapModes((s) => ({ ...s, mid: !s.mid }))} className={rbBtn(snapModes.mid)} aria-pressed={snapModes.mid}><Minus className="w-3 h-3" /></button>
+                <button onClick={() => setSnapModes((s) => ({ ...s, center: !s.center }))} aria-pressed={snapModes.center}><Circle className="w-3 h-3" /></button>
+                <button onClick={() => setSnapModes((s) => ({ ...s, intersection: !s.intersection }))} aria-pressed={snapModes.intersection}><Crosshair className="w-3 h-3" /></button>
+              </div>
               <button onClick={() => setOrthoOn((v) => !v)} className={rbBtn(orthoOn)} title="F8" aria-pressed={orthoOn}><CornerDownLeft className="w-4 h-4" />{tr("متعامد")}</button>
             </>, "display"),
           ]}
@@ -2347,7 +2445,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={() => pickTool("dimRadius")} className={rbBtn(toolMode === "dimRadius")} aria-pressed={toolMode === "dimRadius"}><Circle className="w-4 h-4" />{tr("نصف القطر")}</button>
               <button onClick={() => pickTool("dimDiameter")} className={rbBtn(toolMode === "dimDiameter")} aria-pressed={toolMode === "dimDiameter"}><Circle className="w-4 h-4" />{tr("نصف القطر والقطر")}</button>
               <button onClick={() => pickTool("dimArc")} className={rbBtn(toolMode === "dimArc")} aria-pressed={toolMode === "dimArc"}><Activity className="w-4 h-4" />{tr("طول القوس")}</button>
-              <button onClick={() => setSnapOn((v) => !v)} className={rbBtn(snapOn)} title="F3" aria-pressed={snapOn}><Magnet className="w-4 h-4" />{tr("التقاط")}</button>
+              <div className="flex items-center gap-1" title={tr("وضع الالتقاط")} aria-label={tr("وضع الالتقاط")}>
+                <button onClick={() => setSnapModes((s) => ({ ...s, end: !s.end }))} className={rbBtn(snapModes.end)} title="F3" aria-pressed={snapModes.end}><MapPin className="w-3 h-3" /></button>
+                <button onClick={() => setSnapModes((s) => ({ ...s, mid: !s.mid }))} className={rbBtn(snapModes.mid)} aria-pressed={snapModes.mid}><Minus className="w-3 h-3" /></button>
+                <button onClick={() => setSnapModes((s) => ({ ...s, center: !s.center }))} aria-pressed={snapModes.center}><Circle className="w-3 h-3" /></button>
+                <button onClick={() => setSnapModes((s) => ({ ...s, intersection: !s.intersection }))} aria-pressed={snapModes.intersection}><Crosshair className="w-3 h-3" /></button>
+              </div>
               <button onClick={() => setOrthoOn((v) => !v)} className={rbBtn(orthoOn)} title="F8" aria-pressed={orthoOn}><CornerDownLeft className="w-4 h-4" />{tr("متعامد")}</button>
             </>, "dimensions"),
           ]}
@@ -3582,7 +3685,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       <div className="qto-toolbar-bottom h-8 shrink-0 flex items-center gap-2 border-t border-border-subtle px-2 text-[11px] text-text-muted overflow-x-auto" dir="ltr">
         <span className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 font-sans font-bold text-text bg-surface-elevated">{tr("النموذج")}</span>
         <span ref={coordRef} className="min-w-[150px] shrink-0 font-mono text-text">{`X —  Y —`}</span>
-        <button onClick={() => setSnapOn((v) => !v)} aria-pressed={snapOn} title="F3" className={`shrink-0 rounded-md px-2 py-0.5 font-sans font-bold ${snapOn ? "bg-teal-500 text-white" : "qto-btn-surface"}`}>{tr("التقاط")}</button>
+        <button onClick={() => { const next = !snapOn; setSnapModes({ end: next, mid: next, center: next, intersection: next }); }} aria-pressed={snapOn} title="F3" className={`shrink-0 rounded-md px-2 py-0.5 font-sans font-bold ${snapOn ? "bg-teal-500 text-white" : "qto-btn-surface"}`}>{tr("التقاط")}</button>
         <button onClick={() => setOrthoOn((v) => !v)} aria-pressed={orthoOn} title="F8" className={`shrink-0 rounded-md px-2 py-0.5 font-sans font-bold ${orthoOn ? "bg-teal-500 text-white" : "qto-btn-surface"}`}>{tr("متعامد")}</button>
         {seg && <span className="shrink-0 font-mono text-text">{`L ${seg.len.toFixed(2)} m  ∠ ${seg.ang.toFixed(1)}°  ΔX ${seg.dx.toFixed(2)}  ΔY ${seg.dy.toFixed(2)}`}</span>}
         {(hover || loupe)?.kind && <span className="shrink-0 font-sans font-bold text-green-600">{SNAP_NAME[(hover || loupe)!.kind!]}</span>}

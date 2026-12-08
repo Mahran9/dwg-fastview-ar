@@ -14,9 +14,12 @@ import {
   ExternalLink,
   Globe,
   ArrowLeft,
+  Search,
+  X,
 } from "lucide-react";
 import { BlueprintViewer } from "./components/BlueprintViewer";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { catalog, initBuiltInTools } from "./cad/registry/toolCatalog";
 import { toggleTheme, effectiveTheme, initTheme } from "./theme";
 import { t as tr, td, getLang, setLang, dir, applyLang, dateLocale, LANGUAGE_CHANGE_EVENT } from "./i18n";
 import type { BlueprintSheet, DisciplineType, DrawingEntityProperties, MeasurementPin, SheetMarkup } from "./types";
@@ -30,6 +33,7 @@ import "./index.css";
 
 applyLang();
 initTheme();
+initBuiltInTools();
 
 function newSheetId() { return `sheet-${Date.now()}`; }
 
@@ -259,6 +263,10 @@ export default function App() {
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
   const [layerStatesBySheet, setLayerStatesBySheet] = useState<Record<string, Record<string, boolean>>>({});
   const [frozenLayerStatesBySheet, setFrozenLayerStatesBySheet] = useState<Record<string, Record<string, boolean>>>({});
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [commandQuery, setCommandQuery] = useState("");
+  const [commandResults, setCommandResults] = useState<ReturnType<typeof catalog.search> | null>(null);
+  const [activeToolId, setActiveToolId] = useState<string>("");
 
   const activeSheet = sheets.find((s) => s.id === activeSheetId) || sheets[0];
   const activeLayerState = activeSheet
@@ -677,6 +685,22 @@ export default function App() {
     fileInputRef.current?.click();
   };
 
+  const handleCommandOpen = () => setCommandOpen(true);
+  const handleCommandClose = () => { setCommandOpen(false); setCommandQuery(""); setCommandResults(null); };
+  const handleCommandChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setCommandQuery(e.target.value);
+    const q = e.target.value.trim();
+    if (!q) { setCommandResults(null); return; }
+    setCommandResults(catalog.search(q));
+  };
+  const handleCommandSelect = (toolId: string) => {
+    setActiveToolId(toolId);
+    setCommandOpen(false);
+    setCommandQuery("");
+    setCommandResults(null);
+    showToast(tr("تم تنفيذ الأمر"), "success");
+  };
+
   useEffect(() => {
     if (!activeSheetId) return;
     const sheet = sheets.find((s) => s.id === activeSheetId);
@@ -787,10 +811,58 @@ export default function App() {
             <button onClick={handleNewFile} className="btn btn-primary">
               <Plus className="w-4 h-4" /><span className="hidden sm:inline">{tr("فتح ملف")}</span>
             </button>
+            <button onClick={handleCommandOpen} className="btn btn-icon" aria-label={tr("الأوامر السريعة")} title={tr("الأوامر السريعة")}>
+              <Search className="w-4 h-4" />
+            </button>
             <input type="file" ref={fileInputRef} hidden onChange={handleUpload} accept=".pdf,.dxf,.dwg,.png,.jpg,.jpeg" />
             <input ref={sheetStateInputRef} type="file" hidden onChange={handleImportSheetState} accept=".json,application/json" />
           </div>
         </header>
+        )}
+
+        {/* Command Bar Overlay */}
+        {commandOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={handleCommandClose}>
+            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={(e) => e.stopPropagation()} />
+            <div className="relative w-full max-w-md mx-4 bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700" onClick={(e) => e.stopPropagation()}>
+              <div className="p-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                <h2 className="text-lg font-semibold">{tr("الأوامر السريعة")}</h2>
+                <button onClick={handleCommandClose} className="btn btn-icon"><X className="w-4 h-4" /></button>
+              </div>
+              <div className="p-4">
+                <input
+                  autoFocus
+                  value={commandQuery}
+                  onChange={handleCommandChange}
+                  placeholder={tr("ابحث في الأدوات والأوامر…")}
+                  className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-600 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 dark:bg-slate-800 dark:text-white"
+                />
+                {commandResults && commandResults.length > 0 ? (
+                  <div className="mt-3 max-h-64 overflow-y-auto space-y-1">
+                    {commandResults.map((def) => (
+                      <button
+                        key={def.toolId}
+                        onClick={() => handleCommandSelect(def.toolId)}
+                        className="w-full text-left px-3 py-2 rounded-lg hover:bg-teal-50 dark:hover:bg-teal-900/20 transition-colors text-sm"
+                      >
+                        <div className="font-medium">{def.label(getLang() === "en" ? "en" : "ar")}</div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400">{def.category}</div>
+                        {def.tooltip && <div className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">{def.tooltip(getLang() === "en" ? "en" : "ar")}</div>}
+                      </button>
+                    ))}
+                  </div>
+                ) : commandQuery.trim() ? (
+                  <div className="mt-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800 text-sm text-slate-500 dark:text-slate-400">
+                    {tr("لا نتائج")}
+                  </div>
+                ) : (
+                  <div className="mt-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800 text-sm text-slate-500 dark:text-slate-400">
+                    {tr("ابحث في الأدوات والأوامر…")}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
         )}
 
         {/* Navigation Sidebar */}
@@ -926,9 +998,9 @@ export default function App() {
               <div className="welcome-screen">
                 <div className="welcome-hero">
                   <div className="welcome-icon"><LayoutDashboard className="w-10 h-10" /></div>
-                  <h2 className="welcome-title">{getLang() === "ar" ? "مرحباً بك في مُصمّم المخططات" : "Welcome to CAD Studio"}</h2>
+                  <h2 className="welcome-title">{tr("مرحباً بك في CAD Studio")}</h2>
                   <p className="welcome-subtitle">
-                    {tr("عارض مخططات هندسية يدعم PDF وDXF وDWG والصور، مع أدوات قياس وتحرير ورسم.")}
+                    {tr("عارض ومُعدّل المخططات الهندسية للمهندسين والمقاولين — يدعم DWG وDXF وPDF والصور، مع أدوات القياس والالتقاط والتعليق على المخططات الإنشائية والمعمارية.")}
                   </p>
                 </div>
 
@@ -1037,6 +1109,7 @@ export default function App() {
                   selectedPinId={selectedPinId}
                   onSelectedPinChange={setSelectedPinId}
                   onSelectedEntityChange={setSelectedEntity}
+                  activeToolId={activeToolId}
                 />
               </div>
             )}
@@ -1063,6 +1136,7 @@ export default function App() {
                   selectedPinId={selectedPinId}
                   onSelectedPinChange={setSelectedPinId}
                   onSelectedEntityChange={setSelectedEntity}
+                  activeToolId={activeToolId}
                 />
               </div>
             )}

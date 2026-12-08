@@ -1,8 +1,17 @@
 import type { ComponentType } from "react";
 import { LucideProps } from "lucide-react";
-import { EXTENDED_CAD_TOOLS, type CadCatalogEntry } from "./extendedCadTools";
+import { EXTENDED_CAD_TOOLS } from "./extendedCadTools";
 
 export type Lang = "ar" | "en";
+
+export interface CadCatalogEntry {
+  id: string;
+  code: string;
+  group: string;
+  en: string;
+  ar: string;
+  shortcut: string;
+}
 
 export interface ToolHandler {
   activate: () => void;
@@ -88,8 +97,6 @@ export const catalog = new ToolRegistry();
 function labelAr(en: string, ar: string) {
   return (lang: Lang) => (lang === "ar" ? ar : en);
 }
-
-const icons: Record<string, ComponentType<LucideProps>> = {} as Record<string, ComponentType<LucideProps>>;
 
 function registerTool(def: Omit<ToolDefinition, "toolId"> & { toolId: string }): void {
   catalog.register(def as ToolDefinition);
@@ -324,6 +331,60 @@ export function initBuiltInTools(): void {
     order: 2,
     isBuiltIn: true,
   });
+
+  const osnap = "osnap";
+
+  registerTool({
+    toolId: "cad.osnap.endpoint",
+    category: osnap,
+    label: labelAr("Endpoint", "نهاية"),
+    icon: (() => {
+      const { MapPin } = require("lucide-react");
+      return MapPin;
+    })(),
+    tooltip: labelAr("Snap to endpoint of a line or arc", "التقاط نهاية الخط أو القوس"),
+    order: 1,
+    isBuiltIn: true,
+  });
+
+  registerTool({
+    toolId: "cad.osnap.midpoint",
+    category: osnap,
+    label: labelAr("Midpoint", "منتصف"),
+    icon: (() => {
+      const { Minus } = require("lucide-react");
+      return Minus;
+    })(),
+    tooltip: labelAr("Snap to midpoint of a line or arc", "التقاط منتصف الخط أو القوس"),
+    order: 2,
+    isBuiltIn: true,
+  });
+
+  registerTool({
+    toolId: "cad.osnap.center",
+    category: osnap,
+    label: labelAr("Center", "مركز"),
+    icon: (() => {
+      const { Circle } = require("lucide-react");
+      return Circle;
+    })(),
+    tooltip: labelAr("Snap to center of a circle or arc", "التقاط مركز الدائرة أو القوس"),
+    order: 3,
+    isBuiltIn: true,
+  });
+
+  registerTool({
+    toolId: "cad.osnap.intersection",
+    category: osnap,
+    label: labelAr("Intersection", "تقاطع"),
+    icon: (() => {
+      const { Crosshair } = require("lucide-react");
+      return Crosshair;
+    })(),
+    tooltip: labelAr("Snap to intersection of two lines or arcs", "التقاط نقطة تقاطع خطين أو قوسين"),
+    order: 4,
+    isBuiltIn: true,
+  });
 }
 
 export function initExtendedTools(): void {
@@ -345,5 +406,4 @@ export function initExtendedTools(): void {
   }
 }
 
-export type { ToolRegistry };
 export { labelAr };

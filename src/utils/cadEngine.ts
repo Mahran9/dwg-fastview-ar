@@ -432,3 +432,57 @@ export const executeDedicatedTool = (params: {
     statusText: `Ready: ${tool}`,
   };
 };
+
+export type PageDisplayMode = 'single' | 'all_sheets';
+
+export interface SheetPageView {
+  pageIndex: number;
+  totalPages: number;
+  zoomPercent: number;
+  effectiveDpr: number;
+}
+
+export const computeHighDpiScale = (
+  zoomPercent: number,
+  devicePixelRatio = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
+): number => {
+  const safeZoom = Math.max(10, Math.min(800, Number.isFinite(zoomPercent) ? zoomPercent : 100));
+  const safeDpr = Math.max(1, Math.min(4, Number.isFinite(devicePixelRatio) ? devicePixelRatio : 1));
+  return Number(((safeZoom / 100) * safeDpr).toFixed(3));
+};
+
+export const getPagesLayoutConfig = (
+  mode: PageDisplayMode,
+  totalPages: number,
+  activePage: number,
+  zoomPercent: number
+): {
+  mode: PageDisplayMode;
+  visiblePages: number[];
+  activePage: number;
+  renderScale: number;
+} => {
+  const safeTotal = Math.max(1, Math.floor(totalPages || 1));
+  const safeActive = Math.max(1, Math.min(safeTotal, Math.floor(activePage || 1)));
+  const renderScale = computeHighDpiScale(zoomPercent);
+
+  if (mode === 'all_sheets') {
+    const all: number[] = [];
+    for (let i = 1; i <= safeTotal; i++) {
+      all.push(i);
+    }
+    return {
+      mode: 'all_sheets',
+      visiblePages: all,
+      activePage: safeActive,
+      renderScale,
+    };
+  }
+
+  return {
+    mode: 'single',
+    visiblePages: [safeActive],
+    activePage: safeActive,
+    renderScale,
+  };
+};

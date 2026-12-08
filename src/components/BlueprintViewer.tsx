@@ -2256,46 +2256,46 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         <div id="viewer-ribbon-tools" data-ribbon={ribbon} className="flex flex-wrap items-start gap-1 min-w-0 px-5 py-1 pr-8 rib-toolbar" role="toolbar" aria-label={RIBBONS.find((r) => r[0] === ribbon)?.[1]}>
           {ribbon === "view" && [
             rbGroup(tr("تنقل"), <>
-              <button onClick={() => pickTool("select")} className={rbBtn(toolMode === "select")} aria-pressed={toolMode === "select"}><Hand className="w-5 h-5" />{tr("تحريك")}</button>
-              <button onClick={() => pickTool("windowSelect")} className={rbBtn(toolMode === "windowSelect")} aria-pressed={toolMode === "windowSelect"}><BoxSelect className="w-5 h-5" />{tr("تحديد نافذة")}</button>
-              <button onClick={() => pickTool("zoomWindow")} className={rbBtn(toolMode === "zoomWindow")} aria-pressed={toolMode === "zoomWindow"}><BoxSelect className="w-5 h-5" />{tr("تكبير نافذة")}</button>
-              <button onClick={() => fitView()} className={rbBtn(false)}><Expand className="w-5 h-5" />{tr("عرض الكل")}</button>
-              <button onClick={handleZoomIn} className={rbBtn(false)}><ZoomIn className="w-5 h-5" />{tr("تكبير")}</button>
-              <button onClick={handleZoomOut} className={rbBtn(false)}><ZoomOut className="w-5 h-5" />{tr("تصغير")}</button>
-              <button onClick={rotateView} className={rbBtn(rot !== 0)}><RotateCw className="w-5 h-5" />{tr("تدوير {0}", [rot ? `${rot * 90}°` : ""])}</button>
+              <button onClick={() => pickTool("select")} className={rbBtn(toolMode === "select")} aria-pressed={toolMode === "select"}><Hand className="w-4 h-4" />{tr("تحريك")}</button>
+              <button onClick={() => pickTool("windowSelect")} className={rbBtn(toolMode === "windowSelect")} aria-pressed={toolMode === "windowSelect"}><BoxSelect className="w-4 h-4" />{tr("تحديد نافذة")}</button>
+              <button onClick={() => pickTool("zoomWindow")} className={rbBtn(toolMode === "zoomWindow")} aria-pressed={toolMode === "zoomWindow"}><BoxSelect className="w-4 h-4" />{tr("تكبير نافذة")}</button>
+              <button onClick={() => fitView()} className={rbBtn(false)}><Expand className="w-4 h-4" />{tr("عرض الكل")}</button>
+              <button onClick={handleZoomIn} className={rbBtn(false)}><ZoomIn className="w-4 h-4" />{tr("تكبير")}</button>
+              <button onClick={handleZoomOut} className={rbBtn(false)}><ZoomOut className="w-4 h-4" />{tr("تصغير")}</button>
+              <button onClick={rotateView} className={rbBtn(rot !== 0)}><RotateCw className="w-4 h-4" />{tr("تدوير {0}", [rot ? `${rot * 90}°` : ""])}</button>
             </>, "nav"),
             rbGroup(tr("رسم"), <>
-              <button onClick={() => pickTool("drawLine")} className={rbBtn(toolMode === "drawLine")} aria-pressed={toolMode === "drawLine"}><Minus className="w-5 h-5" />{tr("خط")}</button>
-              <button onClick={() => pickTool("drawRect")} className={rbBtn(toolMode === "drawRect")} aria-pressed={toolMode === "drawRect"}><Square className="w-5 h-5" />{tr("مستطيل")}</button>
-              <button onClick={() => pickTool("drawCircle")} className={rbBtn(toolMode === "drawCircle")} aria-pressed={toolMode === "drawCircle"}><Circle className="w-5 h-5" />{tr("دائرة")}</button>
-              <button onClick={() => pickTool("drawArc")} className={rbBtn(toolMode === "drawArc")} aria-pressed={toolMode === "drawArc"}><Activity className="w-5 h-5" />{tr("قوس")}</button>
-              <button onClick={() => pickTool("drawEllipse")} className={rbBtn(toolMode === "drawEllipse")} aria-pressed={toolMode === "drawEllipse"}><RotateCw className="w-5 h-5" />{tr("ناقص")}</button>
-              <button onClick={() => pickTool("drawPolyline")} className={rbBtn(toolMode === "drawPolyline")} aria-pressed={toolMode === "drawPolyline"}><Pencil className="w-5 h-5" />{tr("متعدد")}</button>
+              <button onClick={() => pickTool("drawLine")} className={rbBtn(toolMode === "drawLine")} aria-pressed={toolMode === "drawLine"}><Minus className="w-4 h-4" />{tr("خط")}</button>
+              <button onClick={() => pickTool("drawRect")} className={rbBtn(toolMode === "drawRect")} aria-pressed={toolMode === "drawRect"}><Square className="w-4 h-4" />{tr("مستطيل")}</button>
+              <button onClick={() => pickTool("drawCircle")} className={rbBtn(toolMode === "drawCircle")} aria-pressed={toolMode === "drawCircle"}><Circle className="w-4 h-4" />{tr("دائرة")}</button>
+              <button onClick={() => pickTool("drawArc")} className={rbBtn(toolMode === "drawArc")} aria-pressed={toolMode === "drawArc"}><Activity className="w-4 h-4" />{tr("قوس")}</button>
+              <button onClick={() => pickTool("drawEllipse")} className={rbBtn(toolMode === "drawEllipse")} aria-pressed={toolMode === "drawEllipse"}><RotateCw className="w-4 h-4" />{tr("ناقص")}</button>
+              <button onClick={() => pickTool("drawPolyline")} className={rbBtn(toolMode === "drawPolyline")} aria-pressed={toolMode === "drawPolyline"}><Pencil className="w-4 h-4" />{tr("متعدد")}</button>
             </>, "draw"),
             rbGroup(tr("تعديل"), <>
-              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("move"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تحريكه")); } else { setShowMoveDialog(true); } }} className={rbBtn(toolMode === "move" || pendingModify === "move")} aria-pressed={toolMode === "move" || pendingModify === "move" ? true : undefined}><Move className="w-5 h-5" />{tr("تحريك")}</button>
-              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("copy"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد نسخه")); } else { setShowCopyDialog(true); } }} className={rbBtn(toolMode === "copy" || pendingModify === "copy")} aria-pressed={toolMode === "copy" || pendingModify === "copy" ? true : undefined}><Copy className="w-5 h-5" />{tr("نسخ")}</button>
-              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("rotate"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تدويره")); } else { setShowRotateDialog(true); } }} className={rbBtn(toolMode === "rotate" || pendingModify === "rotate")} aria-pressed={toolMode === "rotate" || pendingModify === "rotate" ? true : undefined}><RotateCw className="w-5 h-5" />{tr("تدوير")}</button>
-              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("scale"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تغيير حجمه")); } else { setShowScaleDialog(true); } }} className={rbBtn(toolMode === "scale" || pendingModify === "scale")} aria-pressed={toolMode === "scale" || pendingModify === "scale" ? true : undefined}><Square className="w-5 h-5" />{tr("تحجيم")}</button>
-              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("mirror"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد عكسه")); } else { pickTool("mirror"); setActivePoints([]); } }} className={rbBtn(toolMode === "mirror" || pendingModify === "mirror")} aria-pressed={toolMode === "mirror" || pendingModify === "mirror" ? true : undefined}><FlipVertical2 className="w-5 h-5" />{tr("مرآة")}</button>
-              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("erase"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد حذفه")); } else { applyErase(); } }} className={rbBtn(toolMode === "erase" || pendingModify === "erase")} aria-pressed={toolMode === "erase" || pendingModify === "erase" ? true : undefined}><Trash2 className="w-5 h-5" />{tr("مسح")}</button>
-              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("offset"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد إزاحته موازياً")); } else { setShowOffsetDialog(true); } }} className={rbBtn(toolMode === "offset" || pendingModify === "offset")} aria-pressed={toolMode === "offset" || pendingModify === "offset" ? true : undefined}><RotateCw className="w-5 h-5" />{tr("الإزاحة الموازية")}</button>
+              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("move"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تحريكه")); } else { setShowMoveDialog(true); } }} className={rbBtn(toolMode === "move" || pendingModify === "move")} aria-pressed={toolMode === "move" || pendingModify === "move" ? true : undefined}><Move className="w-4 h-4" />{tr("تحريك")}</button>
+              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("copy"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد نسخه")); } else { setShowCopyDialog(true); } }} className={rbBtn(toolMode === "copy" || pendingModify === "copy")} aria-pressed={toolMode === "copy" || pendingModify === "copy" ? true : undefined}><Copy className="w-4 h-4" />{tr("نسخ")}</button>
+              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("rotate"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تدويره")); } else { setShowRotateDialog(true); } }} className={rbBtn(toolMode === "rotate" || pendingModify === "rotate")} aria-pressed={toolMode === "rotate" || pendingModify === "rotate" ? true : undefined}><RotateCw className="w-4 h-4" />{tr("تدوير")}</button>
+              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("scale"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تغيير حجمه")); } else { setShowScaleDialog(true); } }} className={rbBtn(toolMode === "scale" || pendingModify === "scale")} aria-pressed={toolMode === "scale" || pendingModify === "scale" ? true : undefined}><Square className="w-4 h-4" />{tr("تحجيم")}</button>
+              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("mirror"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد عكسه")); } else { pickTool("mirror"); setActivePoints([]); } }} className={rbBtn(toolMode === "mirror" || pendingModify === "mirror")} aria-pressed={toolMode === "mirror" || pendingModify === "mirror" ? true : undefined}><FlipVertical2 className="w-4 h-4" />{tr("مرآة")}</button>
+              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("erase"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد حذفه")); } else { applyErase(); } }} className={rbBtn(toolMode === "erase" || pendingModify === "erase")} aria-pressed={toolMode === "erase" || pendingModify === "erase" ? true : undefined}><Trash2 className="w-4 h-4" />{tr("مسح")}</button>
+              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("offset"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد إزاحته موازياً")); } else { setShowOffsetDialog(true); } }} className={rbBtn(toolMode === "offset" || pendingModify === "offset")} aria-pressed={toolMode === "offset" || pendingModify === "offset" ? true : undefined}><RotateCw className="w-4 h-4" />{tr("الإزاحة الموازية")}</button>
             </>, "modify"),
             rbGroup(tr("العرض"), <>
-              <button onClick={() => setShowLayersDropdown(!showLayersDropdown)} className={rbBtn(showLayersDropdown)}><LayersIcon className="w-5 h-5" />{tr("الطبقات")}</button>
-              <button onClick={() => setShowProperties(!showProperties)} className={rbBtn(showProperties)}><Info className="w-5 h-5" />{tr("الخصائص")}</button>
-              <button onClick={() => setShowMeasurements(!showMeasurements)} className={rbBtn(showMeasurements)}><ListTodo className="w-5 h-5" />{tr("القياسات")}</button>
-              <button onClick={() => setShowCommandLine(!showCommandLine)} className={rbBtn(showCommandLine)}><Calculator className="w-5 h-5" />{tr("سطر الأوامر")}</button>
-              {dxfStats && <button onClick={() => setShowStatistics(!showStatistics)} className={rbBtn(showStatistics)}><BarChart3 className="w-5 h-5" />{tr("الإحصائيات")}</button>}
-              <button onClick={() => setShowMiniMap(!showMiniMap)} className={rbBtn(showMiniMap)}><MiniMapIcon className="w-5 h-5" />{tr("مصغرة")}</button>
-              <button onClick={() => setCadDark((v) => !v)} className={rbBtn(false)} title={tr("خلفية الرسم: داكنة كبرامج الأوتوكاد أو ورق أبيض")}><Contrast className="w-5 h-5" />{cadDark ? tr("خلفية داكنة") : tr("ورق أبيض")}</button>
-              <button onClick={() => setSearchOpen((v) => !v)} className={rbBtn(searchOpen)}><Search className="w-5 h-5" />{tr("بحث نص")}</button>
-              <button onClick={regenView} className={rbBtn(false)}><RotateCw className="w-5 h-5" />{tr("إعادة توليد")}</button>
-              <button onClick={() => { const el = picked || (selectedDrawnIndex !== null ? drawnElements[selectedDrawnIndex] : null); setEntityData(el ? [JSON.stringify(el, null, 2)] : [tr("لا يوجد عنصر محدد")]); setShowEntityInspector(true); }} className={rbBtn(false)}><Info className="w-5 h-5" />{tr("فحص العنصر")}</button>
-              <button onClick={toggleFull} className={rbBtn(isFull)}>{isFull ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}{isFull ? tr("خروج") : tr("ملء الشاشة")}</button>
-              <button onClick={() => setShowGrid((v) => !v)} className={rbBtn(showGrid)} title={tr("شبكة رسم")} aria-pressed={showGrid}><LayoutGrid className="w-5 h-5" />{tr("شبكة")}</button>
-              <button onClick={() => setSnapOn((v) => !v)} className={rbBtn(snapOn)} title="F3" aria-pressed={snapOn}><Magnet className="w-5 h-5" />{tr("التقاط")}</button>
-              <button onClick={() => setOrthoOn((v) => !v)} className={rbBtn(orthoOn)} title="F8" aria-pressed={orthoOn}><CornerDownLeft className="w-5 h-5" />{tr("متعامد")}</button>
+              <button onClick={() => setShowLayersDropdown(!showLayersDropdown)} className={rbBtn(showLayersDropdown)}><LayersIcon className="w-4 h-4" />{tr("الطبقات")}</button>
+              <button onClick={() => setShowProperties(!showProperties)} className={rbBtn(showProperties)}><Info className="w-4 h-4" />{tr("الخصائص")}</button>
+              <button onClick={() => setShowMeasurements(!showMeasurements)} className={rbBtn(showMeasurements)}><ListTodo className="w-4 h-4" />{tr("القياسات")}</button>
+              <button onClick={() => setShowCommandLine(!showCommandLine)} className={rbBtn(showCommandLine)}><Calculator className="w-4 h-4" />{tr("سطر الأوامر")}</button>
+              {dxfStats && <button onClick={() => setShowStatistics(!showStatistics)} className={rbBtn(showStatistics)}><BarChart3 className="w-4 h-4" />{tr("الإحصائيات")}</button>}
+              <button onClick={() => setShowMiniMap(!showMiniMap)} className={rbBtn(showMiniMap)}><MiniMapIcon className="w-4 h-4" />{tr("مصغرة")}</button>
+              <button onClick={() => setCadDark((v) => !v)} className={rbBtn(false)} title={tr("خلفية الرسم: داكنة كبرامج الأوتوكاد أو ورق أبيض")}><Contrast className="w-4 h-4" />{cadDark ? tr("خلفية داكنة") : tr("ورق أبيض")}</button>
+              <button onClick={() => setSearchOpen((v) => !v)} className={rbBtn(searchOpen)}><Search className="w-4 h-4" />{tr("بحث نص")}</button>
+              <button onClick={regenView} className={rbBtn(false)}><RotateCw className="w-4 h-4" />{tr("إعادة توليد")}</button>
+              <button onClick={() => { const el = picked || (selectedDrawnIndex !== null ? drawnElements[selectedDrawnIndex] : null); setEntityData(el ? [JSON.stringify(el, null, 2)] : [tr("لا يوجد عنصر محدد")]); setShowEntityInspector(true); }} className={rbBtn(false)}><Info className="w-4 h-4" />{tr("فحص العنصر")}</button>
+              <button onClick={toggleFull} className={rbBtn(isFull)}>{isFull ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}{isFull ? tr("خروج") : tr("ملء الشاشة")}</button>
+              <button onClick={() => setShowGrid((v) => !v)} className={rbBtn(showGrid)} title={tr("شبكة رسم")} aria-pressed={showGrid}><LayoutGrid className="w-4 h-4" />{tr("شبكة")}</button>
+              <button onClick={() => setSnapOn((v) => !v)} className={rbBtn(snapOn)} title="F3" aria-pressed={snapOn}><Magnet className="w-4 h-4" />{tr("التقاط")}</button>
+              <button onClick={() => setOrthoOn((v) => !v)} className={rbBtn(orthoOn)} title="F8" aria-pressed={orthoOn}><CornerDownLeft className="w-4 h-4" />{tr("متعامد")}</button>
             </>, "display"),
           ]}
           {ribbon === "measure" && [
@@ -2308,7 +2308,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 ["calibrate", tr("معايرة"), Crosshair],
                 ["dimAligned", tr("البعد المائل"), Ruler],
               ] as [ToolMode, string, React.ComponentType<{ className?: string }>][])).map(([mode, label, Icon]) => (
-                <button key={mode} onClick={() => pickTool(mode)} className={rbBtn(toolMode === mode)} aria-pressed={toolMode === mode}><Icon className="w-5 h-5" />{label}</button>
+                <button key={mode} onClick={() => pickTool(mode)} className={rbBtn(toolMode === mode)} aria-pressed={toolMode === mode}><Icon className="w-4 h-4" />{label}</button>
               ))}
             </>, "linear-area"),
             rbGroup(tr("الزوايا والإحداثيات"), <>
@@ -2319,25 +2319,25 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 ["dimDiameter", tr("نصف القطر والقطر"), Circle],
                 ["dimArc", tr("طول القوس"), Activity],
               ] as [ToolMode, string, React.ComponentType<{ className?: string }>][])).map(([mode, label, Icon]) => (
-                <button key={mode} onClick={() => pickTool(mode)} className={rbBtn(toolMode === mode)} aria-pressed={toolMode === mode}><Icon className="w-5 h-5" />{label}</button>
+                <button key={mode} onClick={() => pickTool(mode)} className={rbBtn(toolMode === mode)} aria-pressed={toolMode === mode}><Icon className="w-4 h-4" />{label}</button>
               ))}
             </>, "angles-coords"),
             rbGroup(tr("الأبعاد"), <>
-              <button key="dimsettings" onClick={() => pickTool("dimsettings")} className={rbBtn(toolMode === "dimsettings")} aria-pressed={toolMode === "dimsettings"}><SlidersHorizontal className="w-5 h-5" />{tr("إعدادات الأبعاد")}</button>
-              <button onClick={() => setSnapOn((v) => !v)} className={rbBtn(snapOn)} title="F3" aria-pressed={snapOn}><Magnet className="w-5 h-5" />{tr("التقاط")}</button>
-              <button onClick={() => setOrthoOn((v) => !v)} className={rbBtn(orthoOn)} title="F8" aria-pressed={orthoOn}><CornerDownLeft className="w-5 h-5" />{tr("متعامد")}</button>
+              <button key="dimsettings" onClick={() => pickTool("dimsettings")} className={rbBtn(toolMode === "dimsettings")} aria-pressed={toolMode === "dimsettings"}><SlidersHorizontal className="w-4 h-4" />{tr("إعدادات الأبعاد")}</button>
+              <button onClick={() => setSnapOn((v) => !v)} className={rbBtn(snapOn)} title="F3" aria-pressed={snapOn}><Magnet className="w-4 h-4" />{tr("التقاط")}</button>
+              <button onClick={() => setOrthoOn((v) => !v)} className={rbBtn(orthoOn)} title="F8" aria-pressed={orthoOn}><CornerDownLeft className="w-4 h-4" />{tr("متعامد")}</button>
             </>, "dimensions"),
           ]}
           {ribbon === "markup" && [
             rbGroup(tr("تعليقات توضيحية"), <>
               {MARKUP_TOOLS.map(([k, label, Icon]) => (
-                <button key={k} onClick={() => { pickTool("markup"); setMarkupKind(k); }} className={rbBtn(toolMode === "markup" && markupKind === k)} aria-pressed={toolMode === "markup" && markupKind === k}><Icon className="w-5 h-5" />{label}</button>
+                <button key={k} onClick={() => { pickTool("markup"); setMarkupKind(k); }} className={rbBtn(toolMode === "markup" && markupKind === k)} aria-pressed={toolMode === "markup" && markupKind === k}><Icon className="w-4 h-4" />{label}</button>
               ))}
-              <button key="dimLinear" onClick={() => pickTool("dimLinear")} className={rbBtn(toolMode === "dimLinear")} aria-pressed={toolMode === "dimLinear"}><Ruler className="w-5 h-5" />{tr("البعد الخطي")}</button>
-              <button key="mtext" onClick={() => pickTool("mtext")} className={rbBtn(toolMode === "mtext")} aria-pressed={toolMode === "mtext"}><ListTodo className="w-5 h-5" />{tr("نص متعدد الأسطر")}</button>
+              <button key="dimLinear" onClick={() => pickTool("dimLinear")} className={rbBtn(toolMode === "dimLinear")} aria-pressed={toolMode === "dimLinear"}><Ruler className="w-4 h-4" />{tr("البعد الخطي")}</button>
+              <button key="mtext" onClick={() => pickTool("mtext")} className={rbBtn(toolMode === "mtext")} aria-pressed={toolMode === "mtext"}><ListTodo className="w-4 h-4" />{tr("نص متعدد الأسطر")}</button>
             </>, "annotations"),
             rbGroup(tr("مؤشرات"), <>
-              <button key="leader" onClick={() => pickTool("leader")} className={rbBtn(toolMode === "leader")} aria-pressed={toolMode === "leader"}><Activity className="w-5 h-5" />{tr("قائد")}</button>
+              <button key="leader" onClick={() => pickTool("leader")} className={rbBtn(toolMode === "leader")} aria-pressed={toolMode === "leader"}><Activity className="w-4 h-4" />{tr("قائد")}</button>
             </>, "callouts"),
             rbGroup(tr("النمط والسجل"), <>
               <div className="grid grid-cols-3 gap-1 px-1">
@@ -2346,20 +2346,20 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                     className={`h-[22px] w-[22px] rounded-full border-2 ${markupColor === c ? "border-teal-600 ring-2 ring-teal-300" : "border-border-subtle"}`} style={{ backgroundColor: c }} />
                 ))}
               </div>
-              <button disabled={!markups.length} onClick={() => saveMarkups(markups.slice(0, -1))} className={`${rbBtn(false)} disabled:opacity-40`}><Undo2 className="w-5 h-5" />{tr("تراجع")}</button>
-              <button disabled className={`${rbBtn(false)} disabled:opacity-40`}><Redo2 className="w-5 h-5" />{tr("إعادة")}</button>
+              <button disabled={!markups.length} onClick={() => saveMarkups(markups.slice(0, -1))} className={`${rbBtn(false)} disabled:opacity-40`}><Undo2 className="w-4 h-4" />{tr("تراجع")}</button>
+              <button className={`${rbBtn(false)}`}><Redo2 className="w-4 h-4" />{tr("إعادة")}</button>
               <button disabled={!markups.length} onClick={() => { if (window.confirm(tr("حذف كل التعليقات ({0}) من هذه اللوحة؟", [markups.length]))) saveMarkups([]); }} className={`${rbBtn(false)} disabled:opacity-40`}><X className="w-4 h-4" />{tr("حذف الكل")}</button>
             </>, "style-history"),
           ]}
           {ribbon === "export" && [
             rbGroup(tr("المخرجات"), <>
-              <button onClick={() => void exportSheet("png")} className={rbBtn(false)}><ImageDown className="w-5 h-5" />{tr("حفظ صورة")}</button>
-              <button onClick={() => void exportSheet("print")} className={rbBtn(false)}><Printer className="w-5 h-5" />{tr("طباعة")}</button>
-              <button onClick={() => void exportSheet("share")} className={rbBtn(false)}><Share2 className="w-5 h-5" />{tr("مشاركة")}</button>
-              <button onClick={() => sheet.dxfData && downloadDxf(sheet.dxfData, sheet.fileName || "drawing.dxf", dxfLayerState, drawnElements, sheet.measurementPins || [])} disabled={!sheet.dxfData} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-5 h-5" />{tr("تصدير DXF")}</button>
-              <button onClick={onExportSheetState} disabled={!onExportSheetState} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-5 h-5" />{tr("تصدير الحالة")}</button>
-              <button onClick={onImportSheetState} disabled={!onImportSheetState} className={`${rbBtn(false)} disabled:opacity-40`}><Upload className="w-5 h-5" />{tr("استيراد الحالة")}</button>
-              <button onClick={() => setShowExportQuantities(true)} className={rbBtn(false)}><FileText className="w-5 h-5" />{tr("تصدير الكميات من المخطط")}</button>
+              <button onClick={() => void exportSheet("png")} className={rbBtn(false)}><ImageDown className="w-4 h-4" />{tr("حفظ صورة")}</button>
+              <button onClick={() => void exportSheet("print")} className={rbBtn(false)}><Printer className="w-4 h-4" />{tr("طباعة")}</button>
+              <button onClick={() => void exportSheet("share")} className={rbBtn(false)}><Share2 className="w-4 h-4" />{tr("مشاركة")}</button>
+              <button onClick={() => sheet.dxfData && downloadDxf(sheet.dxfData, sheet.fileName || "drawing.dxf", dxfLayerState, drawnElements, sheet.measurementPins || [])} disabled={!sheet.dxfData} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-4 h-4" />{tr("تصدير DXF")}</button>
+              <button onClick={onExportSheetState} disabled={!onExportSheetState} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-4 h-4" />{tr("تصدير الحالة")}</button>
+              <button onClick={onImportSheetState} disabled={!onImportSheetState} className={`${rbBtn(false)} disabled:opacity-40`}><Upload className="w-4 h-4" />{tr("استيراد الحالة")}</button>
+              <button onClick={() => setShowExportQuantities(true)} className={rbBtn(false)}><FileText className="w-4 h-4" />{tr("تصدير الكميات من المخطط")}</button>
             </>, "deliverables"),
           ]}
         </div>
@@ -2791,7 +2791,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button
                 key={`${pin.id}-${i}`}
                 onClick={(e) => { e.stopPropagation(); setToolMode("select"); setActivePoints([]); setSelectedPinId(pin.id === selectedPinId ? null : pin.id); }}
-                className={`absolute z-20 grid place-items-center rounded-full text-white shadow-lg ring-2 pointer-events-auto ${pin.id === selectedPinId ? "ring-teal-300 w-7 h-7" : "ring-white/80 w-5 h-5"}`}
+                className={`absolute z-20 grid place-items-center rounded-full text-white shadow-lg ring-2 pointer-events-auto ${pin.id === selectedPinId ? "ring-teal-300 w-7 h-7" : "ring-white/80 w-4 h-4"}`}
                 style={{ left: q.x * STAGE_W, top: q.y * STAGE_H, transform: `translate(-50%, -50%) rotate(${-rot * 90}deg) scale(${1 / zoom})`, backgroundColor: pin.color || "#0d9488", minHeight: 0 }}
                 aria-label={td(pin.label)}
               >
@@ -2945,7 +2945,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-4">
                       <h3 className="text-lg font-bold text-text flex items-center gap-2">
-                        <FileText className="w-5 h-5 text-teal-600" />
+                        <FileText className="w-4 h-4 text-teal-600" />
                         <span>{tr("ملخص الكميات للتصدير")}</span>
                       </h3>
                       <button
@@ -3058,7 +3058,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                     className="mt-2.5 w-full rounded-xl border px-3 py-2.5 text-[15px]"
                     style={{ background: "var(--surface-elevated)", color: "var(--text-primary)", borderColor: "var(--border-subtle)" }} />
                   <div className="mt-2.5 grid grid-cols-[1fr_auto] gap-2">
-                    <button onClick={saveDraft} className="qto-cta h-12 rounded-xl text-[15px] flex items-center justify-center gap-2"><PlusCircle className="w-5 h-5" /> {tr("إضافة للجدول")}</button>
+                    <button onClick={saveDraft} className="qto-cta h-12 rounded-xl text-[15px] flex items-center justify-center gap-2"><PlusCircle className="w-4 h-4" /> {tr("إضافة للجدول")}</button>
                     <button onClick={() => setDraft(null)} className="h-12 rounded-xl border px-4 text-sm font-bold" style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}>{tr("رجوع")}</button>
                   </div>
                 </div>
@@ -3209,7 +3209,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                       )}
                       <p className="mt-1.5 text-[12px] leading-5" style={{ color: "var(--text-muted)" }}>{tr("ما عُدّ أو قيس ملوّن على اللوحة؛ راجعه قبل الإضافة. اضغط شيئاً آخر لتغيير الاختيار.")}</p>
                       <div className="mt-2.5 grid grid-cols-[1fr_auto] gap-2">
-                        <button onClick={addSmart} className="qto-cta h-11 rounded-xl text-sm flex items-center justify-center gap-2"><PlusCircle className="w-5 h-5" /> {tr("سمِّ البند وأضفه")}</button>
+                        <button onClick={addSmart} className="qto-cta h-11 rounded-xl text-sm flex items-center justify-center gap-2"><PlusCircle className="w-4 h-4" /> {tr("سمِّ البند وأضفه")}</button>
                         <button onClick={() => setSmart(null)} className="h-11 rounded-xl border px-4 text-sm font-bold" style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}>{tr("مسح")}</button>
                       </div>
                     </>
@@ -3261,7 +3261,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                   )}
                 </div>
                 <div className="flex shrink-0 items-center justify-end gap-2">
-                  {n > 0 && <button onClick={() => setActivePoints((p) => p.slice(0, -1))} aria-label={tr("تراجع")} className="grid h-11 w-11 place-items-center rounded-xl border" style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}><Undo2 className="w-5 h-5" /></button>}
+                  {n > 0 && <button onClick={() => setActivePoints((p) => p.slice(0, -1))} aria-label={tr("تراجع")} className="grid h-11 w-11 place-items-center rounded-xl border" style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}><Undo2 className="w-4 h-4" /></button>}
                   {!["point", "dimLinear", "mtext", "leader"].includes(toolMode) && <button disabled={n < minPoints} onClick={finishMeasure} className="qto-cta h-11 rounded-xl px-4 text-sm disabled:opacity-40">{tr("إنهاء")}</button>}
                 </div>
               </div>

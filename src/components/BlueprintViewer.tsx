@@ -126,7 +126,7 @@ interface BlueprintViewerProps {
   onSelectedEntityChange?: (entity: DrawingEntityProperties | null) => void;
 }
 
-type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader" | "info" | SmartMode;
+type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader" | "info" | "move" | "copy" | "offset" | SmartMode;
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point", "dimLinear", "dimAligned", "dimRadius", "dimDiameter", "dimArc", "mtext", "leader"];
@@ -272,6 +272,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [copyDy, setCopyDy] = useState("0");
   const [showOffsetDialog, setShowOffsetDialog] = useState(false);
   const [offsetDistance, setOffsetDistance] = useState("0");
+  const [pendingModify, setPendingModify] = useState<"move" | "copy" | "rotate" | "scale" | "mirror" | "erase" | "offset" | null>(null);
   const [showRotateDialog, setShowRotateDialog] = useState(false);
   const [rotateAngle, setRotateAngle] = useState("0");
   const [showScaleDialog, setShowScaleDialog] = useState(false);
@@ -1414,6 +1415,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       }
       if (found >= 0) {
         setSelectedDrawnIndex(found);
+        if (pendingModify === "move") { setPendingModify(null); setShowMoveDialog(true); return; }
+        if (pendingModify === "copy") { setPendingModify(null); setShowCopyDialog(true); return; }
+        if (pendingModify === "rotate") { setPendingModify(null); setShowRotateDialog(true); return; }
+        if (pendingModify === "scale") { setPendingModify(null); setShowScaleDialog(true); return; }
+        if (pendingModify === "mirror") { setPendingModify(null); pickTool("mirror"); setActivePoints([]); return; }
+        if (pendingModify === "erase") { setPendingModify(null); applyErase(); return; }
+        if (pendingModify === "offset") { setPendingModify(null); setShowOffsetDialog(true); return; }
         return;
       }
       setSelectedDrawnIndex(null);
@@ -1919,6 +1927,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (mode === "dimsettings") { setShowDimensionSettings(true); return; }
     setToolMode(mode); setActivePoints([]); setActiveBulges([]); setDraft(null); setSelectedPinId(null); setSmart(null); setSmartMsg(""); setPicked(null);
     setHover(null); setTextDraft(null); setPreviewPt(null); setZoomWindow(null); setWindowSelect(null);
+    if (mode !== "select") setPendingModify(null);
   };
 
   const executeCommand = (cmd: string) => {
@@ -2264,13 +2273,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={() => pickTool("drawPolyline")} className={rbBtn(toolMode === "drawPolyline")} aria-pressed={toolMode === "drawPolyline"}><Pencil className="w-5 h-5" />{tr("متعدد")}</button>
             </>, "draw"),
             rbGroup(tr("تعديل"), <>
-              <button onClick={() => setShowMoveDialog(true)} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><Move className="w-5 h-5" />{tr("تحريك")}</button>
-              <button onClick={() => setShowCopyDialog(true)} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><Copy className="w-5 h-5" />{tr("نسخ")}</button>
-              <button onClick={() => { setShowRotateDialog(true); }} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><RotateCw className="w-5 h-5" />{tr("تدوير")}</button>
-              <button onClick={() => { setShowScaleDialog(true); }} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><Square className="w-5 h-5" />{tr("تحجيم")}</button>
-              <button onClick={() => { pickTool("mirror"); setActivePoints([]); }} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><FlipVertical2 className="w-5 h-5" />{tr("مرآة")}</button>
-              <button onClick={applyErase} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><Trash2 className="w-5 h-5" />{tr("مسح")}</button>
-              <button onClick={() => setShowOffsetDialog(true)} disabled={selectedDrawnIndex === null} className={`${rbBtn(false)} disabled:opacity-40`}><RotateCw className="w-5 h-5" />{tr("الإزاحة الموازية")}</button>
+              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("move"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تحريكه")); } else { setShowMoveDialog(true); } }} className={`${rbBtn(toolMode === "move" || pendingModify === "move")} ${selectedDrawnIndex === null && pendingModify !== "move" ? "opacity-70" : ""}`} aria-pressed={toolMode === "move" || pendingModify === "move" ? true : undefined}><Move className="w-5 h-5" />{tr("تحريك")}</button>
+              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("copy"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد نسخه")); } else { setShowCopyDialog(true); } }} className={`${rbBtn(toolMode === "copy" || pendingModify === "copy")} ${selectedDrawnIndex === null && pendingModify !== "copy" ? "opacity-70" : ""}`} aria-pressed={toolMode === "copy" || pendingModify === "copy" ? true : undefined}><Copy className="w-5 h-5" />{tr("نسخ")}</button>
+              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("rotate"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تدويره")); } else { setShowRotateDialog(true); } }} className={`${rbBtn(toolMode === "rotate" || pendingModify === "rotate")} ${selectedDrawnIndex === null && pendingModify !== "rotate" ? "opacity-70" : ""}`} aria-pressed={toolMode === "rotate" || pendingModify === "rotate" ? true : undefined}><RotateCw className="w-5 h-5" />{tr("تدوير")}</button>
+              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("scale"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تغيير حجمه")); } else { setShowScaleDialog(true); } }} className={`${rbBtn(toolMode === "scale" || pendingModify === "scale")} ${selectedDrawnIndex === null && pendingModify !== "scale" ? "opacity-70" : ""}`} aria-pressed={toolMode === "scale" || pendingModify === "scale" ? true : undefined}><Square className="w-5 h-5" />{tr("تحجيم")}</button>
+              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("mirror"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد عكسه")); } else { pickTool("mirror"); setActivePoints([]); } }} className={`${rbBtn(toolMode === "mirror" || pendingModify === "mirror")} ${selectedDrawnIndex === null && pendingModify !== "mirror" ? "opacity-70" : ""}`} aria-pressed={toolMode === "mirror" || pendingModify === "mirror" ? true : undefined}><FlipVertical2 className="w-5 h-5" />{tr("مرآة")}</button>
+              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("erase"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد حذفه")); } else { applyErase(); } }} className={`${rbBtn(toolMode === "erase" || pendingModify === "erase")} ${selectedDrawnIndex === null && pendingModify !== "erase" ? "opacity-70" : ""}`} aria-pressed={toolMode === "erase" || pendingModify === "erase" ? true : undefined}><Trash2 className="w-5 h-5" />{tr("مسح")}</button>
+              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("offset"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد إزاحته موازياً")); } else { setShowOffsetDialog(true); } }} className={`${rbBtn(toolMode === "offset" || pendingModify === "offset")} ${selectedDrawnIndex === null && pendingModify !== "offset" ? "opacity-70" : ""}`} aria-pressed={toolMode === "offset" || pendingModify === "offset" ? true : undefined}><RotateCw className="w-5 h-5" />{tr("الإزاحة الموازية")}</button>
             </>, "modify"),
             rbGroup(tr("العرض"), <>
               {sheet.dxfLayers && sheet.dxfLayers.length > 0 && (

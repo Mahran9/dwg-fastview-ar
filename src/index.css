@@ -752,7 +752,7 @@ canvas, svg {
 .rib-toolbar {
   scrollbar-width: thin;
   scrollbar-color: var(--border-subtle) transparent;
-  scroll-padding: 0 1rem;
+  scroll-padding: 0 1.5rem;
 }
 .rib-toolbar::-webkit-scrollbar {
   height: 6px;

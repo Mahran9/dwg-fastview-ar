@@ -5,22 +5,17 @@ import { loadUnifiedContext } from "../claude_merged/unifiedPlatform";
 interface CadRibbonBarProps {
   fileName?: string | null;
   onSelectMode?: (mode: string) => void;
-  onOpenDrawerTab?: (tab: "takeoff" | "steel" | "pricing" | "agent") => void;
 }
 
 const RIBBON_TOOLS = [
-  { id: "Scale", label: "مقياس Scale", techKey: "sheetScale" },
-  { id: "Pan", label: "تحريك Pan" },
-  { id: "LayerManager", label: "طبقات Layers", techKey: "dxfParser" },
-  { id: "Distance", label: "مسافة Distance", techKey: "parallelLines" },
-  { id: "Area", label: "مساحة Area", techKey: "smartTakeoff" },
-  { id: "Coordinate", label: "إحداثيات Coord", techKey: "snap" },
-  { id: "Angle", label: "زاوية Angle", techKey: "dxfGeometry" },
-  { id: "Entity", label: "عنصر Entity", techKey: "labelledMembers" },
-  { id: "GraphicalStats", label: "حصر الكميات", techKey: "smartTakeoff", tab: "takeoff" as const },
-  { id: "SteelCalc", label: "أوزان الحديد", tab: "steel" as const },
-  { id: "PricingBOQ", label: "التسعير", tab: "pricing" as const },
-  { id: "AIHub", label: "الوكيل الذكي", tab: "agent" as const }
+  { id: "Scale", label: "Scale", techKey: "sheetScale" },
+  { id: "Pan", label: "Pan" },
+  { id: "LayerManager", label: "Layers", techKey: "dxfParser" },
+  { id: "Distance", label: "Distance", techKey: "parallelLines" },
+  { id: "Area", label: "Area", techKey: "smartTakeoff" },
+  { id: "Coordinate", label: "Coord", techKey: "snap" },
+  { id: "Angle", label: "Angle", techKey: "dxfGeometry" },
+  { id: "Entity", label: "Entity", techKey: "labelledMembers" },
 ];
 
 export function CadRibbonBar({ fileName, onSelectMode, onOpenDrawerTab }: CadRibbonBarProps) {

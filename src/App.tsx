@@ -19,10 +19,9 @@ import { BlueprintViewer } from "./components/BlueprintViewer";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { toggleTheme, effectiveTheme, initTheme } from "./theme";
 import { t as tr, td, getLang, setLang, dir, applyLang, dateLocale, LANGUAGE_CHANGE_EVENT } from "./i18n";
-import type { BlueprintSheet, DisciplineType, DrawingEntityProperties, MeasurementPin, SheetMarkup, TakeoffItem } from "./types";
+import type { BlueprintSheet, DisciplineType, DrawingEntityProperties, MeasurementPin, SheetMarkup } from "./types";
 import { parseDxfContent } from "./utils/dxfParser";
 import { decodeDxfBuffer, explainUnreadableDxf } from "./claude_merged/utils/dxfDecode";
-import { measurementPinToTakeoffItem } from "./utils/measurementToTakeoff";
 import { LayersPanel } from "./components/sidebar/LayersPanel";
 import { MeasurePanel } from "./components/sidebar/MeasurePanel";
 import { NotesPanel } from "./components/sidebar/NotesPanel";
@@ -256,13 +255,6 @@ export default function App() {
   const [activeNav, setActiveNav] = useState<NavSection>("home");
   const [recentFiles, setRecentFiles] = useState<BlueprintSheet[]>([]);
   const [activeSidebar, setActiveSidebar] = useState<SidebarPanel>(null);
-  const [takeoffItems, setTakeoffItems] = useState<TakeoffItem[]>(() => {
-    try {
-      const stored = localStorage.getItem("qto-takeoff-items");
-      const parsed = stored ? JSON.parse(stored) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch { return []; }
-  });
   const [selectedEntity, setSelectedEntity] = useState<DrawingEntityProperties | null>(null);
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
   const [layerStatesBySheet, setLayerStatesBySheet] = useState<Record<string, Record<string, boolean>>>({});
@@ -334,10 +326,6 @@ export default function App() {
     window.addEventListener(LANGUAGE_CHANGE_EVENT, updateTitle);
     return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, updateTitle);
   }, []);
-
-  useEffect(() => {
-    try { localStorage.setItem("qto-takeoff-items", JSON.stringify(takeoffItems)); } catch { /* private mode / quota */ }
-  }, [takeoffItems]);
 
   useEffect(() => {
     for (const sheet of sheets) {
@@ -499,51 +487,6 @@ export default function App() {
         : (s.measurementPins || []).filter(p => p.id !== pinId),
     } : s));
     if (pinId === "__all__" || pinId === selectedPinId) setSelectedPinId(null);
-  };
-
-  const handleConvertPinToItem = (pin: MeasurementPin) => {
-    if (pin.type === "point") return;
-    const existing = takeoffItems.find((item) => item.sourceDetails?.measurementPinId === pin.id);
-    if (existing) {
-      setSheets((previous) => previous.map((sheet) => sheet.id === pin.sheetId ? {
-        ...sheet,
-        measurementPins: sheet.measurementPins.map((savedPin) => savedPin.id === pin.id ? { ...savedPin, linkedItemId: existing.id } : savedPin),
-      } : sheet));
-      showToast(tr("هذا القياس مرتبط مسبقاً ببند الحصر."), "info");
-      return;
-    }
-    const sourceSheet = sheets.find((sheet) => sheet.id === pin.sheetId);
-    const item = measurementPinToTakeoffItem(pin, sourceSheet);
-    setTakeoffItems((previous) => previous.some((saved) => saved.id === item.id) ? previous : [...previous, item]);
-    setSheets((previous) => previous.map((sheet) => sheet.id === pin.sheetId ? {
-      ...sheet,
-      measurementPins: sheet.measurementPins.map((savedPin) => savedPin.id === pin.id ? { ...savedPin, linkedItemId: item.id } : savedPin),
-    } : sheet));
-    showToast(tr("تم ربط القياس ببند حصر يحتاج إلى مراجعة وتسعير: {0}", [td(pin.label)]), "success");
-  };
-
-
-
-  const handleRemoveTakeoffItem = (id: string) => {
-    setTakeoffItems((previous) => previous.filter((item) => item.id !== id));
-  };
-
-  const handleAddTakeoffItems = (items: TakeoffItem[]) => {
-    const sourceKeys = new Set(takeoffItems.map((item) => item.sourceDetails?.sourceKey).filter(Boolean));
-    const itemIds = new Set(takeoffItems.map((item) => item.id));
-    const newItems = items.filter((item) => {
-      const sourceKey = item.sourceDetails?.sourceKey;
-      if (itemIds.has(item.id) || (sourceKey && sourceKeys.has(sourceKey))) return false;
-      itemIds.add(item.id);
-      if (sourceKey) sourceKeys.add(sourceKey);
-      return true;
-    });
-    if (!newItems.length) {
-      showToast(tr("هذه المسودات موجودة مسبقاً في جدول الحصر."), "info");
-      return;
-    }
-    setTakeoffItems((previous) => [...previous, ...newItems]);
-    showToast(tr("أُضيفت {0} مسودة حصر من هندسة DXF؛ راجعها قبل التسعير.", [newItems.length]), "success");
   };
 
   const handleLayerStateChange = (next: Record<string, boolean>) => {
@@ -985,7 +928,7 @@ export default function App() {
                   <div className="welcome-icon"><LayoutDashboard className="w-10 h-10" /></div>
                   <h2 className="welcome-title">{getLang() === "ar" ? "مرحباً بك في مُصمّم المخططات" : "Welcome to CAD Studio"}</h2>
                   <p className="welcome-subtitle">
-                    {tr("عارض مخططات هندسية يدعم PDF وDXF وDWG والصور، مع أدوات قياس وحصر ومراجعة بيانات الكميات.")}
+                    {tr("عارض مخططات هندسية يدعم PDF وDXF وDWG والصور، مع أدوات قياس وتحرير ورسم.")}
                   </p>
                 </div>
 
@@ -1081,14 +1024,12 @@ export default function App() {
                   onBack={handleViewerBack}
                   onAddMeasurementPin={handleAddMeasurementPin}
                   onRemoveMeasurementPin={handleRemoveMeasurementPin}
-                  onConvertPinToItem={handleConvertPinToItem}
                   onCalibrateSheet={handleCalibrateSheet}
                   onSaveMarkups={handleSaveMarkups}
                   onPdfPageChange={handlePdfPageChange}
                   onExportSheetState={handleExportSheetState}
                   onImportSheetState={() => sheetStateInputRef.current?.click()}
                   onNote={showToast}
-                  takeoffItems={takeoffItems}
                   layerState={{}}
                   onLayerStateChange={handleLayerStateChange}
                   frozenLayerState={{}}
@@ -1096,8 +1037,6 @@ export default function App() {
                   selectedPinId={selectedPinId}
                   onSelectedPinChange={setSelectedPinId}
                   onSelectedEntityChange={setSelectedEntity}
-                  onAddTakeoffItems={handleAddTakeoffItems}
-                  onRemoveTakeoffItem={handleRemoveTakeoffItem}
                 />
               </div>
             )}
@@ -1111,16 +1050,12 @@ export default function App() {
                   onBack={handleViewerBack}
                   onAddMeasurementPin={handleAddMeasurementPin}
                   onRemoveMeasurementPin={handleRemoveMeasurementPin}
-                   onConvertPinToItem={handleConvertPinToItem}
-                   onAddTakeoffItems={handleAddTakeoffItems}
-                   onRemoveTakeoffItem={handleRemoveTakeoffItem}
                   onCalibrateSheet={handleCalibrateSheet}
                   onSaveMarkups={handleSaveMarkups}
                   onPdfPageChange={handlePdfPageChange}
                   onExportSheetState={handleExportSheetState}
                   onImportSheetState={() => sheetStateInputRef.current?.click()}
                   onNote={showToast}
-                  takeoffItems={takeoffItems}
                   layerState={activeLayerState}
                   onLayerStateChange={handleLayerStateChange}
                   frozenLayerState={activeFrozenLayerState}

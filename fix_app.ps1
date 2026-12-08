@@ -1,0 +1,4 @@
+$content = Get-Content 'C:\Users\mhraa\myagent\projects\dwg-fastview-ar\src\App.tsx' -Raw
+$content = $content -replace '(?s)const handleConvertPinToItem = \(pin: MeasurementPin\) => \{.*?const handleLayerStateChange = \(next: Record<string, boolean>\) => \{', 'const handleLayerStateChange = (next: Record<string, boolean>) => {'
+$content = $content -replace '(?s)const handleRemoveTakeoffItem = \(id: string\) => \{.*?const handleAddTakeoffItems = \(items: TakeoffItem\[\]\) => \{.*?\}\s+\n\s+const handleLayerStateChange', 'const handleLayerStateChange'
+Set-Content 'C:\Users\mhraa\myagent\projects\dwg-fastview-ar\src\App.tsx' $content

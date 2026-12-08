@@ -1,22 +1,17 @@
 import React from "react";
-import { House, Layers, ListChecks, Receipt, Sun, Moon, BookOpen, Settings, DraftingCompass } from "lucide-react";
+import { House, Layers, DraftingCompass, Sun, Moon, Settings } from "lucide-react";
 import { toggleTheme, effectiveTheme } from "../theme";
 import { t as tr, getLang, setLang } from "../i18n";
 
 declare const __APP_BUILD__: string;
 export const APP_BUILD = typeof __APP_BUILD__ === "string" ? __APP_BUILD__ : "dev";
 
-/** «الرئيسية» is the list of projects ("projects"); opening one shows its folder ("home") inside «الرئيسية».
- *  sheets, items, contract and phases are screens of the open project, reached from its folder on «الرئيسية».
- *  The menu's «المخططات» (drawings) and «الكميات» (tables) are the libraries of every project. */
-export type Tab = "projects" | "home" | "drawings" | "sheets" | "viewer" | "tables" | "items" | "price" | "contract" | "phases";
+export type Tab = "home" | "drawings" | "viewer";
 
 const TABS: { id: Tab; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "home", label: tr("الرئيسية"), Icon: House },
   { id: "drawings", label: tr("المخططات"), Icon: Layers },
   { id: "viewer", label: tr("العارض"), Icon: DraftingCompass },
-  { id: "tables", label: tr("الكميات"), Icon: ListChecks },
-  { id: "price", label: tr("التسعير"), Icon: Receipt },
 ];
 
 interface NavProps {
@@ -43,19 +38,16 @@ export const BottomNav: React.FC<NavProps> = ({ tab, onTab, counts }) => (
 );
 
 interface SideProps extends NavProps {
-  projectName: string;
-  onPriceBook: () => void;
-  onSettings: () => void;
 }
 
 /** Tablet / desktop: a fixed rail on the right with the project switcher and the same four destinations. */
-export const SideNav: React.FC<SideProps> = ({ tab, onTab, counts, onPriceBook, onSettings }) => (
+export const SideNav: React.FC<SideProps> = ({ tab, onTab, counts }) => (
   <aside className="hidden md:flex fixed inset-y-0 start-0 w-64 flex-col bg-white border-e border-slate-200 p-4 gap-5 z-30 print:hidden">
     <div className="flex items-center gap-2.5 px-1 pt-1">
       <img src="/icon.svg" alt="" width={36} height={36} className="w-9 h-9 rounded-xl" />
       <div className="leading-tight">
-        <div className="font-extrabold text-slate-900">{tr("حصر الكميات")}</div>
-        <div className="text-[11px] text-slate-500 font-semibold">{tr("للمقاولين والمقدّرين")}</div>
+        <div className="font-extrabold text-slate-900">{getLang() === "ar" ? "مُصمّم المخططات" : "CAD Studio"}</div>
+        <div className="text-[11px] text-slate-500 font-semibold">{tr("عارض المخططات الهندسية")}</div>
       </div>
     </div>
     <nav className="flex flex-col gap-1" aria-label={tr("التنقل")}>
@@ -73,10 +65,6 @@ export const SideNav: React.FC<SideProps> = ({ tab, onTab, counts, onPriceBook, 
         </React.Fragment>
       ))}
     </nav>
-    <div className="flex flex-col gap-1 border-t border-slate-200 pt-3">
-      <button onClick={onPriceBook} className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-100"><BookOpen className="w-5 h-5" /><span className="flex-1 text-start">{tr("قائمة الأسعار")}</span></button>
-      <button onClick={onSettings} className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-100"><Settings className="w-5 h-5" /><span className="flex-1 text-start">{tr("الإعدادات")}</span></button>
-    </div>
     <div className="mt-auto flex items-center justify-between px-1">
       <div className="flex items-center gap-2"><ThemeToggle /><LangToggle /></div>
       <span className="text-[10px] font-mono text-slate-400" dir="ltr">{APP_BUILD}</span>

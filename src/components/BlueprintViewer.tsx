@@ -67,8 +67,6 @@ import {
   MeasurementPin,
   SheetCalibration,
   VisualSearchToken,
-  TakeoffItem,
-  ReviewStatus,
   SheetMarkup,
   MarkupKind,
   DrawingEntityProperties,
@@ -79,7 +77,7 @@ import { downloadDxf } from "../utils/dxfExport";
 import { ptToMetres, stagePxPerPt } from "../utils/pdfPlan";
 import { pdfScaleDenominator, staleScale } from "../utils/sheetScale";
 import { loadGeometry, pageGeometryKey, PageGeometry } from "../utils/sheetGeometry";
-import { closedShapeAt, markHits, similarLines, similarSymbols, textMatches } from "../utils/smartTakeoff";
+import { closedShapeAt, similarLines, similarSymbols, textMatches } from "../utils/smartTakeoff";
 import { buildDxfToolData, sameBlockInserts, pickPrim } from "../utils/dxfGeometry";
 import { buildSnapIndex, snapAt } from "../utils/snap";
 import { MARKUP_COLOURS, markupPath, markupAt, thinStroke } from "../utils/markups";
@@ -95,12 +93,8 @@ import { NumInput } from "./NumInput";
 import {
   CadEntity,
   CadPoint,
-  CadBoqPayload,
-  calcEntityLength,
-  calcEntityArea,
   applyModifyToEntity,
   buildDxfFromEntities,
-  fmtNum,
   getPagesLayoutConfig,
   PageDisplayMode,
 } from "../utils/cadEngine";
@@ -174,21 +168,6 @@ function toDrawnElement(ent: CadEntity, color: string, text?: string): DrawnElem
   };
 }
 
-function cadBoqFor(ent: CadEntity): CadBoqPayload | null {
-  switch (ent.type) {
-    case "line":
-    case "polyline":
-    case "arc":
-      return { id: ent.id, name: ent.type, unit: "m", quantity: calcEntityLength(ent), sourceEntityId: ent.id };
-    case "rectangle":
-    case "circle":
-    case "ellipse":
-      return { id: ent.id, name: ent.type, unit: "m2", quantity: calcEntityArea(ent), sourceEntityId: ent.id };
-    default:
-      return null;
-  }
-}
-
 interface BlueprintViewerProps {
   sheet: BlueprintSheet;
   sheets?: BlueprintSheet[];
@@ -196,25 +175,18 @@ interface BlueprintViewerProps {
   onNote?: (note: string) => void;
   onAddMeasurementPin: (pin: MeasurementPin) => void;
   onRemoveMeasurementPin: (pinId: string) => void;
-  onConvertPinToItem: (pin: MeasurementPin) => void;
-  onAddTakeoffItems?: (items: TakeoffItem[]) => void;
-  onRemoveTakeoffItem?: (id: string) => void;
   onCalibrateSheet: (calibration: SheetCalibration, pageNumber?: number) => void;
   onOpenVisualSearch?: () => void;
   onOpenExtractionModal?: () => void;
   highlightedTokens?: VisualSearchToken[];
   highlightLabel?: string;
   onClearHighlights?: () => void;
-  focusedItem?: TakeoffItem | null;
-  onCloseFocusedItem?: () => void;
-  onUpdateFocusedItemStatus?: (item: TakeoffItem, status: ReviewStatus, reason?: string) => void;
   /** Saves the sheet's markups (clouds, arrows, notes…) drawn in the viewer. */
   onSaveMarkups?: (markups: SheetMarkup[], pageNumber?: number) => void;
   onPdfPageChange?: (pageNumber: number) => Promise<void | boolean>;
   onExportSheetState?: () => void;
   onImportSheetState?: () => void;
   onBack?: () => void;
-  takeoffItems?: TakeoffItem[];
   layerState?: Record<string, boolean>;
   onLayerStateChange?: (state: Record<string, boolean>) => void;
   frozenLayerState?: Record<string, boolean>;
@@ -315,22 +287,15 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   onNote,
   onAddMeasurementPin,
   onRemoveMeasurementPin,
-  onConvertPinToItem,
-
-  onAddTakeoffItems,
-  onRemoveTakeoffItem,
   onCalibrateSheet,
   highlightedTokens = [],
   highlightLabel = "",
   onClearHighlights,
-  focusedItem = null,
-  onCloseFocusedItem,
   onSaveMarkups,
   onPdfPageChange,
   onExportSheetState,
   onImportSheetState,
   onBack,
-  takeoffItems = [],
   layerState,
   onLayerStateChange,
   frozenLayerState = {},
@@ -385,73 +350,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [dimUnit, setDimUnit] = useState("m");
   const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle" | "radius"; value: number; unit: string; points: { x: number; y: number }[]; bulges?: number[] } | null>(null);
   const [dimText, setDimText] = useState("");
-  const syncDrawnToBOQ = (el: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string }, action: "add" | "remove") => {
-    if (!onAddTakeoffItems && !onRemoveTakeoffItem) return;
-    const id = `drawn-${el.type}-${el.points.map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`).join("-")}`;
-    if (action === "add") {
-      let quantity = 0;
-      let unit = "m";
-      let dimensionType: "linear" | "area" = "linear";
-      const cad = toCadEntity(el);
-      const payload: CadBoqPayload | null = cadBoqFor(cad);
-      if (el.type === "line" || el.type === "polyline") {
-        quantity = calcEntityLength(cad) * 100;
-        unit = "m";
-        dimensionType = "linear";
-      } else if (el.type === "rect") {
-        quantity = calcEntityArea(cad) * 10000;
-        unit = "m²";
-        dimensionType = "area";
-      } else if (el.type === "circle") {
-        quantity = calcEntityArea(cad) * 10000;
-        unit = "m²";
-        dimensionType = "area";
-      } else if (el.type === "arc") {
-        quantity = calcEntityLength(cad) * 100;
-        unit = "m";
-        dimensionType = "linear";
-      } else if (el.type === "ellipse") {
-        quantity = calcEntityArea(cad) * 10000;
-        unit = "m²";
-        dimensionType = "area";
-      } else if (el.type === "dimLinear" || el.type === "dimAligned" || el.type === "dimRadius" || el.type === "dimDiameter" || el.type === "dimArc") {
-        // Dimension tools: extract value from text
-        const textVal = parseFloat(el.text?.replace(/[^\d.]/g, "") || "0");
-        quantity = textVal;
-        unit = nativeUnitLabel("length");
-        dimensionType = "linear";
-      }
-      const boqLabel = payload ? `${payload.name} ${fmtNum(payload.quantity)} ${payload.unit === "m" ? "م" : "م²"}` : "";
-      const item: TakeoffItem = {
-        id,
-        sheetId: sheet.id,
-        sheetCode: sheet.code,
-        sheetTitle: sheet.title,
-        itemCode: `DRAWN-${el.type.toUpperCase()}`,
-        description: `Drawn ${el.type}${boqLabel ? " — " + boqLabel : ""}`,
-        category: tr("أعمال عامة"),
-        dimensionType,
-        location: sheet.title,
-        count: 1,
-        quantity,
-        unit,
-        unitPrice: 0,
-        totalPrice: 0,
-        reviewStatus: "draft",
-        extractionSource: "manual_input",
-        sourceDetails: { entityType: `DRAWN_${el.type.toUpperCase()}`, sourceKey: id },
-      };
-      onAddTakeoffItems?.([item]);
-    } else if (action === "remove") {
-      onRemoveTakeoffItem?.(id);
-    }
-  };
   const historyRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string } }[]>([]);
   const redoRef = useRef<{ type: "add" | "remove"; element: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string } }[]>([]);
   const [draftName, setDraftName] = useState("");
   const [draftCat, setDraftCat] = useState("");
   const [localSelectedPinId, setLocalSelectedPinId] = useState<string | null>(null);
-  const [boqWarnEl, setBoqWarnEl] = useState<{ type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string; action: "delete" | "modify" } | null>(null);
   const selectedPinId = selectedPinIdProp === undefined ? localSelectedPinId : selectedPinIdProp;
   const setSelectedPinId = (id: string | null) => {
     if (selectedPinIdProp === undefined) setLocalSelectedPinId(id);
@@ -598,14 +501,14 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const agentContext: AgentContext = useMemo(() => ({
     sheet,
     measurementPins: visiblePins.filter((pin) => pin.type !== "point"),
-    takeoffItems,
+    takeoffItems: [],
     calibration: activeCalibration,
     visualTokens: sheet.visualTokens || [],
     markups,
     layers: sheet.dxfLayers?.map((l) => l.name) || [],
     activeTool: toolMode,
     selectedEntity: picked,
-  }), [sheet, takeoffItems, markups, toolMode, picked]);
+  }), [sheet, markups, toolMode, picked]);
 
   const agentSystem = useMemo(() => createAgentSystem(agentContext), [agentContext]);
   const coordinator = agentSystem.coordinator as CoordinatorAgent;
@@ -672,25 +575,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       }
     }
   }, []);
-
-  const getDrawnElementSourceKey = (el: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[] }) => `drawn-${el.type}-${el.points.map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`).join("-")}`;
-  const isDrawnElementLinkedToBOQ = (el: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[] }) => {
-    const key = getDrawnElementSourceKey(el);
-    return takeoffItems?.some((item) => item.sourceDetails?.sourceKey === key) ?? false;
-  };
-  const confirmLinkedElementAction = (el: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string }, action: "delete" | "modify", proceed: () => void) => {
-    if (isDrawnElementLinkedToBOQ(el)) {
-      if (action === "delete") {
-        setBoqWarnEl({ ...el, action });
-        return;
-      }
-      onNote?.(tr("هذا العنصر مرتبط ببند كميات في جدول الحصر. التعديل سيحدث البند المرتبط."));
-      proceed();
-      return;
-    }
-    proceed();
-  };
-
 
   // Stage pixel -> metres. A person's own calibration wins; otherwise the scale the PDF reader verified from the drawing's
   // own dimension numbers is used (stage = page fitted into 1000x700, so one stage pixel is a fixed number of PDF points).
@@ -763,13 +647,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       const w = Math.max(1, Math.round(size.w * dpr)), h = Math.max(1, Math.round(size.h * dpr));
       if (c.width !== w) c.width = w;
       if (c.height !== h) c.height = h;
-      renderDxfToCanvas(c, sheet.dxfRawSummary as ParsedDxfResult, renderDxfLayerState, focusedItem?.sourceDetails?.layer, {
+      renderDxfToCanvas(c, sheet.dxfRawSummary as ParsedDxfResult, renderDxfLayerState, undefined, {
         dark: cadDark,
         view: { stageW: STAGE_W, stageH: STAGE_H, zoom, panX: pan.x, panY: pan.y, stageOx, stageOy, dpr, rot },
       });
     });
     return () => cancelAnimationFrame(id);
-  }, [sheet, dxfView, renderDxfLayerState, focusedItem, zoom, pan, size, cadDark, stageOx, stageOy, rot]);
+  }, [sheet, dxfView, renderDxfLayerState, zoom, pan, size, cadDark, stageOx, stageOy, rot]);
 
   const setAllLayers = (on: boolean) => {
     updateDxfLayerState(Object.fromEntries((sheet.dxfLayers || []).map((l) => [l.name, on])));
@@ -1311,7 +1195,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       category: draftCat || undefined,
     };
     onAddMeasurementPin(pin);
-    onConvertPinToItem(pin);
     setDraft(null);
     setActivePoints([]);
     setActiveBulges([]);
@@ -1550,7 +1433,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         setDrawnElements((prev) => [...prev, newEl]);
         historyRef.current.push({ type: "add", element: newEl });
         redoRef.current = [];
-        syncDrawnToBOQ(newEl, "add");
         setActivePoints([]);
       }
       setPreviewPt(null);
@@ -1569,7 +1451,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         setDrawnElements((prev) => [...prev, newEl]);
         historyRef.current.push({ type: "add", element: newEl });
         redoRef.current = [];
-        syncDrawnToBOQ(newEl, "add");
         setActivePoints([]);
       }
       setPreviewPt(null);
@@ -1683,7 +1564,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       setDrawnElements((prev) => [...prev, newEl]);
       historyRef.current.push({ type: "add", element: newEl });
       redoRef.current = [];
-      syncDrawnToBOQ(newEl, "add");
       setActivePoints([]);
       setDimText("");
       setPreviewPt(null);
@@ -1696,7 +1576,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       setDrawnElements((prev) => [...prev, newEl]);
       historyRef.current.push({ type: "add", element: newEl });
       redoRef.current = [];
-      syncDrawnToBOQ(newEl, "add");
       setDimText("");
       setPreviewPt(null);
       return;
@@ -1714,7 +1593,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       setDrawnElements((prev) => [...prev, newEl]);
       historyRef.current.push({ type: "add", element: newEl });
       redoRef.current = [];
-      syncDrawnToBOQ(newEl, "add");
       setActivePoints([]);
       setDimText("");
       setPreviewPt(null);
@@ -1737,7 +1615,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       setDrawnElements((prev) => [...prev, newEl]);
       historyRef.current.push({ type: "add", element: newEl });
       redoRef.current = [];
-      syncDrawnToBOQ(newEl, "add");
       setActivePoints([]);
       setDimText("");
       setPreviewPt(null);
@@ -1761,7 +1638,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       setDrawnElements((prev) => [...prev, newEl]);
       historyRef.current.push({ type: "add", element: newEl });
       redoRef.current = [];
-      syncDrawnToBOQ(newEl, "add");
       setActivePoints([]);
       setDimText("");
       setPreviewPt(null);
@@ -1789,7 +1665,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       setDrawnElements((prev) => [...prev, newEl]);
       historyRef.current.push({ type: "add", element: newEl });
       redoRef.current = [];
-      syncDrawnToBOQ(newEl, "add");
       setActivePoints([]);
       setDimText("");
       setPreviewPt(null);
@@ -1812,7 +1687,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       setDrawnElements((prev) => [...prev, newEl]);
       historyRef.current.push({ type: "add", element: newEl });
       redoRef.current = [];
-      syncDrawnToBOQ(newEl, "add");
       setActivePoints([]);
       setDimText("");
       setPreviewPt(null);
@@ -1904,7 +1778,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (last.type === "add") {
       setDrawnElements((prev) => prev.filter((_, i) => i !== prev.length - 1));
       redoRef.current.push(last);
-      syncDrawnToBOQ(last.element, "remove");
     }
   };
 
@@ -1915,8 +1788,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? moved : e)));
     historyRef.current.push({ type: "add", element: moved });
     redoRef.current = [];
-    syncDrawnToBOQ(el, "remove");
-    syncDrawnToBOQ(moved, "add");
   };
 
   const applyCopy = () => {
@@ -1924,32 +1795,26 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const dy = parseFloat(copyDy) || 0;
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
-    confirmLinkedElementAction(el, "modify", () => {
-      const copy = toDrawnElement(applyModifyToEntity(toCadEntity(el), "copy", { dx, dy })[1], el.color, el.text);
-      setDrawnElements((prev) => [...prev, copy]);
-      const newIndex = drawnElements.length;
-      setSelectedDrawnIndex(newIndex);
-      historyRef.current.push({ type: "add", element: copy });
-      redoRef.current = [];
-      syncDrawnToBOQ(copy, "add");
-      setShowCopyDialog(false);
-      setCopyDx("0");
-      setCopyDy("0");
-    });
+    const copy = toDrawnElement(applyModifyToEntity(toCadEntity(el), "copy", { dx, dy })[1], el.color, el.text);
+    setDrawnElements((prev) => [...prev, copy]);
+    const newIndex = drawnElements.length;
+    setSelectedDrawnIndex(newIndex);
+    historyRef.current.push({ type: "add", element: copy });
+    redoRef.current = [];
+    setShowCopyDialog(false);
+    setCopyDx("0");
+    setCopyDy("0");
   };
 
   const applyOffset = (distance: number) => {
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
-    confirmLinkedElementAction(el, "modify", () => {
-      const offsetted = toDrawnElement(applyModifyToEntity(toCadEntity(el), "offset", { offsetDist: distance })[1], el.color, el.text);
-      setDrawnElements((prev) => [...prev, offsetted]);
-      historyRef.current.push({ type: "add", element: offsetted });
-      redoRef.current = [];
-      syncDrawnToBOQ(offsetted, "add");
-      setShowOffsetDialog(false);
-      setOffsetDistance("0");
-    });
+    const offsetted = toDrawnElement(applyModifyToEntity(toCadEntity(el), "offset", { offsetDist: distance })[1], el.color, el.text);
+    setDrawnElements((prev) => [...prev, offsetted]);
+    historyRef.current.push({ type: "add", element: offsetted });
+    redoRef.current = [];
+    setShowOffsetDialog(false);
+    setOffsetDistance("0");
   };
 
   const applyMove = () => {
@@ -1991,63 +1856,48 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const applyRotate = (angleDeg: number) => {
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
-    confirmLinkedElementAction(el, "modify", () => {
-      const c = centerOf(el);
-      const angle = (angleDeg * Math.PI) / 180;
-      const rotated = { ...el, points: el.points.map((p) => rotatePoint(p, c, angle)) };
-      setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? rotated : e)));
-      historyRef.current.push({ type: "add", element: rotated });
-      redoRef.current = [];
-      syncDrawnToBOQ(el, "remove");
-      syncDrawnToBOQ(rotated, "add");
-      setShowRotateDialog(false);
-      setRotateAngle("0");
-    });
+    const c = centerOf(el);
+    const angle = (angleDeg * Math.PI) / 180;
+    const rotated = { ...el, points: el.points.map((p) => rotatePoint(p, c, angle)) };
+    setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? rotated : e)));
+    historyRef.current.push({ type: "add", element: rotated });
+    redoRef.current = [];
+    setShowRotateDialog(false);
+    setRotateAngle("0");
   };
 
   const applyScale = (factor: number) => {
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
-    confirmLinkedElementAction(el, "modify", () => {
-      const c = centerOf(el);
-      const scaled = { ...el, points: el.points.map((p) => scalePoint(p, c, factor)) };
-      setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? scaled : e)));
-      historyRef.current.push({ type: "add", element: scaled });
-      redoRef.current = [];
-      syncDrawnToBOQ(el, "remove");
-      syncDrawnToBOQ(scaled, "add");
-      setShowScaleDialog(false);
-      setScaleFactor("1");
-    });
+    const c = centerOf(el);
+    const scaled = { ...el, points: el.points.map((p) => scalePoint(p, c, factor)) };
+    setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? scaled : e)));
+    historyRef.current.push({ type: "add", element: scaled });
+    redoRef.current = [];
+    setShowScaleDialog(false);
+    setScaleFactor("1");
   };
 
   const applyMirror = (p1: { x: number; y: number }, p2: { x: number; y: number }) => {
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
-    confirmLinkedElementAction(el, "modify", () => {
-      const mirrored = { ...el, points: el.points.map((p) => reflectPoint(p, p1, p2)) };
-      setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? mirrored : e)));
-      historyRef.current.push({ type: "add", element: mirrored });
-      redoRef.current = [];
-      syncDrawnToBOQ(el, "remove");
-      syncDrawnToBOQ(mirrored, "add");
-      setToolMode("select");
-      setActivePoints([]);
-    });
+    const mirrored = { ...el, points: el.points.map((p) => reflectPoint(p, p1, p2)) };
+    setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? mirrored : e)));
+    historyRef.current.push({ type: "add", element: mirrored });
+    redoRef.current = [];
+    setToolMode("select");
+    setActivePoints([]);
   };
 
   const applyErase = () => {
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
-    confirmLinkedElementAction(el, "delete", () => {
-      applyModifyToEntity(toCadEntity(el), "erase", {});
-      setDrawnElements((prev) => prev.filter((_, i) => i !== selectedDrawnIndex));
-      historyRef.current.push({ type: "add", element: el });
-      redoRef.current = [];
-      syncDrawnToBOQ(el, "remove");
-      setSelectedDrawnIndex(null);
-      setToolMode("select");
-    });
+    applyModifyToEntity(toCadEntity(el), "erase", {});
+    setDrawnElements((prev) => prev.filter((_, i) => i !== selectedDrawnIndex));
+    historyRef.current.push({ type: "add", element: el });
+    redoRef.current = [];
+    setSelectedDrawnIndex(null);
+    setToolMode("select");
   };
 
   const exportCadEntitiesDxf = () => {
@@ -2070,7 +1920,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (last.type === "add") {
       setDrawnElements((prev) => [...prev, last.element]);
       historyRef.current.push(last);
-      syncDrawnToBOQ(last.element, "add");
     }
   };
 
@@ -2155,7 +2004,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         setDrawnElements((prev) => [...prev, newEl]);
         historyRef.current.push({ type: "add", element: newEl });
         redoRef.current = [];
-        syncDrawnToBOQ(newEl, "add");
         setActivePoints([]);
         return;
       }
@@ -2168,10 +2016,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     }
     else if ((e.ctrlKey || e.metaKey) && k === "y") { stop(); redoDraw(); }
     else if ((e.ctrlKey || e.metaKey) && e.shiftKey && k === "z") { stop(); redoDraw(); }
-    else if (e.key === "Delete") {
-      if (selectedPinId) { stop(); onRemoveMeasurementPin(selectedPinId); setSelectedPinId(null); }
-      else if (selectedDrawnIndex !== null) { stop(); const el = drawnElements[selectedDrawnIndex]; syncDrawnToBOQ(el, "remove"); setDrawnElements((prev) => prev.filter((_, i) => i !== selectedDrawnIndex)); setSelectedDrawnIndex(null); }
-    }
+      else if (e.key === "Delete") {
+        if (selectedPinId) { stop(); onRemoveMeasurementPin(selectedPinId); setSelectedPinId(null); }
+        else if (selectedDrawnIndex !== null) { stop(); setDrawnElements((prev) => prev.filter((_, i) => i !== selectedDrawnIndex)); setSelectedDrawnIndex(null); }
+      }
   };
   useEffect(() => {
     const on = (e: KeyboardEvent) => keyRef.current(e);
@@ -2191,13 +2039,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   }, [searchQ, searchTokens]);
   // The item opened from the list: its written marks (C2, IPE220 …) light up on this sheet, so the engineer sees what was counted.
   const focusMarks = useMemo(() => {
-    if (!focusedItem || (focusedItem.sheetId && focusedItem.sheetId !== sheet.id)) return [];
-    const d = focusedItem.sourceDetails;
-    if (d?.marks?.length) return d.marks;
-    // Items read before the marks were kept: a steel section name on the layer is the label itself.
-    return d?.layer && /^(IPE|HEA|HEB|UPN|UB|UC|TUBE|SHS|RHS|ROD)\s?\d/i.test(d.layer) ? [d.layer] : [];
-  }, [focusedItem, sheet.id]);
-  const focusHits = useMemo(() => (focusMarks.length ? markHits(searchTokens, focusMarks).slice(0, 3000) : []), [focusMarks, searchTokens]);
+    return [];
+  }, []);
+  const focusHits = useMemo(() => [], []);
   const tokBox = (t: { x: number; y: number; w: number; h: number }) => ({ x: imgOx + t.x * imgW, y: imgOy + t.y * imgH, w: t.w * imgW, h: t.h * imgH });
   const goToHit = (i: number) => {
     if (!searchHits.length) return;
@@ -2339,15 +2183,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       {focusMarks.length > 0 && (
         <div className="border-b border-slate-300 px-4 py-1.5 flex items-center justify-between gap-2 text-xs text-slate-700 z-10">
           <span className="min-w-0 truncate">
-            {focusHits.length
-              ? tr("علامات البند «{0}» مميّزة على المخطط: {1}", [focusMarks.slice(0, 4).join("، "), focusHits.length])
-              : tr("لم أجد «{0}» مكتوبة في هذه اللوحة", [focusMarks.slice(0, 4).join("، ")])}
+            {tr("البحث عن علامات البند غير متاح في وضع الرسم")} 
           </span>
-          {onCloseFocusedItem && (
-            <button onClick={onCloseFocusedItem} className="flex shrink-0 items-center gap-1 px-2 py-0.5 rounded border border-slate-300 text-slate-700">
-              <X className="w-3 h-3" /><span>{tr("إخفاء")}</span>
-            </button>
-          )}
         </div>
       )}
 
@@ -3261,8 +3098,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                       <span className="font-mono text-lg font-extrabold" style={{ color: "var(--text-primary)" }}>{pin.calculatedValue} <span className="text-sm" style={{ color: "var(--text-muted)" }}>{td(pin.unit)}</span></span>
                     )}
                   </div>
-                  <div className="mt-2.5 grid grid-cols-3 gap-2">
-                    <button onClick={() => { onConvertPinToItem(pin); setSelectedPinId(null); }} className="qto-cta h-11 rounded-xl text-sm col-span-2">{tr("إضافة للجدول")}</button>
+                  <div className="mt-2.5 grid grid-cols-2 gap-2">
                     <button onClick={() => { onRemoveMeasurementPin(pin.id); setSelectedPinId(null); }} className="h-11 rounded-xl border text-sm font-bold" style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>{tr("حذف")}</button>
                   </div>
                 </div>
@@ -3664,18 +3500,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             <div className="flex gap-2 justify-end">
               <button onClick={() => setShowScaleDialog(false)} className="px-3 py-1 rounded border text-xs">{tr("إلغاء")}</button>
               <button onClick={() => applyScale(parseFloat(scaleFactor) || 1)} className="px-3 py-1 rounded bg-accent text-white text-xs">{tr("تطبيق")}</button>
-            </div>
-          </div>
-        </div>
-      )}
-      {boqWarnEl && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="bg-surface-panel rounded-xl p-5 shadow-2xl w-80 max-w-[90vw]" dir={dir()}>
-            <h3 className="text-sm font-bold mb-3 text-rose-700">{tr("تنبيه الربط بالكميات")}</h3>
-            <p className="text-sm text-text mb-4">{tr("هذا العنصر مرتبط ببند كميات في جدول الحصر. الحذف سيزيل البند المرتبط.")}</p>
-            <div className="flex gap-2 justify-end">
-              <button onClick={() => setBoqWarnEl(null)} className="px-3 py-1 rounded border text-xs">{tr("إلغاء")}</button>
-              <button onClick={() => { const el = boqWarnEl; setDrawnElements((prev) => prev.filter((_, i) => i !== selectedDrawnIndex)); historyRef.current.push({ type: "add", element: el }); redoRef.current = []; syncDrawnToBOQ(el, "remove"); setSelectedDrawnIndex(null); setToolMode("select"); setBoqWarnEl(null); }} className="px-3 py-1 rounded bg-rose-600 text-white text-xs">{tr("حذف على أي حال")}</button>
             </div>
           </div>
         </div>

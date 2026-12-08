@@ -793,6 +793,12 @@ canvas, svg {
   margin-inline-start: var(--nav-width);
 }
 
+/* Viewer expanded (blueprint open): full canvas, no chrome margins */
+.app-shell.viewer-expanded .main-content {
+  margin-inline-start: 0;
+  margin-inline-end: 0;
+}
+
 @media (min-width: 1024px) {
   .app-shell.has-side-panel .main-content {
     margin-inline-end: min(320px, 26vw);

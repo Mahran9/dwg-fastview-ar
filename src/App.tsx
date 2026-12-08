@@ -285,6 +285,13 @@ export default function App() {
   const activePagePins = activeSheet?.measurementPins?.filter((pin) => (pin.pageNumber || 1) === activePageNumber) || [];
   const pinCount = activePagePins.length;
 
+  const viewerExpanded = activeNav === "viewer" && !!activeSheet;
+
+  const handleViewerBack = () => {
+    setActiveSheetId("");
+    setActiveNav("home");
+  };
+
   useEffect(() => {
     const shell = appShellRef.current;
     const topBar = shell?.querySelector<HTMLElement>(".top-bar");
@@ -770,7 +777,7 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <div ref={appShellRef} className={`app-shell ${sidebarCollapsed ? "nav-collapsed" : ""} ${activeSidebar ? "has-side-panel" : ""}`} dir={dir()} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
+      <div ref={appShellRef} className={`app-shell ${sidebarCollapsed ? "nav-collapsed" : ""} ${activeSidebar ? "has-side-panel" : ""} ${viewerExpanded ? "viewer-expanded" : ""}`} dir={dir()} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
         {/* Drag & Drop Overlay */}
         {dragActive && (
           <div className="drag-overlay" onClick={(e) => e.stopPropagation()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => e.preventDefault()}>
@@ -798,6 +805,7 @@ export default function App() {
         </div>
 
         {/* Top Bar */}
+        {!viewerExpanded && (
         <header className="top-bar">
           <div className="flex items-center gap-1.5 flex-1 justify-end min-w-0">
             <button onClick={handleThemeToggle} aria-label={dark ? tr("الوضع النهاري") : tr("الوضع الليلي")} title={dark ? tr("الوضع النهاري") : tr("الوضع الليلي")} className="btn btn-icon">
@@ -850,8 +858,10 @@ export default function App() {
             <input ref={sheetStateInputRef} type="file" hidden onChange={handleImportSheetState} accept=".json,application/json" />
           </div>
         </header>
+        )}
 
         {/* Navigation Sidebar */}
+        {!viewerExpanded && (
         <aside className={`nav-sidebar ${sidebarCollapsed ? "collapsed" : "expanded"}`} role="navigation" aria-label={tr("التنقل الرئيسي")}>
           <div className="nav-header">
             <div className="flex items-center justify-between w-full min-w-0 gap-2">
@@ -899,6 +909,7 @@ export default function App() {
             ))}
           </nav>
         </aside>
+        )}
 
         {/* Sidebar Panels */}
         <aside className={`sidebar-panels ${activeSidebar ? "open" : ""}`} aria-label={tr("لوحات جانبية")}>
@@ -1087,6 +1098,7 @@ export default function App() {
                   sheet={createEmptyCanvasSheet()}
                   sheets={sheets}
                   onSheetChange={(id) => { setActiveSheetId(id); setActiveNav("viewer"); }}
+                  onBack={handleViewerBack}
                   onAddMeasurementPin={handleAddMeasurementPin}
                   onRemoveMeasurementPin={handleRemoveMeasurementPin}
                   onConvertPinToItem={handleConvertPinToItem}
@@ -1116,6 +1128,7 @@ export default function App() {
                   sheet={activeSheet}
                   sheets={sheets}
                   onSheetChange={(id) => { setActiveSheetId(id); setActiveNav("viewer"); }}
+                  onBack={handleViewerBack}
                   onAddMeasurementPin={handleAddMeasurementPin}
                   onRemoveMeasurementPin={handleRemoveMeasurementPin}
                    onConvertPinToItem={handleConvertPinToItem}

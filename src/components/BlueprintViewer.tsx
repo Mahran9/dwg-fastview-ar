@@ -18,6 +18,7 @@ import {
   Copy,
   Type,
   Expand,
+  ArrowLeft,
   Maximize2,
   Minimize2,
   Contrast,
@@ -212,6 +213,7 @@ interface BlueprintViewerProps {
   onPdfPageChange?: (pageNumber: number) => Promise<void | boolean>;
   onExportSheetState?: () => void;
   onImportSheetState?: () => void;
+  onBack?: () => void;
   takeoffItems?: TakeoffItem[];
   layerState?: Record<string, boolean>;
   onLayerStateChange?: (state: Record<string, boolean>) => void;
@@ -327,6 +329,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   onPdfPageChange,
   onExportSheetState,
   onImportSheetState,
+  onBack,
   takeoffItems = [],
   layerState,
   onLayerStateChange,
@@ -2373,7 +2376,19 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       {/* Top Toolbar (main drawing/measurement/annotation/export ribbon) */}
       <div className="shrink-0 border-b border-border-subtle z-20 shadow-sm" style={{ background: "var(--surface-elevated)" }}>
          <div className="flex min-w-0 items-start gap-1 overflow-x-auto border-b border-border-subtle bg-surface-panel px-4 rib-toolbar" dir={dir()} role="toolbar" aria-label={tr("أشرطة الأدوات")} style={{ scrollPadding: "0 2rem" }}>
-          <div className="flex shrink-0 items-end gap-0.5 pt-1" role="tablist" aria-label={tr("أشرطة الأدوات")}>
+          {onBack && (
+            <button
+              onClick={onBack}
+              aria-label={tr("العودة")}
+              title={tr("العودة")}
+              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-panel px-2.5 py-1 text-xs font-bold text-text hover:bg-surface-hover transition-colors dir-aware"
+              dir={dir()}
+            >
+              <ArrowLeft className={`w-3.5 h-3.5 ${dir() === "rtl" ? "rotate-180" : ""}`} />
+              <span className="whitespace-nowrap">{tr("رجوع")}</span>
+            </button>
+          )}
+           <div className="flex shrink-0 items-end gap-0.5 pt-1" role="tablist" aria-label={tr("أشرطة الأدوات")}>
             {RIBBONS.map(([k, label]) => (
               <button key={k} role="tab" aria-selected={ribbon === k} aria-controls="viewer-ribbon-tools" onClick={() => setRibbon(k)}
                 className="qto-ribbon-tab h-8 rounded-t-lg border border-b-0 px-2.5 sm:px-3.5 text-[13px] font-bold -mb-px"

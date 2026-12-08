@@ -91,6 +91,100 @@ import { StatisticsPanel } from "./StatisticsPanel";
 import { computeDxfStatistics } from "../utils/dxfStatistics";
 import { t as tr, dir, td } from "../i18n";
 import { NumInput } from "./NumInput";
+import {
+  CadEntity,
+  CadPoint,
+  CadBoqPayload,
+  calcEntityLength,
+  calcEntityArea,
+  applyModifyToEntity,
+  buildDxfFromEntities,
+  fmtNum,
+} from "../utils/cadEngine";
+
+const CAD_LAYER = "0";
+
+type DrawnElement = {
+  type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader";
+  points: { x: number; y: number }[];
+  color: string;
+  text?: string;
+};
+
+function cadTypeOf(dt: DrawnElement["type"]): CadEntity["type"] {
+  switch (dt) {
+    case "line": return "line";
+    case "rect": return "rectangle";
+    case "circle": return "circle";
+    case "arc": return "arc";
+    case "ellipse": return "ellipse";
+    case "polyline": return "polyline";
+    default: return "dimension";
+  }
+}
+
+function drawnElementId(el: DrawnElement): string {
+  return `drawn-${el.type}-${el.points.map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`).join("-")}`;
+}
+
+function toCadEntity(el: DrawnElement): CadEntity {
+  const p0 = el.points[0] ?? { x: 0, y: 0 };
+  const p1 = el.points[1] ?? { x: 0, y: 0 };
+  const p2 = el.points[2] ?? { x: 0, y: 0 };
+  const ent: CadEntity = {
+    id: drawnElementId(el),
+    type: cadTypeOf(el.type),
+    layer: CAD_LAYER,
+    points: el.points.map(({ x, y }): CadPoint => ({ x, y })),
+    label: el.text ?? undefined,
+  };
+  if (el.type === "circle" || el.type === "arc") {
+    ent.radius = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+  }
+  if (el.type === "ellipse") {
+    ent.radiusX = Math.abs(p1.x - p0.x);
+    ent.radiusY = Math.abs(p2.y - p0.y);
+  }
+  if (el.type === "arc") {
+    ent.startAngle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+    ent.endAngle = Math.atan2(p2.y - p0.y, p2.x - p0.x);
+  }
+  return ent;
+}
+
+function toDrawnElement(ent: CadEntity, color: string, text?: string): DrawnElement {
+  return {
+    type: (() => {
+      switch (ent.type) {
+        case "line": return "line";
+        case "rectangle": return "rect";
+        case "circle": return "circle";
+        case "arc": return "arc";
+        case "ellipse": return "ellipse";
+        case "polyline": return "polyline";
+        default: return "mtext";
+      }
+    })(),
+    points: ent.points.map(({ x, y }) => ({ x, y })),
+    color,
+    text: ent.label ?? text,
+  };
+}
+
+function cadBoqFor(ent: CadEntity): CadBoqPayload | null {
+  switch (ent.type) {
+    case "line":
+    case "polyline":
+    case "arc":
+      return { id: ent.id, name: ent.type, unit: "m", quantity: calcEntityLength(ent), sourceEntityId: ent.id };
+    case "rectangle":
+    case "circle":
+    case "ellipse":
+      return { id: ent.id, name: ent.type, unit: "m2", quantity: calcEntityArea(ent), sourceEntityId: ent.id };
+    default:
+      return null;
+  }
+}
 
 interface BlueprintViewerProps {
   sheet: BlueprintSheet;
@@ -291,33 +385,43 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       let quantity = 0;
       let unit = "m";
       let dimensionType: "linear" | "area" = "linear";
+      const cad = toCadEntity(el);
+      const payload: CadBoqPayload | null = cadBoqFor(cad);
       if (el.type === "line" || el.type === "polyline") {
-        let len = 0;
-        for (let i = 1; i < el.points.length; i++) {
-          len += Math.hypot(el.points[i].x - el.points[i-1].x, el.points[i].y - el.points[i-1].y);
-        }
-        quantity = len * 100; // scale factor
+        quantity = calcEntityLength(cad) * 100;
         unit = "m";
         dimensionType = "linear";
       } else if (el.type === "rect") {
-        const w = Math.abs(el.points[1].x - el.points[0].x);
-        const h = Math.abs(el.points[1].y - el.points[0].y);
-        quantity = w * h * 10000;
+        quantity = calcEntityArea(cad) * 10000;
         unit = "m²";
         dimensionType = "area";
       } else if (el.type === "circle") {
-        const r = Math.hypot(el.points[1].x - el.points[0].x, el.points[1].y - el.points[0].y);
-        quantity = Math.PI * r * r * 10000;
+        quantity = calcEntityArea(cad) * 10000;
         unit = "m²";
         dimensionType = "area";
+      } else if (el.type === "arc") {
+        quantity = calcEntityLength(cad) * 100;
+        unit = "m";
+        dimensionType = "linear";
+      } else if (el.type === "ellipse") {
+        quantity = calcEntityArea(cad) * 10000;
+        unit = "m²";
+        dimensionType = "area";
+      } else if (el.type === "dimLinear" || el.type === "dimAligned" || el.type === "dimRadius" || el.type === "dimDiameter" || el.type === "dimArc") {
+        // Dimension tools: extract value from text
+        const textVal = parseFloat(el.text?.replace(/[^\d.]/g, "") || "0");
+        quantity = textVal;
+        unit = nativeUnitLabel("length");
+        dimensionType = "linear";
       }
+      const boqLabel = payload ? `${payload.name} ${fmtNum(payload.quantity)} ${payload.unit === "m" ? "م" : "م²"}` : "";
       const item: TakeoffItem = {
         id,
         sheetId: sheet.id,
         sheetCode: sheet.code,
         sheetTitle: sheet.title,
         itemCode: `DRAWN-${el.type.toUpperCase()}`,
-        description: `Drawn ${el.type}`,
+        description: `Drawn ${el.type}${boqLabel ? " — " + boqLabel : ""}`,
         category: tr("أعمال عامة"),
         dimensionType,
         location: sheet.title,
@@ -1087,7 +1191,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     toolMode === "angle" && activePoints.length >= 3 ? calculateAngle(activePoints[0], activePoints[1], activePoints[2]) :
     toolMode === "radius" ? (circleThroughThreePoints(activePoints)?.radius || 0) * metersPerPixel :
     activePoints.length;
-  const minPoints = toolMode === "area" || toolMode === "angle" || toolMode === "radius" ? 3 : toolMode === "length" ? 2 : 1;
+  const minPoints = toolMode === "area" || toolMode === "angle" || toolMode === "radius" || toolMode === "dimArc" ? 3 : toolMode === "length" || toolMode === "dimLinear" || toolMode === "dimAligned" || toolMode === "dimRadius" || toolMode === "dimDiameter" ? 2 : 1;
 
   // Page image inside the 1000×700 stage (object-fit: contain): page fraction <-> stage fraction.
   const pageAspect = dxfTool ? STAGE_W / STAGE_H : imageAspect || (geom ? geom.vpW / geom.vpH : STAGE_W / STAGE_H);
@@ -1683,6 +1787,29 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
 
+    if (toolMode === "dimRadius") {
+      setSelectedPinId(null);
+      if (activePoints.length === 0) {
+        setActivePoints([{ x: normX, y: normY }]);
+        setDimText("");
+        setPreviewPt(null);
+        return;
+      }
+      const c = activePoints[0], e = { x: normX, y: normY };
+      const r = Math.hypot((e.x - c.x) * STAGE_W, (e.y - c.y) * STAGE_H) * metersPerPixel;
+      const nativeVal = valueToNative("length", r);
+      const unit = nativeUnitLabel("length");
+      const newEl = { type: "dimRadius" as const, points: [c, e], color: "#0d9488", text: `${nativeVal.toFixed(2)} ${unit}` };
+      setDrawnElements((prev) => [...prev, newEl]);
+      historyRef.current.push({ type: "add", element: newEl });
+      redoRef.current = [];
+      syncDrawnToBOQ(newEl, "add");
+      setActivePoints([]);
+      setDimText("");
+      setPreviewPt(null);
+      return;
+    }
+
     if (toolMode === "info") {
       setSelectedPinId(null);
       let found = -1;
@@ -1775,7 +1902,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const moveDrawnBy = (dx: number, dy: number) => {
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
-    const moved = { ...el, points: el.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
+    const moved = toDrawnElement(applyModifyToEntity(toCadEntity(el), "move", { dx, dy })[0], el.color, el.text);
     setDrawnElements((prev) => prev.map((e, i) => (i === selectedDrawnIndex ? moved : e)));
     historyRef.current.push({ type: "add", element: moved });
     redoRef.current = [];
@@ -1789,7 +1916,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
     confirmLinkedElementAction(el, "modify", () => {
-      const copy = { ...el, points: el.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
+      const copy = toDrawnElement(applyModifyToEntity(toCadEntity(el), "copy", { dx, dy })[1], el.color, el.text);
       setDrawnElements((prev) => [...prev, copy]);
       const newIndex = drawnElements.length;
       setSelectedDrawnIndex(newIndex);
@@ -1806,7 +1933,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
     confirmLinkedElementAction(el, "modify", () => {
-      const offsetted = { ...el, points: el.points.map((p) => ({ x: p.x + distance, y: p.y + distance })) };
+      const offsetted = toDrawnElement(applyModifyToEntity(toCadEntity(el), "offset", { offsetDist: distance })[1], el.color, el.text);
       setDrawnElements((prev) => [...prev, offsetted]);
       historyRef.current.push({ type: "add", element: offsetted });
       redoRef.current = [];
@@ -1904,6 +2031,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
     confirmLinkedElementAction(el, "delete", () => {
+      applyModifyToEntity(toCadEntity(el), "erase", {});
       setDrawnElements((prev) => prev.filter((_, i) => i !== selectedDrawnIndex));
       historyRef.current.push({ type: "add", element: el });
       redoRef.current = [];
@@ -1911,6 +2039,20 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       setSelectedDrawnIndex(null);
       setToolMode("select");
     });
+  };
+
+  const exportCadEntitiesDxf = () => {
+    const entities = drawnElements.map((el) => toCadEntity(el));
+    const dxfText = buildDxfFromEntities(entities);
+    const blob = new Blob([dxfText], { type: "application/dxf" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(sheet.fileName || "drawing").replace(/\.[^.]+$/, "")}_cad.dxf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
   };
 
   const redoDraw = () => {
@@ -2224,7 +2366,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
       {/* Top Toolbar (main drawing/measurement/annotation/export ribbon) */}
       <div className="shrink-0 border-b border-border-subtle z-20 shadow-sm" style={{ background: "var(--surface-elevated)" }}>
-         <div className="flex min-w-0 items-start gap-1 overflow-x-auto border-b border-border-subtle bg-surface-panel px-4 rib-toolbar" dir="ltr" role="toolbar" aria-label={tr("أشرطة الأدوات")} style={{ scrollPadding: "0 2rem" }}>
+         <div className="flex min-w-0 items-start gap-1 overflow-x-auto border-b border-border-subtle bg-surface-panel px-4 rib-toolbar" dir={dir()} role="toolbar" aria-label={tr("أشرطة الأدوات")} style={{ scrollPadding: "0 2rem" }}>
           <div className="flex shrink-0 items-end gap-0.5 pt-1" role="tablist" aria-label={tr("أشرطة الأدوات")}>
             {RIBBONS.map(([k, label]) => (
               <button key={k} role="tab" aria-selected={ribbon === k} aria-controls="viewer-ribbon-tools" onClick={() => setRibbon(k)}
@@ -2253,7 +2395,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             <button onClick={handleZoomIn} className="hidden sm:grid h-7 w-7 place-items-center rounded-lg border border-border-subtle text-text-muted hover:bg-surface-panel hover:text-accent-primary transition-colors" title={tr("تكبير")} aria-label={tr("تكبير")}><ZoomIn className="w-4 h-4" /></button>
           </div>
         </div>
-        <div id="viewer-ribbon-tools" data-ribbon={ribbon} dir="ltr" className="flex flex-nowrap items-start gap-1 min-w-0 px-4 py-1 rib-toolbar overflow-x-auto scroll-smooth" role="toolbar" aria-label={RIBBONS.find((r) => r[0] === ribbon)?.[1]} style={{ scrollPadding: "0 2rem" }}>
+        <div id="viewer-ribbon-tools" data-ribbon={ribbon} dir={dir()} className="flex flex-nowrap items-start gap-1 min-w-0 px-4 py-1 rib-toolbar overflow-x-auto scroll-smooth" role="toolbar" aria-label={RIBBONS.find((r) => r[0] === ribbon)?.[1]} style={{ scrollPadding: "0 2rem" }}>
           {ribbon === "view" && [
             rbGroup(tr("تنقل"), <>
               <button onClick={() => pickTool("select")} className={rbBtn(toolMode === "select")} aria-pressed={toolMode === "select"}><Hand className="w-4 h-4" />{tr("تحريك")}</button>
@@ -2324,6 +2466,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             </>, "angles-coords"),
             rbGroup(tr("الأبعاد"), <>
               <button key="dimsettings" onClick={() => pickTool("dimsettings")} className={rbBtn(toolMode === "dimsettings")} aria-pressed={toolMode === "dimsettings"}><SlidersHorizontal className="w-4 h-4" />{tr("إعدادات الأبعاد")}</button>
+              <button onClick={() => pickTool("dimLinear")} className={rbBtn(toolMode === "dimLinear")} aria-pressed={toolMode === "dimLinear"}><Ruler className="w-4 h-4" />{tr("البعد الخطي")}</button>
+              <button onClick={() => pickTool("dimAligned")} className={rbBtn(toolMode === "dimAligned")} aria-pressed={toolMode === "dimAligned"}><Ruler className="w-4 h-4" />{tr("البعد المائل")}</button>
+              <button onClick={() => pickTool("dimRadius")} className={rbBtn(toolMode === "dimRadius")} aria-pressed={toolMode === "dimRadius"}><Circle className="w-4 h-4" />{tr("نصف القطر")}</button>
+              <button onClick={() => pickTool("dimDiameter")} className={rbBtn(toolMode === "dimDiameter")} aria-pressed={toolMode === "dimDiameter"}><Circle className="w-4 h-4" />{tr("نصف القطر والقطر")}</button>
+              <button onClick={() => pickTool("dimArc")} className={rbBtn(toolMode === "dimArc")} aria-pressed={toolMode === "dimArc"}><Activity className="w-4 h-4" />{tr("طول القوس")}</button>
               <button onClick={() => setSnapOn((v) => !v)} className={rbBtn(snapOn)} title="F3" aria-pressed={snapOn}><Magnet className="w-4 h-4" />{tr("التقاط")}</button>
               <button onClick={() => setOrthoOn((v) => !v)} className={rbBtn(orthoOn)} title="F8" aria-pressed={orthoOn}><CornerDownLeft className="w-4 h-4" />{tr("متعامد")}</button>
             </>, "dimensions"),
@@ -2333,7 +2480,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               {MARKUP_TOOLS.map(([k, label, Icon]) => (
                 <button key={k} onClick={() => { pickTool("markup"); setMarkupKind(k); }} className={rbBtn(toolMode === "markup" && markupKind === k)} aria-pressed={toolMode === "markup" && markupKind === k}><Icon className="w-4 h-4" />{label}</button>
               ))}
-              <button key="dimLinear" onClick={() => pickTool("dimLinear")} className={rbBtn(toolMode === "dimLinear")} aria-pressed={toolMode === "dimLinear"}><Ruler className="w-4 h-4" />{tr("البعد الخطي")}</button>
               <button key="mtext" onClick={() => pickTool("mtext")} className={rbBtn(toolMode === "mtext")} aria-pressed={toolMode === "mtext"}><ListTodo className="w-4 h-4" />{tr("نص متعدد الأسطر")}</button>
             </>, "annotations"),
             rbGroup(tr("مؤشرات"), <>
@@ -2357,6 +2503,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={() => void exportSheet("print")} className={rbBtn(false)}><Printer className="w-4 h-4" />{tr("طباعة")}</button>
               <button onClick={() => void exportSheet("share")} className={rbBtn(false)}><Share2 className="w-4 h-4" />{tr("مشاركة")}</button>
               <button onClick={() => sheet.dxfData && downloadDxf(sheet.dxfData, sheet.fileName || "drawing.dxf", dxfLayerState, drawnElements, sheet.measurementPins || [])} disabled={!sheet.dxfData} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-4 h-4" />{tr("تصدير DXF")}</button>
+              <button onClick={exportCadEntitiesDxf} disabled={drawnElements.length === 0} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-4 h-4" />{tr("تصدير عناصر الرسم")}</button>
               <button onClick={onExportSheetState} disabled={!onExportSheetState} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-4 h-4" />{tr("تصدير الحالة")}</button>
               <button onClick={onImportSheetState} disabled={!onImportSheetState} className={`${rbBtn(false)} disabled:opacity-40`}><Upload className="w-4 h-4" />{tr("استيراد الحالة")}</button>
               <button onClick={() => setShowExportQuantities(true)} className={rbBtn(false)}><FileText className="w-4 h-4" />{tr("تصدير الكميات من المخطط")}</button>
@@ -3230,6 +3377,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                       : toolMode === "angle" ? tr("اضغط 3 نقاط: البداية، الرأس، النهاية")
                       : toolMode === "radius" ? tr("اضغط 3 نقاط على الدائرة أو القوس")
                       : toolMode === "dimLinear" ? tr("اضغط نقطتي بداية ونهاية البعد الخطي")
+                      : toolMode === "dimAligned" ? tr("اضغط نقطتي بداية ونهاية البعد المائل")
+                      : toolMode === "dimRadius" ? tr("اضغط المركز ثم نقطة على المحيط")
+                      : toolMode === "dimDiameter" ? tr("اضغط المركز ثم نقطة على المحيط للقطر")
+                      : toolMode === "dimArc" ? tr("اضغط المركز، نقطة البداية، نقطة النهاية للقوس")
                       : toolMode === "mtext" ? tr("اضغط مكان وضع النص على اللوحة")
                       : toolMode === "leader" ? tr("اضغط نقطة بداية خط القائد")
                       : tr("اضغط على كل عنصر لتعدّ")

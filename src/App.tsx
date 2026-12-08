@@ -325,6 +325,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const updateTitle = () => {
+      document.title = getLang() === "ar" ? "حصر الكميات - DWG FastView" : "DWG FastView - Quantity Takeoff";
+    };
+    updateTitle();
+    window.addEventListener(LANGUAGE_CHANGE_EVENT, updateTitle);
+    return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, updateTitle);
+  }, []);
+
+  useEffect(() => {
     try { localStorage.setItem("qto-takeoff-items", JSON.stringify(takeoffItems)); } catch { /* private mode / quota */ }
   }, [takeoffItems]);
 

@@ -1,0 +1,238 @@
+export type CadToolId =
+  | 'pan'
+  | 'select'
+  | 'line'
+  | 'polyline'
+  | 'rectangle'
+  | 'circle'
+  | 'arc'
+  | 'ellipse'
+  | 'freehand'
+  | 'move'
+  | 'copy'
+  | 'offset'
+  | 'rotate'
+  | 'scale'
+  | 'mirror'
+  | 'erase'
+  | 'distance'
+  | 'angle'
+  | 'coordinate'
+  | 'area'
+  | 'dim_linear'
+  | 'dim_aligned'
+  | 'dim_radius'
+  | 'arc_length'
+  | 'object_info';
+
+export interface CadPoint {
+  x: number;
+  y: number;
+}
+
+export interface CadEntity {
+  id: string;
+  type: 'line' | 'polyline' | 'rectangle' | 'circle' | 'arc' | 'ellipse' | 'freehand' | 'dimension';
+  layer: string;
+  points: CadPoint[];
+  radius?: number;
+  radiusX?: number;
+  radiusY?: number;
+  startAngle?: number;
+  endAngle?: number;
+  label?: string;
+  boqTagged?: boolean;
+}
+
+export interface CadBoqPayload {
+  id: string;
+  name: string;
+  unit: 'm' | 'm2' | 'pcs';
+  quantity: number;
+  sourceEntityId?: string;
+}
+
+export const fmtNum = (val: number, decimals = 2): string => {
+  if (!Number.isFinite(val)) return '0';
+  const fixed = Number(val.toFixed(decimals));
+  return fixed.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: decimals,
+  });
+};
+
+export const dist2D = (a: CadPoint, b: CadPoint): number => Math.hypot(b.x - a.x, b.y - a.y);
+
+export const calcEntityLength = (ent: CadEntity): number => {
+  if (ent.type === 'line' && ent.points.length >= 2) {
+    return dist2D(ent.points[0], ent.points[1]);
+  }
+  if ((ent.type === 'polyline' || ent.type === 'freehand') && ent.points.length >= 2) {
+    let sum = 0;
+    for (let i = 1; i < ent.points.length; i++) {
+      sum += dist2D(ent.points[i - 1], ent.points[i]);
+    }
+    return sum;
+  }
+  if (ent.type === 'rectangle' && ent.points.length >= 2) {
+    const w = Math.abs(ent.points[1].x - ent.points[0].x);
+    const h = Math.abs(ent.points[1].y - ent.points[0].y);
+    return 2 * (w + h);
+  }
+  if (ent.type === 'circle' && typeof ent.radius === 'number') {
+    return 2 * Math.PI * ent.radius;
+  }
+  if (ent.type === 'arc' && typeof ent.radius === 'number') {
+    const sa = ent.startAngle ?? 0;
+    const ea = ent.endAngle ?? Math.PI / 2;
+    return Math.abs(ea - sa) * ent.radius;
+  }
+  return 0;
+};
+
+export const calcEntityArea = (ent: CadEntity): number => {
+  if (ent.type === 'rectangle' && ent.points.length >= 2) {
+    return Math.abs(ent.points[1].x - ent.points[0].x) * Math.abs(ent.points[1].y - ent.points[0].y);
+  }
+  if (ent.type === 'circle' && typeof ent.radius === 'number') {
+    return Math.PI * ent.radius * ent.radius;
+  }
+  if (ent.type === 'ellipse') {
+    return Math.PI * (ent.radiusX ?? 0) * (ent.radiusY ?? 0);
+  }
+  if (ent.type === 'polyline' && ent.points.length >= 3) {
+    let area = 0;
+    const n = ent.points.length;
+    for (let i = 0; i < n; i++) {
+      const p1 = ent.points[i];
+      const p2 = ent.points[(i + 1) % n];
+      area += p1.x * p2.y - p2.x * p1.y;
+    }
+    return Math.abs(area) / 2;
+  }
+  return 0;
+};
+
+export const applyModifyToEntity = (
+  ent: CadEntity,
+  op: Extract<CadToolId, 'move' | 'copy' | 'offset' | 'rotate' | 'scale' | 'mirror' | 'erase'>,
+  params: { dx?: number; dy?: number; angleDeg?: number; factor?: number; offsetDist?: number; axisY?: number }
+): CadEntity[] => {
+  if (op === 'erase') return [];
+
+  const dx = params.dx ?? 0;
+  const dy = params.dy ?? 0;
+
+  if (op === 'move') {
+    return [
+      {
+        ...ent,
+        id: ent.id,
+        points: ent.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+      },
+    ];
+  }
+
+  if (op === 'copy' || op === 'offset') {
+    const shiftX = op === 'offset' ? (params.offsetDist ?? dx) : dx;
+    const shiftY = op === 'offset' ? 0 : dy;
+    const cloned: CadEntity = {
+      ...ent,
+      id: `${ent.type}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      points: ent.points.map((p) => ({ x: p.x + shiftX, y: p.y + shiftY })),
+      radius:
+        op === 'offset' && typeof ent.radius === 'number'
+          ? Math.max(0.01, ent.radius + (params.offsetDist ?? 0.5))
+          : ent.radius,
+    };
+    return [ent, cloned];
+  }
+
+  const origin = ent.points[0] ?? { x: 0, y: 0 };
+
+  if (op === 'rotate') {
+    const rad = ((params.angleDeg ?? 90) * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    return [
+      {
+        ...ent,
+        points: ent.points.map((p) => {
+          const rx = p.x - origin.x;
+          const ry = p.y - origin.y;
+          return {
+            x: origin.x + rx * cos - ry * sin,
+            y: origin.y + rx * sin + ry * cos,
+          };
+        }),
+      },
+    ];
+  }
+
+  if (op === 'scale') {
+    const s = params.factor && params.factor > 0 ? params.factor : 1;
+    return [
+      {
+        ...ent,
+        points: ent.points.map((p) => ({
+          x: origin.x + (p.x - origin.x) * s,
+          y: origin.y + (p.y - origin.y) * s,
+        })),
+        radius: typeof ent.radius === 'number' ? ent.radius * s : ent.radius,
+        radiusX: typeof ent.radiusX === 'number' ? ent.radiusX * s : ent.radiusX,
+        radiusY: typeof ent.radiusY === 'number' ? ent.radiusY * s : ent.radiusY,
+      },
+    ];
+  }
+
+  if (op === 'mirror') {
+    const axisY = params.axisY ?? origin.y;
+    return [
+      ent,
+      {
+        ...ent,
+        id: `${ent.type}_mir_${Date.now()}`,
+        points: ent.points.map((p) => ({ x: p.x, y: 2 * axisY - p.y })),
+      },
+    ];
+  }
+
+  return [ent];
+};
+
+export const buildDxfFromEntities = (entities: CadEntity[]): string => {
+  const lines: string[] = ['0', 'SECTION', '2', 'HEADER', '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES'];
+  for (const ent of entities) {
+    const layer = ent.layer || '0';
+    if (ent.type === 'line' && ent.points.length >= 2) {
+      lines.push(
+        '0', 'LINE', '8', layer,
+        '10', String(ent.points[0].x), '20', String(ent.points[0].y), '30', '0',
+        '11', String(ent.points[1].x), '21', String(ent.points[1].y), '31', '0'
+      );
+    } else if ((ent.type === 'polyline' || ent.type === 'rectangle' || ent.type === 'freehand') && ent.points.length >= 2) {
+      const pts =
+        ent.type === 'rectangle' && ent.points.length >= 2
+          ? [
+              ent.points[0],
+              { x: ent.points[1].x, y: ent.points[0].y },
+              ent.points[1],
+              { x: ent.points[0].x, y: ent.points[1].y },
+            ]
+          : ent.points;
+      const closed = ent.type === 'rectangle' ? 1 : 0;
+      lines.push('0', 'LWPOLYLINE', '8', layer, '90', String(pts.length), '70', String(closed));
+      for (const p of pts) {
+        lines.push('10', String(p.x), '20', String(p.y));
+      }
+    } else if (ent.type === 'circle' && ent.points.length >= 1 && typeof ent.radius === 'number') {
+      lines.push(
+        '0', 'CIRCLE', '8', layer,
+        '10', String(ent.points[0].x), '20', String(ent.points[0].y), '30', '0',
+        '40', String(ent.radius)
+      );
+    }
+  }
+  lines.push('0', 'ENDSEC', '0', 'EOF');
+  return lines.join('\n');
+};

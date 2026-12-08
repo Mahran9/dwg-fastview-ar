@@ -2224,7 +2224,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
       {/* Top Toolbar (main drawing/measurement/annotation/export ribbon) */}
       <div className="shrink-0 border-b border-border-subtle z-20 shadow-sm" style={{ background: "var(--surface-elevated)" }}>
-        <div className="flex min-w-0 items-start gap-1 overflow-x-auto border-b border-border-subtle bg-surface-panel px-1 pr-1 rib-toolbar" role="toolbar" aria-label={tr("أشرطة الأدوات")}>
+        <div className="flex min-w-0 items-start gap-1 overflow-x-auto border-b border-border-subtle bg-surface-panel px-1 pr-1 rib-toolbar" dir="ltr" role="toolbar" aria-label={tr("أشرطة الأدوات")}>
           <div className="flex shrink-0 items-end gap-0.5 pt-1" role="tablist" aria-label={tr("أشرطة الأدوات")}>
             {RIBBONS.map(([k, label]) => (
               <button key={k} role="tab" aria-selected={ribbon === k} aria-controls="viewer-ribbon-tools" onClick={() => setRibbon(k)}

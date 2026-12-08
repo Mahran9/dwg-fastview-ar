@@ -752,6 +752,7 @@ canvas, svg {
 .rib-toolbar {
   scrollbar-width: thin;
   scrollbar-color: var(--border-subtle) transparent;
+  scroll-padding: 0 1rem;
 }
 .rib-toolbar::-webkit-scrollbar {
   height: 6px;
@@ -767,7 +768,7 @@ canvas, svg {
   background: var(--text-muted);
 }
 
-/* Ensure ribbon groups don't cause left-edge cutoff */
+/* Prevent ribbon group buttons from being cut off at scroll edges */
 .rib-toolbar > div {
   min-width: 0;
 }

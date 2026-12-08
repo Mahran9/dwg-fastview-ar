@@ -7,9 +7,6 @@ import {
   Moon,
   Menu,
   FileText,
-  Image,
-  FileCode,
-  Brain,
   Home,
   Check,
   AlertTriangle,
@@ -20,12 +17,10 @@ import {
 } from "lucide-react";
 import { BlueprintViewer } from "./components/BlueprintViewer";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { BOQAssistantPanel } from "./components/BOQAssistantPanel";
-import { TakeoffTable } from "./components/TakeoffTable";
 import { toggleTheme, effectiveTheme, initTheme } from "./theme";
 import { t as tr, td, getLang, setLang, dir, applyLang, dateLocale, LANGUAGE_CHANGE_EVENT } from "./i18n";
 import type { BlueprintSheet, DisciplineType, DrawingEntityProperties, MeasurementPin, SheetMarkup, TakeoffItem } from "./types";
-import { dxfUnitSymbol, parseDxfContent } from "./utils/dxfParser";
+import { parseDxfContent } from "./utils/dxfParser";
 import { decodeDxfBuffer, explainUnreadableDxf } from "./claude_merged/utils/dxfDecode";
 import { measurementPinToTakeoffItem } from "./utils/measurementToTakeoff";
 import { LayersPanel } from "./components/sidebar/LayersPanel";
@@ -242,7 +237,7 @@ function createEmptyCanvasSheet(): BlueprintSheet {
   };
 }
 
-type NavSection = "home" | "viewer" | "sheets" | "takeoff" | "pricing" | "boqAssistant";
+type NavSection = "home" | "viewer" | "sheets";
 type SidebarPanel = "layers" | "measurements" | "notes" | "properties" | null;
 
 export default function App() {
@@ -527,9 +522,7 @@ export default function App() {
     showToast(tr("تم ربط القياس ببند حصر يحتاج إلى مراجعة وتسعير: {0}", [td(pin.label)]), "success");
   };
 
-  const handleUpdateTakeoffItem = (id: string, patch: Partial<TakeoffItem>) => {
-    setTakeoffItems((previous) => previous.map((item) => item.id === id ? { ...item, ...patch } : item));
-  };
+
 
   const handleRemoveTakeoffItem = (id: string) => {
     setTakeoffItems((previous) => previous.filter((item) => item.id !== id));
@@ -770,9 +763,6 @@ export default function App() {
     { id: "home", label: tr("الرئيسية"), icon: <Home className="w-5 h-5" /> },
     { id: "viewer", label: tr("العارض"), icon: <LayoutDashboard className="w-5 h-5" />, badge: sheetCount },
     { id: "sheets", label: tr("المخططات"), icon: <FileText className="w-5 h-5" />, badge: sheetCount },
-    { id: "takeoff", label: tr("حصر الكميات"), icon: <Image className="w-5 h-5" /> },
-    { id: "pricing", label: tr("التسعير"), icon: <FileCode className="w-5 h-5" /> },
-    { id: "boqAssistant", label: tr("المساعد الهندسي"), icon: <Brain className="w-5 h-5" /> },
   ];
 
   return (
@@ -1014,16 +1004,6 @@ export default function App() {
                     <span className="quick-action-title">{tr("فتح ملف مخطط")}</span>
                     <span className="quick-action-desc">{tr("PDF، DXF، DWG، PNG، JPG")}</span>
                   </button>
-                  <button onClick={() => setActiveNav("takeoff")} className="quick-action-card">
-                    <div className="quick-action-icon"><Image className="w-6 h-6" /></div>
-                    <span className="quick-action-title">{tr("حصر الكميات")}</span>
-                    <span className="quick-action-desc">{tr("قياسات المساحة والطول والعد")}</span>
-                  </button>
-                  <button onClick={() => setActiveNav("boqAssistant")} className="quick-action-card">
-                    <div className="quick-action-icon"><Brain className="w-6 h-6" /></div>
-                    <span className="quick-action-title">{tr("المساعد الهندسي")}</span>
-                    <span className="quick-action-desc">{tr("مراجعة المخطط والقياسات وبنود BOQ")}</span>
-                  </button>
                   <button onClick={() => setActiveNav("sheets")} className="quick-action-card">
                     <div className="quick-action-icon"><FileText className="w-6 h-6" /></div>
                     <span className="quick-action-title">{tr("جميع المخططات")}</span>
@@ -1150,29 +1130,6 @@ export default function App() {
                   onSelectedEntityChange={setSelectedEntity}
                 />
               </div>
-            )}
-
-            {activeNav === "takeoff" && (
-              <TakeoffTable items={takeoffItems} mode="takeoff" onOpenViewer={() => setActiveNav("viewer")} onUpdateItem={handleUpdateTakeoffItem} />
-            )}
-
-            {activeNav === "pricing" && (
-              <TakeoffTable items={takeoffItems} mode="pricing" onOpenViewer={() => setActiveNav("viewer")} onUpdateItem={handleUpdateTakeoffItem} />
-            )}
-
-            {activeNav === "boqAssistant" && (
-              <BOQAssistantPanel
-                sheets={sheets}
-                activeSheetId={activeSheetId}
-                takeoffItems={takeoffItems}
-                dxfLayers={activeSheet?.dxfLayers}
-                onConvertPinToItem={handleConvertPinToItem}
-                onAddTakeoffItems={handleAddTakeoffItems}
-                onClose={() => setActiveNav("viewer")}
-                unit={dxfUnitSymbol(activeSheet?.dxfRawSummary?.unitInfo?.code ?? 0)}
-                selectedEntity={selectedEntity}
-                dark={dark}
-              />
             )}
 
           </div>

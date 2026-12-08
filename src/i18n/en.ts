@@ -686,7 +686,8 @@ export const EN: Record<string, string> = {
   "يُصنف كجدران بناءً على اسم الطبقة (طول/مساحة بناء)": "Classified as walls from the layer name (length/masonry area)",
 
   "لا يوجد ملخص مستخرج من الملف بعد.": "No summary has been extracted from the file yet.",
-  "مرحباً بك في DWG FastView": "Welcome to DWG FastView",
+  "مرحباً بك في DWG FastView": "Welcome to CAD Studio",
+  "مُصمّم المخططات": "CAD Studio",
   "عارض مخططات هندسية يدعم PDF وDXF وDWG والصور، مع أدوات قياس وحصر ومراجعة بيانات الكميات.": "An engineering drawing viewer for PDF, DXF, DWG and image files, with measurement, quantity takeoff and review tools.",
   "فتح مخطط جديد": "Open a New Drawing",
   "فتح ملف مخطط": "Open Drawing File",

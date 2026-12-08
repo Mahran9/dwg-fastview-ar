@@ -333,7 +333,7 @@ export default function App() {
 
   useEffect(() => {
     const updateTitle = () => {
-      document.title = getLang() === "ar" ? "حصر الكميات - DWG FastView" : "DWG FastView - Quantity Takeoff";
+      document.title = getLang() === "ar" ? "مُصمّم المخططات" : "CAD Studio";
     };
     updateTitle();
     window.addEventListener(LANGUAGE_CHANGE_EVENT, updateTitle);
@@ -870,7 +870,7 @@ export default function App() {
                   <LayoutDashboard className="w-5 h-5" />
                 </div>
                 <div className="brand-text min-w-0">
-                  <h1 className="brand-title truncate">{tr("DWG FastView")}</h1>
+                  <h1 className="brand-title truncate">{getLang() === "ar" ? "مُصمّم المخططات" : "CAD Studio"}</h1>
                   <p className="brand-subtitle text-xs">{tr("عارض المخططات الهندسية")}</p>
                 </div>
               </div>
@@ -993,7 +993,7 @@ export default function App() {
               <div className="welcome-screen">
                 <div className="welcome-hero">
                   <div className="welcome-icon"><LayoutDashboard className="w-10 h-10" /></div>
-                  <h2 className="welcome-title">{tr("مرحباً بك في DWG FastView")}</h2>
+                  <h2 className="welcome-title">{getLang() === "ar" ? "مرحباً بك في مُصمّم المخططات" : "Welcome to CAD Studio"}</h2>
                   <p className="welcome-subtitle">
                     {tr("عارض مخططات هندسية يدعم PDF وDXF وDWG والصور، مع أدوات قياس وحصر ومراجعة بيانات الكميات.")}
                   </p>

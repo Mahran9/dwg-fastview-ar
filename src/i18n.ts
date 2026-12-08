@@ -61,11 +61,11 @@ export function applyLang() {
   if (typeof document === "undefined") return;
   document.documentElement.setAttribute("lang", lang);
   document.documentElement.setAttribute("dir", dir());
-  document.title = lang === "en" ? "DWG FastView - Quantity Takeoff" : "حاصر الكميات وعارض المخططات";
+  document.title = lang === "en" ? "CAD Studio" : "مُصمّم المخططات";
   document.querySelector<HTMLMetaElement>('meta[name="description"]')?.setAttribute(
     "content",
     lang === "en"
-      ? "Professional engineering drawing viewer and measurement tools for DWG, DXF and PDF files."
+      ? "Professional CAD viewer and measurement tools for DWG, DXF and PDF files."
       : "عارض ومقياس المخططات الهندسية (DWG/DXF/PDF) - واجهة عربية احترافية.",
   );
 }

@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import { LucideProps } from "lucide-react";
+import { EXTENDED_CAD_TOOLS, type CadCatalogEntry } from "./extendedCadTools";
 
 export type Lang = "ar" | "en";
 
@@ -323,6 +324,25 @@ export function initBuiltInTools(): void {
     order: 2,
     isBuiltIn: true,
   });
+}
+
+export function initExtendedTools(): void {
+  for (const tool of EXTENDED_CAD_TOOLS) {
+    const iconComponent = (() => {
+      const { Package } = require("lucide-react");
+      return Package;
+    })();
+
+    registerTool({
+      toolId: `cad.ext.${tool.id}`,
+      category: tool.group,
+      label: labelAr(tool.en, tool.ar),
+      icon: iconComponent,
+      tooltip: labelAr(tool.en, tool.ar),
+      order: 100,
+      isBuiltIn: false,
+    });
+  }
 }
 
 export type { ToolRegistry };

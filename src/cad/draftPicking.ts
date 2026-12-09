@@ -1,4 +1,5 @@
 import type { DrawingPoint, DrawnElement } from "./drawingDocument";
+import { ellipseAxes, ellipsePrincipalAxes } from "./ellipseGeometry.ts";
 
 type SnapKind = "end" | "mid" | "center" | "intersection";
 type Snap = { p: DrawingPoint; kind: SnapKind };
@@ -8,7 +9,7 @@ type Shape = {
   segments: [DrawingPoint, DrawingPoint][];
   circle?: { center: DrawingPoint; radius: number };
   arc?: ReturnType<typeof draftArc>;
-  ellipse?: { center: DrawingPoint; rx: number; ry: number };
+  ellipse?: { center: DrawingPoint; major: number; minor: number; theta: number; extentX: number; extentY: number };
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
 };
 
@@ -55,7 +56,8 @@ export function buildDraftPicking(elements: readonly DrawnElement[], hidden: Rea
       }
       snaps.push({ p: a, kind: "center" }, { p: start, kind: "end" }, { p: end, kind: "end" }, { p: mid, kind: "mid" });
     } else if (element.type === "ellipse" && b && c) {
-      ellipse = { center: a, rx: Math.abs(b.x - a.x), ry: Math.abs(c.y - a.y) };
+      const { u, v } = ellipseAxes(vertices, element.oriented);
+      ellipse = { center: a, ...ellipsePrincipalAxes(u, v), extentX: Math.hypot(u.x, v.x), extentY: Math.hypot(u.y, v.y) };
       snaps.push({ p: a, kind: "center" });
     } else {
       if (element.type === "rect" && b) vertices.splice(1, 1, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }, a);
@@ -74,7 +76,7 @@ export function buildDraftPicking(elements: readonly DrawnElement[], hidden: Rea
       bounds.minY = Math.min(bounds.minY, y); bounds.maxY = Math.max(bounds.maxY, y);
     }
     if (circle) Object.assign(bounds, { minX: a.x - circle.radius, maxX: a.x + circle.radius, minY: a.y - circle.radius, maxY: a.y + circle.radius });
-    if (ellipse) Object.assign(bounds, { minX: a.x - ellipse.rx, maxX: a.x + ellipse.rx, minY: a.y - ellipse.ry, maxY: a.y + ellipse.ry });
+    if (ellipse) Object.assign(bounds, { minX: a.x - ellipse.extentX, maxX: a.x + ellipse.extentX, minY: a.y - ellipse.extentY, maxY: a.y + ellipse.extentY });
     shapes.push({ index, vertices, segments, circle, arc, ellipse, bounds });
   });
   return { snaps, shapes };
@@ -136,10 +138,13 @@ export function pickDraft({ shapes }: ReturnType<typeof buildDraftPicking>, at: 
       const x = at.x - arc.center.x, y = at.y - arc.center.y;
       if (Math.abs(Math.hypot(x, y) - arc.radius) <= tolerance && angleDelta(arc.angle, Math.atan2(y, x)) <= arc.sweep) return index;
     }
-    if (ellipse && ellipse.rx && ellipse.ry) {
-      const x = at.x - ellipse.center.x, y = at.y - ellipse.center.y;
-      const angle = Math.atan2(y * ellipse.rx, x * ellipse.ry);
-      if (Math.hypot(x - ellipse.rx * Math.cos(angle), y - ellipse.ry * Math.sin(angle)) <= tolerance) return index;
+    if (ellipse && ellipse.major && ellipse.minor) {
+      const { center, major, minor, theta } = ellipse;
+      const dx = at.x - center.x, dy = at.y - center.y;
+      const co = Math.cos(theta), si = Math.sin(theta);
+      const x = dx * co + dy * si, y = -dx * si + dy * co;
+      const angle = Math.atan2(y * major, x * minor);
+      if (Math.hypot(x - major * Math.cos(angle), y - minor * Math.sin(angle)) <= tolerance) return index;
       continue;
     }
     if (segments.some((segment) => distanceSquared(segment, at) <= tolerance ** 2)) return index;

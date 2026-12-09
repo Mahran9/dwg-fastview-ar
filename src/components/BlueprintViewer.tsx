@@ -86,6 +86,9 @@ import type { CanvasTextRun } from "../utils/cad/canvasText";
 import { orthogonalPoint, parseEngineeringLine, stageToEngineering, type DrawingUnit, type EngineeringUnit } from "../cad/engineeringCoordinates";
 import type { DrawingTransform, DrawingTransformMode } from "../cad/drawingTransform";
 import { DrawingTransformDialog } from "./DrawingTransformDialog";
+import { NumericShapeForm } from "./NumericShapeForm";
+import type { NumericShape } from "../cad/numericShapes";
+import { ellipseAxes, ellipsePrincipalAxes } from "../cad/ellipseGeometry";
 import { auditEngineeringContext, createAgentSystem, AgentContext, CoordinatorAgent } from "../agents";
 import { typeLabel } from "../constants/measurement";
 import { PropertiesPanel } from "./PropertiesPanel";
@@ -144,6 +147,10 @@ function toCadEntity(el: DrawnElement): CadEntity {
   if (el.type === "ellipse") {
     ent.radiusX = Math.abs(p1.x - p0.x);
     ent.radiusY = Math.abs(p2.y - p0.y);
+    const { u, v } = ellipseAxes(el.points, el.oriented);
+    const { major, minor, theta } = ellipsePrincipalAxes(u, v);
+    ent.majorAxis = { x: major * Math.cos(theta), y: major * Math.sin(theta) };
+    ent.axisRatio = major ? Math.min(1, minor / major) : 0;
   }
   if (el.type === "arc") {
     ent.startAngle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
@@ -223,6 +230,9 @@ type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point", "dimLinear", "dimAligned", "dimRadius", "dimDiameter", "dimArc", "mtext", "leader"];
 const DRAFT_POINT_MODES: readonly ToolMode[] = ["drawLine", "drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline", "mirror"];
+const numericShapeByTool: Partial<Record<ToolMode, NumericShape>> = {
+  drawRect: "rect", drawCircle: "circle", drawArc: "arc", drawEllipse: "ellipse", drawPolyline: "polyline",
+};
 type Ribbon = "view" | "measure" | "markup" | "export";
 const getRibbons = (): [Ribbon, string][] => [["view", tr("عرض اللوحة")], ["measure", tr("قياس")], ["markup", tr("تعليق")], ["export", tr("تصدير")]];
 const getMarkupTools = (): [MarkupKind | "eraser", string, React.ComponentType<{ className?: string }>] [] => [
@@ -356,6 +366,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const draftSvgRef = useRef<SVGSVGElement>(null);
 
   const [toolMode, setToolMode] = useState<ToolMode>("select");
+  const numericShape = numericShapeByTool[toolMode];
   const placesPoint = POINT_MODES.includes(toolMode) || (drawingLayers && DRAFT_POINT_MODES.includes(toolMode));
   const [zoom, setZoom] = useState<number>(1);
   const [pageDisplayMode, setPageDisplayMode] = useState<PageDisplayMode>("single");
@@ -826,11 +837,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const odd = q % 2 === 1;
     if (engineeringUnit && drawnElements.length) {
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const element of visibleDrawnElements) {
-        for (const { x, y } of element.points) {
-          minX = Math.min(minX, x); maxX = Math.max(maxX, x);
-          minY = Math.min(minY, y); maxY = Math.max(maxY, y);
-        }
+      for (const { bounds } of draftPicking?.shapes ?? []) {
+        minX = Math.min(minX, bounds.minX / STAGE_W); maxX = Math.max(maxX, bounds.maxX / STAGE_W);
+        minY = Math.min(minY, bounds.minY / STAGE_H); maxY = Math.max(maxY, bounds.maxY / STAGE_H);
       }
       if (Number.isFinite(minX + minY)) {
         const spanX = Math.max(1, (maxX - minX) * STAGE_W), spanY = Math.max(1, (maxY - minY) * STAGE_H);
@@ -2169,8 +2178,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
 
   const exportCadEntitiesDxf = () => {
-    if (isTemporaryDrawing && drawnElements.some(({ type }) => !["line", "rect", "circle", "polyline"].includes(type))) {
-      onNote?.(tr("تصدير المسودة يدعم الخطوط والمستطيلات والدوائر والخطوط المتعددة فقط."));
+    if (isTemporaryDrawing && drawnElements.some(({ type }) => !["line", "rect", "circle", "polyline", "arc", "ellipse"].includes(type))) {
+      onNote?.(tr("يتضمن المخطط عناصر لا يدعمها تصدير DXF الهندسي."));
       return;
     }
     const layers = drawingLayers && drawingLayers.layers.length > 1 ? drawingLayers.layers : undefined;
@@ -2182,6 +2191,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       const entity = toCadEntity({ ...el, points });
       return { ...entity, layer: layerNames.get(el.layerId ?? "0") ?? entity.layer };
     });
+    if (isTemporaryDrawing && entities.some((entity) =>
+      ((entity.type === "circle" || entity.type === "arc") && !entity.radius) ||
+      (entity.type === "ellipse" && !entity.axisRatio))) {
+      onNote?.(tr("تحقق من الإحداثيات والأبعاد وحدود الشكل."));
+      return;
+    }
     const dxfText = buildDxfFromEntities(entities, engineeringUnit ? drawingUnitCode() : undefined, layers);
     const blob = new Blob([dxfText], { type: "application/dxf" });
     const url = URL.createObjectURL(blob);
@@ -2357,9 +2372,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       const h = dxfView || !image?.naturalWidth ? draftHeight : imgH * draftHeight / STAGE_H;
       let left = x, top = y, right = x + w, bottom = y + h;
       if (engineeringUnit && !visiblePins.length && !markups.length) {
-        for (const element of drawnElements) for (const point of element.points) {
-          left = Math.min(left, point.x * w - 20); top = Math.min(top, point.y * h - 20);
-          right = Math.max(right, point.x * w + 20); bottom = Math.max(bottom, point.y * h + 20);
+        for (const { bounds } of draftPicking?.shapes ?? []) {
+          left = Math.min(left, bounds.minX - 20); top = Math.min(top, bounds.minY - 20);
+          right = Math.max(right, bounds.maxX + 20); bottom = Math.max(bottom, bounds.maxY + 20);
         }
       }
       drawingOverlay.setAttribute("viewBox", `${left} ${top} ${right - left} ${bottom - top}`);
@@ -2762,6 +2777,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           )}
         </form>
       )}
+      {isTemporaryDrawing && numericShape && <NumericShapeForm key={`${sheet.id}:${numericShape}`} type={numericShape} unit={engineeringUnit}
+        onCreate={(shape) => {
+          setDrawnElements((previous) => [...previous, shape]);
+          fitAfterLine.current = true;
+          setActivePoints([]);
+          setPreviewPt(null);
+        }} />}
 
       {showLayersDropdown && drawingLayers && (
         <section aria-label={tr("طبقات المخطط")} className="shrink-0 border-b border-border-subtle bg-surface-panel p-3 text-xs">
@@ -2892,6 +2914,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 return <path key={i} d={`M ${arc.start.x} ${arc.start.y} A ${arc.radius} ${arc.radius} 0 ${arc.sweep > Math.PI ? 1 : 0} 0 ${arc.end.x} ${arc.end.y}`} stroke={color} fill="none" strokeWidth={sw} />;
               }
               if (el.type === "ellipse") {
+                if (el.oriented) {
+                  const { center, u, v } = ellipseAxes(el.points.map(({ x, y }) => ({ x: x * draftWidth, y: y * draftHeight })), true);
+                  const { major, minor, theta } = ellipsePrincipalAxes(u, v);
+                  return <ellipse key={i} cx={center.x} cy={center.y} rx={major} ry={minor}
+                    transform={`rotate(${theta * 180 / Math.PI} ${center.x} ${center.y})`} stroke={color} fill="none" strokeWidth={sw} />;
+                }
                 const cx = el.points[0].x * draftWidth;
                 const cy = el.points[0].y * draftHeight;
                 const rx = Math.abs(el.points[1].x - el.points[0].x) * draftWidth;

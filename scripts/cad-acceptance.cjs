@@ -637,6 +637,67 @@ async function run() {
   console.log("PASS exact native group editing with six commands, stable layers, undo/redo, visible intersections, and Ortho after panning and zooming");
 
   await back();
+  await click(button("Circle", home), "create numeric shapes test drawing");
+  const shapeForm = (name) => query(`form[aria-label="Draw ${name} by Coordinates"]`);
+  const enterShape = async (name, values, closed = false) => {
+    const form = shapeForm(name);
+    await until(() => evaluate(`Boolean(${form})`), "numeric " + name + " controls");
+    await evaluate(`[...${form}.querySelectorAll('input:not([type=checkbox]),textarea')].forEach((el,i)=>{const prototype=el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(prototype,'value').set.call(el,${JSON.stringify(values)}[i]);el.dispatchEvent(new Event('input',{bubbles:true}))})`);
+    if (closed) await click(`${form}.querySelector('[type=checkbox]')`, "close numeric polyline");
+    await click(button("Create Numeric Shape", form), "submit " + name);
+  };
+  await until(() => evaluate(`Boolean(${shapeForm("Circle")})`), "circle coordinate form");
+  await setUnits("cm");
+  await enterShape("Circle", ["٠،٠", "٠"]);
+  await until(() => evaluate(`Boolean(${shapeForm("Circle")}.querySelector('[role=alert]'))`), "reject zero radius");
+  await enterShape("Circle", ["٠،٠", "٢"]);
+  await until(() => shapeCount("circle"), "create exact circle");
+  for (const [name, geometry, values, closed] of [
+    ["Rectangle", "rect", ["-12,-2", "@4,3"]],
+    ["Polyline", "polyline", ["-10,8\n@6,0\n@0,4"], true],
+    ["Arc", "path", ["4,6", "3", "270,120"]],
+    ["Ellipse", "ellipse", ["15,-8", "@4,0", "2"]],
+  ]) {
+    await click(button(name, ribbon), name + " numeric tool");
+    await enterShape(name, values, closed);
+    await until(() => shapeCount(geometry), "create exact " + name);
+  }
+  await saved();
+  await evaluate("window.nativeShapes='';window.shapesDxf='';const originalShapes=URL.createObjectURL.bind(URL);URL.createObjectURL=(blob)=>{if(blob.type==='application/json')blob.text().then(v=>window.nativeShapes=v);if(blob.type==='application/dxf')blob.text().then(v=>window.shapesDxf=v);return originalShapes(blob)}");
+  await click(button("Save Drawing File"), "download shapes snapshot");
+  const shapeDoc = JSON.parse(await until(() => evaluate("window.nativeShapes"), "shape file downloaded"));
+  assert.equal(shapeDoc.version, 4);
+  await click(button("Select and Pan", ribbon), "select oriented ellipse");
+  await pause(280);
+  await clickPoint(await svgPoint(690, 430));
+  await until(() => evaluate(`Boolean(${svg}.querySelector('ellipse[stroke="#f59e0b"]'))`), "select ellipse stroke");
+  const editEllipse = async (title, values) => {
+    const dialog = query(`dialog[aria-label="${title}"]`);
+    await click(query(`#viewer-ribbon-tools button[aria-label="${title}"]`), title);
+    await until(() => evaluate(`Boolean(${dialog}?.open)`), "ellipse transform dialog");
+    await evaluate(`[...${dialog}.querySelectorAll('input')].forEach((el,i)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(values)}[i]);el.dispatchEvent(new Event('input',{bubbles:true}))})`);
+    await click(button("Apply", dialog), "apply " + title);
+    await until(() => evaluate(`!${dialog}`), "applied ellipse transform");
+    await saved();
+  };
+  await editEllipse("Rotate Selection", ["15,-8", "30"]);
+  await editEllipse("Mirror Selection", ["15,-8", "@1,1"]);
+  const shapesSaved = JSON.parse((await readLocal(shapeDoc.document.id)).current);
+  assert.deepEqual(worldCm(shapesSaved.document.entities[4].points[1]), [17, -4.535898]);
+  await tab("Export");
+  await click(button("Export Drawing Entities", ribbon), "export numeric shapes");
+  const shapesDxf = await until(() => evaluate("window.shapesDxf"), "download shapes DXF");
+  assert.deepEqual([...shapesDxf.matchAll(/\n0\n(CIRCLE|LWPOLYLINE|ARC|ELLIPSE)\n/g)].map((m) => m[1]), ["CIRCLE", "LWPOLYLINE", "LWPOLYLINE", "ARC", "ELLIPSE"]);
+  await reloadHome();
+  await click(nameSelector(shapeDoc.document.id), "reopen v4 oriented ellipse");
+  await until(() => shapeCount("ellipse"), "reload visible oriented ellipse");
+  assert.deepEqual(JSON.parse((await readLocal(shapeDoc.document.id)).current).document.entities, shapesSaved.document.entities);
+  await back();
+  await upload("numeric-shapes-roundtrip.dxf", shapesDxf, "application/dxf");
+  await until(() => evaluate("document.querySelector('[data-dxf-import-report] summary')?.textContent.includes('5 entities')"), "production reader accepts all five generated DXF entities");
+  console.log("PASS numeric creation, v4 ellipse rotation and reflection, reopening and five-entity DXF export/import");
+
+  await back();
   await evaluate("window.arabicCanvasCalls=[];window.originalCadFillText=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){if(text.includes('CAD-42')) window.arabicCanvasCalls.push({text,direction:this.direction,anchor:this.textAlign});return window.originalCadFillText.call(this,text,...args)};");
   await upload("arabic-plot-fixture.dxf", fs.readFileSync(path.join(root, ".wrangler/arabic-plot-fixture.dxf"), "utf8"), "application/dxf");
   await until(() => evaluate("window.arabicCanvasCalls.length>=2"), "production DXF Canvas draws both Arabic labels");

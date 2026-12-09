@@ -2,6 +2,7 @@ import type { BlueprintSheet, MeasurementPin, SheetMarkup } from "../types";
 import { isCalibration, isMarkup, isMeasurementPin, isRecord } from "../utils/sheetStateValidation.ts";
 import { createDrawingDocument, MAX_DRAWING_LAYERS, validDrawingLayerName, type DrawingDocument, type DrawingLayer } from "./drawingDocument.ts";
 import { isEngineeringUnit } from "./engineeringCoordinates.ts";
+import { validOrientedEllipse } from "./ellipseGeometry.ts";
 
 export const DRAWING_EXTENSION = ".cadstudio";
 export const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
@@ -54,7 +55,7 @@ function validMarkup(value: unknown): value is SheetMarkup {
     && (value.size === undefined || (finite(value.size) && value.size > 0));
 }
 
-function validateEntities(value: unknown, layerIds: ReadonlySet<string>): DrawingDocument["entities"] {
+function validateEntities(value: unknown, layerIds: ReadonlySet<string>, orientedAllowed: boolean): DrawingDocument["entities"] {
   if (!Array.isArray(value) || value.length > MAX_ENTITIES) invalid();
   const identifiers = new Set<string>();
   let pointsTotal = 0;
@@ -63,6 +64,7 @@ function validateEntities(value: unknown, layerIds: ReadonlySet<string>): Drawin
       || typeof entity.layerId !== "string" || !layerIds.has(entity.layerId) || typeof entity.type !== "string" || !Object.hasOwn(pointCounts, entity.type)
       || typeof entity.color !== "string" || !color.test(entity.color)
       || (entity.text !== undefined && typeof entity.text !== "string")
+      || (entity.oriented !== undefined && (!orientedAllowed || entity.type !== "ellipse" || entity.oriented !== true))
       || !Array.isArray(entity.points)) invalid();
     const type = entity.type as keyof typeof pointCounts;
     pointsTotal += entity.points.length;
@@ -73,17 +75,18 @@ function validateEntities(value: unknown, layerIds: ReadonlySet<string>): Drawin
     });
     if (type === "line" && points[0].x === points[1].x && points[0].y === points[1].y) invalid();
     identifiers.add(entity.id);
-    return { id: entity.id, layerId: entity.layerId, type, points, color: entity.color, text: entity.text };
+    if (entity.oriented && !validOrientedEllipse(points)) invalid();
+    return { id: entity.id, layerId: entity.layerId, type, points, color: entity.color, text: entity.text, ...(entity.oriented ? { oriented: true } : {}) };
   });
 }
 
 export function encodeDrawingSnapshot({ document, sheet }: DrawingDraft): string {
   const { id, revision, units, layers, activeLayerId, entities } = document;
-  const version = layers.length > 1 ? 3 : units === "unitless" ? 1 : 2;
+  const version = entities.some(({ oriented }) => oriented) ? 4 : layers.length > 1 ? 3 : units === "unitless" ? 1 : 2;
   const { createdAt, measurementPins, markups, calibration } = sheet;
   const text = JSON.stringify({
     format: FORMAT, version,
-    document: { id, revision, units, layers, ...(version === 3 ? { activeLayerId } : {}), entities },
+    document: { id, revision, units, layers, ...(version >= 3 ? { activeLayerId } : {}), entities },
     sheet: { createdAt, measurementPins, markups: markups ?? [], calibration },
   });
   // Validate before offering a download or replacing the last recoverable revision.
@@ -97,24 +100,25 @@ export function decodeDrawingSnapshot(text: string): DrawingDraft {
   let input: unknown;
   try { input = JSON.parse(text); } catch { invalid(); }
   if (!isRecord(input) || input.format !== FORMAT) invalid();
-  if (input.version !== 1 && input.version !== 2 && input.version !== 3) throw new DrawingSnapshotError("version");
+  const version = input.version;
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4) throw new DrawingSnapshotError("version");
   if (!isRecord(input.document) || !isRecord(input.sheet)) invalid();
   const { id, revision, units, layers, entities } = input.document;
   if (typeof id !== "string" || !documentId.test(id) || !finite(revision) || !Number.isSafeInteger(revision) || revision < 0
     || (units !== "unitless" && (input.version === 1 || !isEngineeringUnit(units)))
-    || !Array.isArray(layers) || layers.length > MAX_DRAWING_LAYERS || (input.version !== 3 && layers.length !== 1)
+    || !Array.isArray(layers) || layers.length > MAX_DRAWING_LAYERS || (version < 3 && layers.length !== 1)
     || !isRecord(layers[0]) || layers[0].id !== "0" || layers[0].name !== "0") invalid();
   const layerIds = new Set<string>();
   const layerNames = new Set<string>();
   const parsedLayers = layers.map((layer): DrawingLayer => {
     if (!isRecord(layer) || typeof layer.id !== "string" || !documentId.test(layer.id) || layerIds.has(layer.id)
       || typeof layer.name !== "string" || !validDrawingLayerName(layer.name) || layerNames.has(layer.name.toLowerCase())
-      || (layer.visible !== undefined && (input.version !== 3 || typeof layer.visible !== "boolean"))) invalid();
+      || (layer.visible !== undefined && (version < 3 || typeof layer.visible !== "boolean"))) invalid();
     layerIds.add(layer.id);
     layerNames.add(layer.name.toLowerCase());
     return { id: layer.id, name: layer.name, ...(layer.visible === undefined ? {} : { visible: layer.visible }) };
   });
-  const activeLayerId = input.version === 3 ? input.document.activeLayerId : "0";
+  const activeLayerId = version >= 3 ? input.document.activeLayerId : "0";
   if (typeof activeLayerId !== "string" || !parsedLayers.some((layer) => layer.id === activeLayerId && layer.visible !== false)) invalid();
   const { createdAt, measurementPins, markups, calibration } = input.sheet;
   if (typeof createdAt !== "string" || !Number.isFinite(Date.parse(createdAt))
@@ -122,7 +126,7 @@ export function decodeDrawingSnapshot(text: string): DrawingDraft {
     || !Array.isArray(markups) || !markups.every(validMarkup)
     || (calibration !== undefined && !isCalibration(calibration))) invalid();
   return {
-    document: { ...createDrawingDocument(id), revision, units, layers: parsedLayers, activeLayerId, entities: validateEntities(entities, layerIds) },
+    document: { ...createDrawingDocument(id), revision, units, layers: parsedLayers, activeLayerId, entities: validateEntities(entities, layerIds, version === 4) },
     sheet: { createdAt, measurementPins, markups, calibration },
   };
 }

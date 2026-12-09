@@ -38,6 +38,8 @@ export interface CadEntity {
   radius?: number;
   radiusX?: number;
   radiusY?: number;
+  majorAxis?: CadPoint;
+  axisRatio?: number;
   startAngle?: number;
   endAngle?: number;
   label?: string;
@@ -202,7 +204,7 @@ export const applyModifyToEntity = (
 
 export const buildDxfFromEntities = (entities: CadEntity[], unitCode?: number, layers?: readonly { name: string; visible?: boolean }[]): string => {
   const lines: string[] = ['0', 'SECTION', '2', 'HEADER'];
-  if (unitCode !== undefined || layers) lines.push('9', '$ACADVER', '1', 'AC1015');
+  if (unitCode !== undefined || layers || entities.some(({ type }) => type === 'arc' || type === 'ellipse')) lines.push('9', '$ACADVER', '1', 'AC1015');
   if (unitCode !== undefined) lines.push('9', '$INSUNITS', '70', String(unitCode));
   lines.push('0', 'ENDSEC');
   if (layers) {
@@ -239,12 +241,21 @@ export const buildDxfFromEntities = (entities: CadEntity[], unitCode?: number, l
       for (const p of vertices) {
         lines.push('10', String(p.x), '20', String(p.y));
       }
-    } else if (ent.type === 'circle' && ent.points.length >= 1 && typeof ent.radius === 'number') {
+    } else if ((ent.type === 'circle' || ent.type === 'arc') && ent.points.length >= 1 && typeof ent.radius === 'number') {
       lines.push(
-        '0', 'CIRCLE', '8', layer,
+        '0', ent.type === 'arc' ? 'ARC' : 'CIRCLE', '8', layer,
         '10', String(ent.points[0].x), '20', String(ent.points[0].y), '30', '0',
         '40', String(ent.radius)
       );
+      if (ent.type === 'arc') {
+        const degrees = (radians: number) => String((radians * 180 / Math.PI + 360) % 360);
+        lines.push('50', degrees(ent.startAngle ?? 0), '51', degrees(ent.endAngle ?? 0));
+      }
+    } else if (ent.type === 'ellipse' && ent.points.length && ent.majorAxis && ent.axisRatio) {
+      lines.push('0', 'ELLIPSE', '8', layer,
+        '10', String(ent.points[0].x), '20', String(ent.points[0].y), '30', '0',
+        '11', String(ent.majorAxis.x), '21', String(ent.majorAxis.y), '31', '0',
+        '40', String(ent.axisRatio), '41', '0', '42', String(2 * Math.PI));
     }
   }
   lines.push('0', 'ENDSEC', '0', 'EOF');

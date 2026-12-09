@@ -1,5 +1,6 @@
 import { engineeringToStage, isDrawingCoordinate, stageToEngineering, type DrawingUnit } from "./engineeringCoordinates.ts";
 import { drawingTransformMatrix, type DrawingTransform } from "./drawingTransform.ts";
+import { validOrientedEllipse } from "./ellipseGeometry.ts";
 
 export type DrawingPoint = Readonly<{ x: number; y: number }>;
 
@@ -10,6 +11,7 @@ export type DrawnElement = Readonly<{
   points: DrawingPoint[];
   color: string;
   text?: string;
+  oriented?: true;
 }>;
 
 type DrawingEntity = Omit<DrawnElement, "points"> & Readonly<{
@@ -76,6 +78,7 @@ export function projectDrawing(document: DrawingDocument): DrawnElement[] {
 
 function validEntity(entity: DrawingEntity): boolean {
   if (!entity.id || !entity.points.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))) return false;
+  if (entity.oriented && (entity.type !== "ellipse" || !validOrientedEllipse(entity.points))) return false;
   if (entity.type !== "line") return true;
   const [start, end] = entity.points;
   return entity.points.length === 2 && (start.x !== end.x || start.y !== end.y);
@@ -180,10 +183,13 @@ export function modifyDrawing(
       if (command.type !== "copy") inserted.push(entity);
       continue;
     }
-    if (entity.type === "ellipse" && !axial) return document;
     const world = entity.points.map((point) => stageToEngineering(reflectY(point), unit));
     let type = entity.type;
     let original = world;
+    if (type === "ellipse" && !entity.oriented) {
+      const [p, q, r] = original;
+      original = [p, { x: q.x, y: p.y }, { x: p.x, y: r.y }];
+    }
     if (type === "rect" && !axial) {
       const [p, q] = original;
       type = "polyline";
@@ -194,10 +200,10 @@ export function modifyDrawing(
       y: b * (x - origin.x) + d * (y - origin.y) + offset.y,
     }));
     if (!transformed.every((point) => isDrawingCoordinate(point, unit))) return document;
-    if (type === "ellipse" && Math.abs(a) < 1e-14 && Math.abs(d) < 1e-14) [transformed[1], transformed[2]] = [transformed[2], transformed[1]];
     if (type === "arc" && command.type === "mirror") [transformed[1], transformed[2]] = [transformed[2], transformed[1]];
     inserted.push({
       ...entity, type, id: command.type === "copy" ? `${transactionId}:${inserted.length}` : entity.id,
+      ...(type === "ellipse" ? { oriented: true } : {}),
       points: transformed.map((point) => reflectY(engineeringToStage(point, unit))),
     });
   }

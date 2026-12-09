@@ -38,7 +38,7 @@ test("native selection edits in engineering units, preserving layers, order and 
   assert.equal(apply("scale", "0,0", "1e99"), doc);
 });
 
-test("an oblique rectangle keeps its four corners, and unsupported edits are atomic", () => {
+test("oblique transforms preserve all corners and the orientation of both ellipse axes", () => {
   const doc = updateDrawingFromStage(createDrawingDocument("mixed"), "create", () => [
     { type: "rect", id: "rect", points: [{ x: 0.5, y: 0.5 }, { x: 0.6, y: 0.3 }], color: "#123" },
     { type: "ellipse", id: "ellipse", points: [{ x: 0.5, y: 0.5 }, { x: 0.6, y: 0.5 }, { x: 0.5, y: 0.3 }], color: "#123" },
@@ -48,7 +48,9 @@ test("an oblique rectangle keeps its four corners, and unsupported edits are ato
   assert.equal(edited.entities[0].type, "polyline");
   assert.equal(edited.entities[0].points.length, 5);
   assert.deepEqual(edited.entities[0].points[0], edited.entities[0].points[4]);
-  assert.equal(modifyDrawing(doc, doc.revision, new Set(["rect", "ellipse"]), rotate, "edit"), doc);
+  const groupEdit = modifyDrawing(doc, doc.revision, new Set(["rect", "ellipse"]), rotate, "edit");
+  assert.equal(groupEdit.entities[1].oriented, true);
+  assert.equal(groupEdit.entities[1].type, "ellipse");
   assert.equal(parseDrawingTransform("scale", "0,0", "0", "mm"), null);
   assert.equal(parseDrawingTransform("mirror", "0,0", "@0,0", "mm"), null);
   assert.equal(parseDrawingTransform("move", "1,NaN", "", "mm"), null);

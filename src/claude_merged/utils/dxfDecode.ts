@@ -46,7 +46,7 @@ export interface DecodedDxf {
 
 export function decodeDxfBuffer(buf: ArrayBuffer | Uint8Array): DecodedDxf {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-  const sniff = new TextDecoder("latin1").decode(bytes.subarray(0, 200_000));
+  const sniff = new TextDecoder("latin1").decode(bytes.subarray(0, 200_000)).replace(/\r(?!\n)/g, "\n");
   const cp = sniff.match(/\$DWGCODEPAGE\s*\r?\n\s*3\s*\r?\n\s*([^\r\n]+)/)?.[1]?.trim().toUpperCase() ?? null;
   const ver = sniff.match(/\$ACADVER\s*\r?\n\s*1\s*\r?\n\s*([^\r\n]+)/)?.[1]?.trim() ?? null;
 

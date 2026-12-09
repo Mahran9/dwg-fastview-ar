@@ -12,6 +12,7 @@
 import { arcPoints, bulgePolyline, ellipsePoints, hatchPathPoints, splinePoints, type XY } from "./curves";
 import { aciToHex, trueColorToHex } from "./cadStyle";
 import { dimensionGeometry } from "./dimGeometry";
+import { cadTextDirection, type CadTextDirection } from "./cadTextDirection";
 
 /** Colour: "#rrggbb", or "L" (by layer), or "B" (by block, before an insert resolves it). */
 export type CadColor = string;
@@ -53,6 +54,7 @@ export interface DText {
   lineSpacing: number;
   mtext: boolean;
   rtl: boolean;
+  direction: CadTextDirection;
   layer: string; color: CadColor;
   src: string; depth: number;
   raw: string;
@@ -189,12 +191,13 @@ function pushText(g: EntityGeom, e: any, ctx: Ctx, depth: number, m: M, raw: str
   const up = { x: m[0] * ux + m[2] * uy, y: m[1] * ux + m[3] * uy };
   const rot = (Math.atan2(up.y, up.x) * 180) / Math.PI - 90;
   const rtl = (e.rtl === true) !== back !== down !== mirrored;
+  const direction = e.rtl === true || back || down || mirrored ? (rtl ? "rtl" : "ltr") : cadTextDirection(text);
   const x = apX(m, p.x, p.y), y = apY(m, p.x, p.y);
   if (!Number.isFinite(x) || !Number.isFinite(y)) return;
   g.texts.push({
     text, x, y, h: Math.max(0, Number(height) || 0) * k, rot, hAlign, vAlign,
     widthFactor: Number(e.xScale) > 0 ? Number(e.xScale) : 1, wrap: wrap * k, lineSpacing: Number(e.lineSpacing) > 0 ? Number(e.lineSpacing) : 1,
-    mtext, rtl, layer: String(e.layer ?? "0"), color: entityColor(e), src: ctx.src, depth, raw: String(raw),
+    mtext, rtl, direction, layer: String(e.layer ?? "0"), color: entityColor(e), src: ctx.src, depth, raw: String(raw),
   });
 }
 

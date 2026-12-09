@@ -1,0 +1,487 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const http = require("node:http");
+const { spawn, spawnSync } = require("node:child_process");
+
+const root = process.cwd();
+const profile = fs.mkdtempSync(path.join(root, ".wrangler", "cad-browser-"));
+const dist = path.join(root, "dist");
+const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".svg": "image/svg+xml", ".pdf": "application/pdf" };
+const proofResources = new Map(Object.entries({
+  "/proof/pdf.mjs": "node_modules/pdfjs-dist/build/pdf.mjs",
+  "/proof/pdf.worker.mjs": "node_modules/pdfjs-dist/build/pdf.worker.mjs",
+  "/proof/pdf_viewer.mjs": "node_modules/pdfjs-dist/web/pdf_viewer.mjs",
+  "/proof/arabic.pdf": "output/pdf/arabic-cad-plot-proof.pdf",
+}));
+const server = http.createServer((request, response) => {
+  const url = new URL(request.url, "http://127.0.0.1");
+  if (proofResources.has(url.pathname)) {
+    const resource = path.join(root, proofResources.get(url.pathname));
+    if (!fs.existsSync(resource)) return response.writeHead(404).end();
+    response.setHeader("Content-Type", types[path.extname(resource)]);
+    return fs.createReadStream(resource).pipe(response);
+  }
+  const filename = path.resolve(dist, "." + (url.pathname === "/" ? "/index.html" : url.pathname));
+  if (!filename.startsWith(dist + path.sep) || !fs.existsSync(filename) || !fs.statSync(filename).isFile()) {
+    return response.writeHead(404).end();
+  }
+  response.setHeader("Content-Type", types[path.extname(filename)] || "application/octet-stream");
+  fs.createReadStream(filename).pipe(response);
+});
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(check, label, count = 70) {
+  for (let i = 0; i < count; i++) {
+    const result = await check();
+    if (result) return result;
+    await pause(150);
+  }
+  throw new Error("Timed out: " + label);
+}
+
+function samplePdf() {
+  const stream = "1 w\n80 80 m 280 80 l S\nBT /F1 14 Tf 80 100 Td (CAD test) Tj ET\n";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+    "<< /Length " + stream.length + " >>\nstream\n" + stream + "endstream",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length;
+    pdf += (index + 1) + " 0 obj\n" + object + "\nendobj\n";
+    return offset;
+  });
+  const xref = pdf.length;
+  return pdf + "xref\n0 6\n0000000000 65535 f \n" + offsets.map((offset) => String(offset).padStart(10, "0") + " 00000 n \n").join("") +
+    "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF\n";
+}
+
+const sampleDxf = [
+  0,"SECTION",2,"HEADER",9,"$ACADVER",1,"AC1015",9,"$INSUNITS",70,4,0,"ENDSEC",
+  0,"SECTION",2,"ENTITIES",0,"LINE",8,"0",10,0,20,0,30,0,11,1000,21,0,31,0,
+  0,"LINE",8,"0",10,1000,20,0,30,0,11,1000,21,500,31,0,0,"ENDSEC",0,"EOF",
+].join("\n");
+
+let chrome, socket;
+async function run() {
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = "http://127.0.0.1:" + server.address().port + "/";
+  chrome = spawn("C:/Program Files/Google/Chrome/Application/chrome.exe", [
+    "--headless", "--disable-gpu", "--no-first-run", "--disable-background-networking",
+    "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank",
+  ], { windowsHide: true, stdio: "ignore" });
+  const debug = await until(() => {
+    if (chrome.exitCode !== null) throw Error("Chrome exited with " + chrome.exitCode);
+    try { return fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split(/\r?\n/)[0]; } catch {}
+  }, "Chrome DevTools");
+  const pages = await (await fetch("http://127.0.0.1:" + debug + "/json/list")).json();
+  socket = new WebSocket(pages.find((page) => page.type === "page").webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  let nextId = 0;
+  const pending = new Map(), errors = [];
+  socket.onmessage = ({ data }) => {
+    const event = JSON.parse(data);
+    if (event.id) {
+      const request = pending.get(event.id);
+      pending.delete(event.id);
+      if (event.error) request.reject(event.error);
+      else request.resolve(event.result);
+    } else if (event.method === "Runtime.exceptionThrown") {
+      errors.push(event.params.exceptionDetails.exception?.description || event.params.exceptionDetails.text);
+    } else if (event.method === "Page.javascriptDialogOpening" && event.params.type === "beforeunload") {
+      void cdp("Page.handleJavaScriptDialog", {accept:true});
+    }
+  };
+  const cdp = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++nextId;
+    pending.set(id, {resolve, reject});
+    socket.send(JSON.stringify({id, method, params}));
+  });
+  const evaluate = async (expression) => {
+    const result = await cdp("Runtime.evaluate", {expression, returnByValue:true, awaitPromise:true, userGesture:true});
+    if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description);
+    return result.result.value;
+  };
+  const query = (selector) => "document.querySelector(" + JSON.stringify(selector) + ")";
+  const button = (label, ancestor = "document") => "[..." + ancestor + ".querySelectorAll('button')].find(b=>b.textContent.trim()===" + JSON.stringify(label) + ")";
+  const stage = query('[aria-label="Drawing Canvas"],[aria-label="لوحة الرسم"]');
+  const ribbon = query("#viewer-ribbon-tools");
+  const home = query(".studio-home");
+  const click = async (expression, label) => {
+    await until(() => evaluate("Boolean(" + expression + ")"), label);
+    await evaluate("(" + expression + ").click()");
+  };
+  const back = async () => {
+    await click(query(".studio-viewer-ribbon [role=toolbar] button"), "back button");
+    await until(() => evaluate("Boolean(" + home + ")"), "return home");
+  };
+  const size = (width, height) => cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor:1, mobile:false});
+  const pointer = async (x, y) => {
+    const pt = await evaluate("(()=>{const r=" + stage + ".getBoundingClientRect();return {x:r.x+r.width*" + x + ",y:r.y+r.height*" + y + "}})()");
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+      await cdp("Input.dispatchMouseEvent", {type, ...pt, button:type === "mouseMoved" ? "none" : "left", clickCount:1});
+    }
+  };
+  const key = async (name, code) => {
+    await cdp("Input.dispatchKeyEvent", {type:"keyDown", key:name, code:name, windowsVirtualKeyCode:code});
+    await cdp("Input.dispatchKeyEvent", {type:"keyUp", key:name, code:name, windowsVirtualKeyCode:code});
+  };
+  const shapeCount = (shape) => evaluate(stage + ".querySelectorAll(" + JSON.stringify("svg.absolute > " + shape + '[stroke="#0d9488"]') + ").length");
+  const upload = async (name, source, type) => {
+    await evaluate("(()=>{const input=document.querySelector('input[type=file]');const files=new DataTransfer();files.items.add(new File([" + JSON.stringify(source) + "]," + JSON.stringify(name) + ",{type:" + JSON.stringify(type) + "}));input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()");
+  };
+  const drop = async (name, source) => {
+    await evaluate("(()=>{const files=new DataTransfer();files.items.add(new File([" + JSON.stringify(source) + "]," + JSON.stringify(name) + "));document.querySelector('.app-shell').dispatchEvent(new DragEvent('drop',{dataTransfer:files,bubbles:true,cancelable:true}));})()");
+  };
+  const tab = async (label) => click(button(label, query(".studio-viewer-ribbon [role=tablist]")), label);
+  const capture = async (name) => {
+    await evaluate("Promise.all(document.querySelector('.studio-hero').getAnimations({subtree:true}).map(a=>a.finished)).then(()=>true)");
+    const result = await cdp("Page.captureScreenshot", {format:"png"});
+    fs.writeFileSync(path.join(root, ".wrangler", name), Buffer.from(result.data, "base64"));
+  };
+
+  await cdp("Runtime.enable");
+  await cdp("Page.enable");
+  await cdp("Browser.setDownloadBehavior", {behavior:"deny"});
+  await size(1366, 900);
+  await cdp("Page.navigate", {url});
+  try {
+    await until(() => evaluate("Boolean(" + home + ")"), "app home", 140);
+  } catch (error) {
+    console.error(await evaluate("({url: location.href,title:document.title,body:document.body?.innerText.slice(0,300)})"), errors);
+    throw error;
+  }
+  assert.equal(await evaluate("document.documentElement.lang"), "en");
+  assert.equal(await evaluate("document.documentElement.dir"), "ltr");
+  await evaluate("document.querySelector('input[type=file]').click=()=>window.openFileCalled=true");
+  await click(button("Open File", home), "open file action");
+  assert.equal(await evaluate("window.openFileCalled"), true);
+  await capture("cad-acceptance-desktop.png");
+  await click(button("New Drawing", home), "new drawing");
+  await until(() => evaluate("Boolean(" + stage + ")"), "blank stage");
+  assert.equal(await shapeCount("line"), 0);
+  assert.equal(await evaluate(button("Line", ribbon) + ".getAttribute('aria-pressed')"), "false");
+  await back();
+  console.log("PASS English home and generic blank drawing");
+
+  for (const [tool, shape] of [["Line","line"], ["Rectangle","rect"], ["Circle","circle"]]) {
+    await click(button(tool, home), tool + " shortcut");
+    await until(() => evaluate("Boolean(" + stage + ")"), tool + " stage");
+    await until(() => evaluate(button(tool, ribbon) + "?.getAttribute('aria-pressed') === 'true'"), tool + " active");
+    assert.equal(await shapeCount(shape), 0);
+    await pointer(0.31, 0.34);
+    await key("Escape", 27);
+    await pointer(0.48, 0.38);
+    assert.equal(await shapeCount(shape), 0, tool + " cancels the first point");
+    await pointer(0.60, 0.57);
+    await until(() => shapeCount(shape), tool + " entity");
+    assert.equal(await shapeCount(shape), 1);
+    await back();
+    console.log("PASS draw and cancel " + tool);
+  }
+  assert.equal(await evaluate("document.querySelectorAll('.studio-drawing').length"), 4);
+  await click(query(".studio-drawings li:nth-child(2) button"), "reopen first line");
+  await until(() => evaluate("Boolean(" + stage + ")"), "reopened stage");
+  assert.equal(await shapeCount("line"), 1);
+  assert.equal(await shapeCount("circle"), 0);
+  await click(button("Undo Drawing Edit", ribbon), "undo line after reopening the draft");
+  await until(async () => (await shapeCount("line")) === 0, "line removed by undo");
+  await back();
+  await click(query(".studio-drawings li:nth-child(4) button"), "open independent circle draft");
+  await until(() => evaluate("Boolean(" + stage + ")"), "circle stage");
+  assert.equal(await shapeCount("circle"), 1);
+  assert.equal(await evaluate(button("Redo Drawing Edit", ribbon) + ".disabled"), true);
+  await back();
+  await click(query(".studio-drawings li:nth-child(2) button"), "return to the undone line");
+  await until(() => evaluate("Boolean(" + stage + ")"), "line draft stage");
+  await cdp("Input.dispatchKeyEvent", {type:"keyDown", key:"y", code:"KeyY", windowsVirtualKeyCode:89, modifiers:2});
+  await cdp("Input.dispatchKeyEvent", {type:"keyUp", key:"y", code:"KeyY", windowsVirtualKeyCode:89, modifiers:2});
+  await until(() => shapeCount("line"), "keyboard redo restores the line");
+  assert.equal(await shapeCount("line"), 1);
+  console.log("PASS document undo and keyboard redo after switching drafts; neighboring draft unaffected");
+  await tab("Export");
+  await evaluate("window.cadExport='';const original=URL.createObjectURL.bind(URL);URL.createObjectURL=(blob)=>{if(blob.type==='application/dxf')blob.text().then(v=>window.cadExport=v);return original(blob)};");
+  await click(button("Export Drawing Entities", ribbon), "export drawing");
+  assert.match(await until(() => evaluate("window.cadExport"), "DXF download"), /\nLINE\n/);
+  await back();
+  console.log("PASS four independent drafts, reopen with geometry, export DXF");
+
+  await click(query('[aria-label="Change Language"]'), "language switch");
+  await click(query('[role="menuitemradio"][lang="ar"]'), "Arabic");
+  await until(() => evaluate("document.documentElement.dir === 'rtl'"), "RTL");
+  await size(390, 844);
+  await cdp("Emulation.setEmulatedMedia", {features:[{name:"prefers-reduced-motion",value:"reduce"}]});
+  assert.equal(await evaluate("document.documentElement.lang"), "ar");
+  const narrow = await evaluate("(()=>{const home=document.querySelector('.studio-home');const tools=document.querySelector('.studio-tools');return {noOverflow:home.scrollWidth<=home.clientWidth+1,columns:getComputedStyle(tools).gridTemplateColumns.split(' ').length,animation:getComputedStyle(document.querySelector('.studio-hero')).animationName}})()");
+  assert.deepEqual(narrow, {noOverflow:true,columns:1,animation:"none"});
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.sidebar-panels')).visibility"), "hidden");
+  assert(await evaluate("document.querySelector('.nav-sidebar').getBoundingClientRect().bottom <= document.querySelector('.studio-home').getBoundingClientRect().top + 1"));
+  const arabicNew = button("إنشاء مخطط جديد", home);
+  assert(await evaluate("(()=>{const b=" + arabicNew + ";const r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()"));
+  await capture("cad-acceptance-mobile-ar.png");
+  await click(button("خط", home), "Arabic line shortcut");
+  await until(() => evaluate("Boolean(" + stage + ")"), "Arabic stage");
+  await back();
+  console.log("PASS Arabic RTL, 390px responsive layout, reduced motion, Arabic shortcut");
+
+  await size(1366, 900);
+  await click(query('[aria-label="تغيير اللغة"]'), "change back to English");
+  await click(query('[role="menuitemradio"][dir="ltr"]'), "English");
+  await upload("acceptance-plan.dxf", sampleDxf, "application/dxf");
+  await until(() => evaluate("Boolean(" + stage + ") && Boolean(" + stage + ".querySelector('canvas'))"), "DXF canvas");
+  await click(query("[data-dxf-import-report] summary"), "DXF import report");
+  assert(await evaluate("document.querySelector('[data-dxf-import-report]').innerText.includes('AC1015')"));
+  assert(await evaluate("document.querySelector('[data-dxf-import-report]').innerText.includes('utf-8')"));
+  for (const [name, content, notice] of [
+    ["invalid.dxf", "Ordinary text", "No valid text DXF structure"],
+    ["binary.dxf", "AutoCAD Binary DXF\r\n\x1a\x00", "This is a binary DXF"],
+    ["renamed.dxf", "AC1015\x00", "The file contains DWG data"],
+    ["invalid-number.dxf", sampleDxf.replace("\n1000\n", "\n1e999\n"), "invalid or out-of-range geometry"],
+  ]) {
+    await drop(name, content);
+    await until(() => evaluate("document.querySelector('.toast-container').innerText.includes(" + JSON.stringify(notice) + ")"), name + " rejection");
+    assert(await evaluate("Boolean(" + stage + ".querySelector('canvas'))"));
+    assert(await evaluate("document.querySelector('[data-dxf-import-report]').innerText.includes('AC1015')"));
+    assert(!await evaluate("(localStorage.getItem('dwg_fastview_ar_saved_drawings_meta_v1') || '').includes(" + JSON.stringify(name) + ")"));
+  }
+  console.log("PASS DXF worker diagnostics and four rejected inputs leave the current drawing and saved list intact");
+
+  await evaluate("(()=>{const files=new DataTransfer();files.items.add(new File([new Uint8Array(32*1024*1024+1)],'oversize.dxf'));document.querySelector('.app-shell').dispatchEvent(new DragEvent('drop',{dataTransfer:files,bubbles:true,cancelable:true}));})()");
+  await until(() => evaluate("document.querySelector('.toast-container').innerText.includes('32 MiB limit')"), "reject oversized DXF");
+  assert(await evaluate("Boolean(" + stage + ".querySelector('canvas'))"));
+  await evaluate("window.NativeCadWorker=window.Worker;window.Worker=class extends window.NativeCadWorker{postMessage(...args){window.setTimeout(()=>super.postMessage(...args),350)}}");
+  await drop("cancelled.dxf", sampleDxf);
+  await click(button("Cancel", query(".toast-container")), "cancel pending DXF worker");
+  await until(() => evaluate("document.querySelector('.toast-container').innerText.includes('DXF import cancelled')"), "cancelled status");
+  await evaluate("window.Worker=window.NativeCadWorker");
+  assert(await evaluate("Boolean(" + stage + ".querySelector('canvas'))"));
+
+  await evaluate("window.NativeCadSetTimeout=window.setTimeout;window.setTimeout=(callback,delay,...args)=>window.NativeCadSetTimeout(callback,delay===15000?120:delay,...args);window.Worker=class extends window.NativeCadWorker{postMessage(){}}");
+  await drop("timed-out.dxf", sampleDxf);
+  await until(() => evaluate("document.querySelector('.toast-container').innerText.includes('DXF parsing timed out')"), "worker deadline");
+  await evaluate("window.Worker=window.NativeCadWorker;window.setTimeout=window.NativeCadSetTimeout");
+  assert(await evaluate("Boolean(" + stage + ".querySelector('canvas'))"));
+  await back();
+  assert(await evaluate("document.querySelector('.studio-drawings').innerText.includes('acceptance-plan')"));
+  assert(!await evaluate("/cancelled|timed-out/.test(document.querySelector('.studio-drawings').innerText)"));
+  console.log("PASS DXF upload, size rejection, cancellation and simulated worker deadline without committing interrupted imports");
+
+  const partialDxf = sampleDxf.replace(/0\nENDSEC\n0\nEOF$/, "0\nIMAGE\n10\n0\n20\n0\n0\nENDSEC");
+  await upload("partial.dxf", partialDxf, "application/dxf");
+  await until(() => evaluate("Boolean(document.querySelector('[data-dxf-import-report]'))"), "recover readable DXF records");
+  await click(query("[data-dxf-import-report] summary"), "partial DXF import report");
+  assert(await evaluate("document.querySelector('[data-dxf-import-report]').innerText.includes('1 unsupported')"));
+  assert(await evaluate("document.querySelector('[data-dxf-import-report]').innerText.includes('This file is incomplete')"));
+  await back();
+  console.log("PASS partial DXF shows readable geometry and explicit unsupported/truncation notices");
+
+  await upload("acceptance-plan.pdf", samplePdf(), "application/pdf");
+  await until(() => evaluate("Boolean(" + stage + ") && [..." + stage + ".querySelectorAll('img')].some(i=>i.complete&&i.naturalWidth>0)"), "PDF renders", 110);
+  await tab("Measure");
+  await click(button("Distance", ribbon), "distance tool");
+  await pointer(0.36, 0.37);
+  await pointer(0.59, 0.37);
+  console.log("PASS PDF upload and rendering");
+  await until(() => evaluate("Boolean(" + button("Add to Table", query(".qto-measurement-dock")) + ")"), "distance finishes automatically after 2 points");
+  await click(button("Add to Table", query(".qto-measurement-dock")), "save distance");
+  await back();
+  assert(await evaluate("[...document.querySelectorAll('.studio-drawing')].some(b=>b.innerText.includes('acceptance-plan')&&/1 measurement/i.test(b.innerText))"));
+  console.log("PASS two-point distance, saved to the correct drawing, no runtime errors");
+
+  const saved = () => until(() => evaluate("[...document.querySelectorAll('[role=status]')].some(e=>e.textContent==='Saved in this browser')"), "local save completes");
+  const saveStatus = "document.querySelector('.studio-viewer-ribbon').nextElementSibling.querySelector('[role=status]')";
+  const nameSelector = (id, documentName = "document") =>
+    "[..." + documentName + ".querySelectorAll('.studio-drawing')].find(b=>b.textContent.includes(" + JSON.stringify(id.slice(8,16).toUpperCase()) + "))";
+  const reloadHome = async () => {
+    await cdp("Page.reload");
+    await until(() => evaluate("Boolean(" + home + ")"), "reload to home");
+  };
+  const readLocal = (id) => evaluate("new Promise((resolve,reject)=>{const q=indexedDB.open('cad-studio-native-drawings',1);q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const tx=db.transaction('drafts');const get=tx.objectStore('drafts').get(" + JSON.stringify(id) + ");get.onsuccess=()=>resolve(get.result);tx.oncomplete=()=>db.close()}})");
+  await click(button("Line", home), "create a native drawing");
+  await until(() => evaluate("Boolean(" + stage + ")"), "new native canvas");
+  await pointer(0.33, 0.38);
+  await pointer(0.55, 0.52);
+  await until(() => shapeCount("line"), "native line");
+  await saved();
+  await evaluate("window.nativeDownload='';const originalNative=URL.createObjectURL.bind(URL);URL.createObjectURL=(blob)=>{if(blob.type==='application/json') blob.text().then(v=>window.nativeDownload=v);return originalNative(blob)}");
+  await click(button("Save Drawing File"), "export the native drawing");
+  const native = await until(() => evaluate("window.nativeDownload"), "native download contains JSON");
+  const { document: downloaded, version } = JSON.parse(native);
+  const id = downloaded.id;
+  assert.equal(version, 1);
+  assert.equal(downloaded.entities.length, 1);
+  assert.equal(JSON.parse((await readLocal(id)).current).document.entities[0].id, downloaded.entities[0].id);
+  await reloadHome();
+  await click(nameSelector(id), "reopen autosaved native drawing");
+  await until(() => evaluate("Boolean(" + stage + ")"), "restored native canvas");
+  assert.equal(await shapeCount("line"), 1);
+  await back();
+  const count = await evaluate("document.querySelectorAll('.studio-drawing').length");
+  await upload("truncated.cadstudio", native.slice(0, 40), "application/json");
+  await until(() => evaluate("document.body.innerText.includes('Invalid CAD Studio file')"), "reject truncated native file");
+  await upload("future.cadstudio", JSON.stringify({...JSON.parse(native), version:2}), "application/json");
+  await until(() => evaluate("document.body.innerText.includes('Unsupported drawing file version')"), "reject future snapshot version");
+  assert.equal(await evaluate("document.querySelectorAll('.studio-drawing').length"), count);
+  await upload("backup.cadstudio", native, "application/json");
+  await until(() => evaluate("Boolean(" + stage + ")"), "open native file into independent copy");
+  assert.equal(await shapeCount("line"), 1);
+  await saved();
+  await back();
+  assert.equal(await evaluate("document.querySelectorAll('.studio-drawing').length"), count + 1);
+  console.log("PASS native file download, reopening after reload, malformed/future file rejection, and import as a copy");
+
+  await click(nameSelector(id), "restore original before storage failure");
+  await until(() => evaluate("Boolean(" + stage + ")"), "canvas for storage failure");
+  await evaluate("window.originalPut=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(...args){if(this.name==='drafts'){this.transaction.abort();return}return window.originalPut.apply(this,args)}");
+  await click(button("Line", ribbon), "line tool for simulated save failure");
+  await pointer(0.36, 0.48);
+  await pointer(0.52, 0.59);
+  await until(() => evaluate(saveStatus + ".textContent==='Could not save the local draft'"), "failed save status");
+  assert.equal(await shapeCount("line"), 2);
+  assert.equal(JSON.parse((await readLocal(id)).current).document.entities.length, 1);
+  await evaluate("IDBObjectStore.prototype.put=window.originalPut");
+  await click(button("Retry Save"), "retry native save");
+  await saved();
+  const installed = await readLocal(id);
+  assert.equal(JSON.parse(installed.current).document.entities.length, 2);
+  assert.equal(JSON.parse(installed.previous).document.entities.length, 1);
+  console.log("PASS aborted write preserves last saved revision and permits retry");
+
+  await evaluate("window.peer=window.open(location.origin,'cad-peer');Boolean(window.peer)");
+  await until(() => evaluate("Boolean(window.peer?.document?.querySelector('.studio-home'))"), "second tab loaded");
+  await click(nameSelector(id, "window.peer.document"), "second tab opens same draft");
+  const peerStage = "window.peer.document.querySelector('[aria-label=\"Drawing Canvas\"]')";
+  await until(() => evaluate("Boolean(" + peerStage + ")"), "second tab canvas");
+  await click(button("Line", "window.peer.document.querySelector('#viewer-ribbon-tools')"), "line tool in second tab");
+  for (const x of [0.28, 0.50]) {
+    await evaluate("(()=>{const el=" + peerStage + ";const r=el.getBoundingClientRect();el.dispatchEvent(new window.peer.MouseEvent('click',{bubbles:true,clientX:r.left+r.width*" + x + ",clientY:r.top+r.height*.44}));})()");
+  }
+  await until(async () => JSON.parse((await readLocal(id)).current).document.entities.length === 3, "second tab commits its revision");
+  await cdp("Page.bringToFront");
+  await pointer(0.30, 0.63);
+  await pointer(0.49, 0.72);
+  await until(() => evaluate(saveStatus + ".textContent==='Another tab saved a different version'"), "first tab reports concurrent edit");
+  assert.equal(await shapeCount("line"), 3);
+  const committed = await readLocal(id);
+  const installedPeer = JSON.parse(committed.current);
+  assert.equal(installedPeer.document.entities.length, 3);
+  assert.equal(installedPeer.document.entities[2].points[0].y, installedPeer.document.entities[2].points[1].y);
+  await evaluate("window.peer.close()");
+  console.log("PASS independent tabs conflict without replacing the committed drawing");
+
+  await evaluate("new Promise((resolve,reject)=>{const q=indexedDB.open('cad-studio-native-drawings',1);q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const tx=db.transaction('drafts','readwrite');tx.objectStore('drafts').put(" + JSON.stringify({...committed, current:"{"}) + ");tx.oncomplete=()=>{db.close();resolve(true)};tx.onerror=()=>reject(tx.error)}})");
+  await reloadHome();
+  await until(() => evaluate("/Recovered 1 drawing/i.test(document.body.innerText)"), "restored the previous valid revision");
+  await click(nameSelector(id), "open recovered revision");
+  await until(() => evaluate("Boolean(" + stage + ")"), "recovered canvas");
+  assert.equal(await shapeCount("line"), 2);
+  await saved();
+  assert.equal(JSON.parse((await readLocal(id)).current).document.entities.length, 2);
+  assert.deepEqual(errors, []);
+  console.log("PASS backup recovery after a corrupted current record, with no runtime errors");
+
+  await back();
+  await evaluate("window.arabicCanvasCalls=[];window.originalCadFillText=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){if(text.includes('CAD-42')) window.arabicCanvasCalls.push({text,direction:this.direction,anchor:this.textAlign});return window.originalCadFillText.call(this,text,...args)};");
+  await upload("arabic-plot-fixture.dxf", fs.readFileSync(path.join(root, ".wrangler/arabic-plot-fixture.dxf"), "utf8"), "application/dxf");
+  await until(() => evaluate("window.arabicCanvasCalls.length>=2"), "production DXF Canvas draws both Arabic labels");
+  const canvas = await evaluate("window.arabicCanvasCalls.slice(0,2)");
+  assert.match(canvas[0].text, /^مِقْطَعٌ/);
+  assert.equal(canvas[0].direction, "rtl");
+  assert.equal(canvas[0].anchor, "right");
+  assert.match(canvas[1].text, /^CAD-42/);
+  assert.equal(canvas[1].direction, "ltr");
+  assert.equal(canvas[1].anchor, "left");
+  const beforeZoom = await evaluate("window.arabicCanvasCalls.length");
+  await evaluate("(()=>{const el=document.querySelector('[aria-label=\"Drawing Canvas\"]');const r=el.getBoundingClientRect();el.dispatchEvent(new WheelEvent('wheel',{deltaY:168,clientX:r.x+r.width/2,clientY:r.y+r.height/2,bubbles:true,cancelable:true}));})()");
+  await until(() => evaluate("window.arabicCanvasCalls.length>" + beforeZoom), "show all mixed labels together");
+  const textScreenshot = await cdp("Page.captureScreenshot", {format:"png"});
+  fs.writeFileSync(path.join(root, ".wrangler", "arabic-dxf-canvas.png"), Buffer.from(textScreenshot.data,"base64"));
+  await evaluate("CanvasRenderingContext2D.prototype.fillText=window.originalCadFillText");
+  console.log("PASS production Canvas paints RTL and LTR mixed DXF labels with independent physical anchors");
+
+  const pdfSearch = await evaluate(`(async()=>{
+    const lib=await import('/proof/pdf.mjs');
+    lib.GlobalWorkerOptions.workerSrc='/proof/pdf.worker.mjs';
+    const old=globalThis.pdfjsLib;
+    globalThis.pdfjsLib=lib;
+    const {EventBus,PDFFindController,FindState}=await import('/proof/pdf_viewer.mjs');
+    const loading=lib.getDocument({url:new URL('/proof/arabic.pdf',location.href).href});
+    const pdf=await loading.promise;
+    const page=await pdf.getPage(1);
+    const text=(await page.getTextContent()).items.map(x=>x.str);
+    const query=async text=>new Promise((resolve,reject)=>{
+      const bus=new EventBus();
+      const finder=new PDFFindController({eventBus:bus,linkService:{page:1,pagesCount:1}});
+      finder.setDocument(pdf);
+      const timer=setTimeout(()=>reject(Error('Search did not settle: '+text)),5000);
+      bus.on('updatefindcontrolstate', event=>{
+        if (event.state===FindState.PENDING) return;
+        clearTimeout(timer);
+        resolve(event.state === FindState.FOUND);
+      });
+      bus.dispatch('find',{query:text,phraseSearch:true,caseSensitive:false,matchDiacritics:false});
+    });
+    try {return {text,arabic:await query('مقطع عربي'),latin:await query('CAD-42'),unit:await query('100 mm')};}
+    finally {await loading.destroy();globalThis.pdfjsLib=old;}
+  })()`);
+  console.log("PDF.js search:", JSON.stringify({arabic:pdfSearch.arabic,latin:pdfSearch.latin,unit:pdfSearch.unit}));
+  assert(pdfSearch.text.some((entry)=>typeof entry==="string"&&/[\u0600-\u06ff\ufb50-\ufdff\ufe70-\ufeff]/u.test(entry)));
+  assert.equal(pdfSearch.latin, true);
+  assert.equal(pdfSearch.unit, true);
+  assert.deepEqual(errors, []);
+  console.log("PASS Latin identifier and reference dimension are searchable; Arabic phrase search was characterized separately");
+
+  const printPdf = async (output, expected) => {
+    await tab("Export");
+    await click(button("Print / save PDF", ribbon), "actual application print command");
+    const frame = "document.querySelector('iframe[data-cad-print]')";
+    await until(() => evaluate("Boolean(" + frame + "?.contentDocument?.querySelector('main>img')?.naturalWidth)"), "print frame image ready");
+    const overlay = await evaluate("[..." + frame + ".contentDocument.querySelectorAll('main svg text')].map(node=>({text:node.textContent,direction:node.getAttribute('direction'),anchor:node.getAttribute('text-anchor')}))");
+    for (const label of expected) {
+      assert(overlay.some((row) => row.text.includes(label.text) && row.direction === label.direction && row.anchor === label.anchor), JSON.stringify(overlay));
+    }
+    const html = await evaluate(`(async()=>{
+      const doc=${frame}.contentDocument;
+      const img=doc.querySelector('main>img');
+      const blob=await fetch(img.src).then(r=>r.blob());
+      const data=await new Promise(resolve=>{const read=new FileReader();read.onload=()=>resolve(read.result);read.readAsDataURL(blob);});
+      const copied=doc.documentElement.cloneNode(true);
+      copied.querySelector('main>img').src=data;
+      return '<!doctype html>'+copied.outerHTML;
+    })()`);
+    const {frameTree} = await cdp("Page.getFrameTree");
+    await cdp("Page.setDocumentContent", {frameId:frameTree.frame.id,html});
+    await until(() => evaluate("Boolean(document.querySelector('main>img')?.naturalWidth)"), "promoted print document is ready");
+    const pdf = await cdp("Page.printToPDF", {preferCSSPageSize:true,displayHeaderFooter:false,printBackground:true});
+    fs.writeFileSync(path.join(root, ".wrangler", output), Buffer.from(pdf.data,"base64"));
+  };
+  await printPdf("cad-app-arabic-dxf.pdf", [
+    { text:"مِقْطَعٌ", direction:"rtl", anchor:"start" },
+    { text:"CAD-42 (", direction:"ltr", anchor:"start" },
+    { text:"مَسَافَةُ", direction:"rtl", anchor:"start" },
+  ]);
+  console.log("PASS actual DXF print command produces a PDF with RTL Arabic and LTR mixed labels");
+  await cdp("Page.navigate", {url});
+  await until(() => evaluate("Boolean(" + home + ")"), "reload for native print");
+  await click(button("New Drawing", home), "create native drawing for PDF");
+  await until(() => evaluate("Boolean(" + stage + ")"), "native drawing canvas ready");
+  await tab("Markup");
+  await click(button("Multiline Text", ribbon), "native multiline text");
+  await evaluate(`(()=>{const field=document.querySelector('.qto-measurement-dock input');if(!field)throw Error('native text field missing');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'مِقْطَعٌ عَرَبِيّ (CAD-42)');field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await pointer(0.32,0.40);
+  await until(() => evaluate("Boolean([...document.querySelectorAll('svg text')].find(node=>node.textContent.includes('مِقْطَعٌ')))"), "native Arabic text assigned");
+  await printPdf("cad-app-arabic-native.pdf", [{text:"مِقْطَعٌ", direction:"rtl", anchor:"end"}]);
+  assert.deepEqual(errors, []);
+  console.log("PASS native Arabic text survives the application print path without a DXF background");
+}
+
+run().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => {
+  socket?.close();
+  if (chrome?.pid) spawnSync("taskkill.exe", ["/pid", String(chrome.pid), "/t", "/f"], {stdio:"ignore", windowsHide:true});
+  server.close();
+  fs.rmSync(profile, {recursive:true, force:true, maxRetries:6, retryDelay:150});
+});

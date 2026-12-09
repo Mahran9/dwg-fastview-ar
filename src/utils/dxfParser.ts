@@ -8,6 +8,8 @@ import { buildDisplayList } from "./cad/displayList";
 import { renderDisplayList, onDarkColor as cadOnDark, DARK_BG } from "./cad/cadRenderer";
 import { DxfLayerInfo, ExtractedCadQuantity, TradeCategory } from "../types";
 import { t as tr, isEn } from "../i18n";
+import { checkDxfExpansion, checkDxfText, DxfImportError } from "./cad/dxfImportPolicy";
+import type { CanvasTextRun } from "./cad/canvasText";
 
 
 
@@ -736,6 +738,8 @@ export interface ParsedDxfResult {
   encodingSuspects?: string[];
   /** What the reader skipped or could not draw (shown to the person in English and Arabic). */
   loadReport?: CadReadReport;
+  /** Encoding selected when this drawing was imported from a text DXF. */
+  sourceEncoding?: string;
 }
 
 export interface HiddenLayerRecord {
@@ -792,14 +796,14 @@ function exactGeometryKey(entity: any, type: string): string | null {
 const MOJIBAKE_RE = /\uFFFD|[ØÙ][\u0080-\u00BF]|Ã[\u0080-\u00BF]/;
 
 export function parseDxfContent(dxfString: string): ParsedDxfResult {
+  checkDxfText(dxfString);
   // Tolerant reader: a broken entity is skipped and counted, a truncated file keeps what was read.
   const { parsed, report, styleFonts } = readDxfText(dxfString);
+  checkDxfExpansion(parsed);
   // Arabic typed with keyboard-mapped CAD fonts (sosa.shx…): decoded by each text's style font.
   fixArabicCadTexts(parsed, styleFonts);
   normalizeParsed(parsed, report);
-  if (!parsed.entities.length && !Object.keys(parsed.blocks).length) {
-    throw new Error(tr("تعذر قراءة ملف DXF: ") + tr("تنسيق غير صالح"));
-  }
+  if (!parsed.entities.length) throw new DxfImportError("no-geometry");
   const result = analyzeParsedDxfObject(parsed);
   result.loadReport = report;
   return result;
@@ -1968,6 +1972,7 @@ export interface DxfRenderOptions {
   showLineweight?: boolean;
   /** Handles of entities drawn as selected. */
   selected?: Set<string>;
+  collectText?: (run: CanvasTextRun) => void;
 }
 
 /** Model-space background of the dark (CAD) view. */
@@ -2035,6 +2040,7 @@ export function renderDxfToCanvas(
       showLineweight: opts.showLineweight !== false,
       highlightLayer: highlightedLayer,
       selected: opts.selected,
+      collectText: opts.collectText,
     }, zoom, vis);
   } catch (err) {
     // Never a blank screen because of one drawing problem: report it and keep what was drawn.

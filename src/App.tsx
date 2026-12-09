@@ -1,6 +1,5 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
-  Upload,
   Plus,
   LayoutDashboard,
   Sun,
@@ -11,20 +10,34 @@ import {
   Check,
   AlertTriangle,
   Info,
-  ExternalLink,
   Globe,
   ArrowLeft,
   Search,
   X,
 } from "lucide-react";
-import { BlueprintViewer } from "./components/BlueprintViewer";
+import { BlueprintViewer, type NewDrawingTool } from "./components/BlueprintViewer";
+import {
+  appendDrawingLine,
+  createDrawingDocument,
+  createDrawingLine,
+  projectDrawing,
+  redoDrawing,
+  undoDrawing,
+  updateDrawingFromStage,
+  type DrawingDocument,
+  type DrawnElement,
+} from "./cad/drawingDocument";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { isRecord, isMeasurementPin, isMarkup, isCalibration } from "./utils/sheetStateValidation";
+import { StudioHome } from "./screens/StudioHome";
+import { decodeDrawingSnapshot, DRAWING_EXTENSION, DrawingSnapshotError, encodeDrawingSnapshot, MAX_SNAPSHOT_BYTES, type DrawingDraft } from "./cad/drawingSnapshot";
+import { useDrawingDraftStorage } from "./cad/useDrawingDraftStorage";
+import { downloadBlob } from "./utils/viewerExport";
 import { catalog, initBuiltInTools } from "./cad/registry/toolCatalog";
 import { toggleTheme, effectiveTheme, initTheme } from "./theme";
-import { t as tr, td, getLang, setLang, dir, applyLang, dateLocale, LANGUAGE_CHANGE_EVENT } from "./i18n";
+import { t as tr, td, getLang, setLang, dir, applyLang, LANGUAGE_CHANGE_EVENT } from "./i18n";
 import type { BlueprintSheet, DisciplineType, DrawingEntityProperties, MeasurementPin, SheetMarkup } from "./types";
-import { parseDxfContent } from "./utils/dxfParser";
-import { decodeDxfBuffer, explainUnreadableDxf } from "./claude_merged/utils/dxfDecode";
+import { dxfImportMessage, DXF_OPENED_EVENT, openDxfImport } from "./utils/cad/openDxfImport";
 import { LayersPanel } from "./components/sidebar/LayersPanel";
 import { MeasurePanel } from "./components/sidebar/MeasurePanel";
 import { NotesPanel } from "./components/sidebar/NotesPanel";
@@ -61,45 +74,6 @@ interface PersistedSheetState {
   pdfPageNumber?: number;
   layerState?: Record<string, boolean>;
   frozenLayerState?: Record<string, boolean>;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function isMeasurementPin(value: unknown): value is MeasurementPin {
-  if (!isRecord(value)) return false;
-  const isPoint = (point: unknown) => isRecord(point)
-    && typeof point.x === "number" && Number.isFinite(point.x)
-    && typeof point.y === "number" && Number.isFinite(point.y);
-  const validCoordinates = value.coordinates === undefined
-    || (isRecord(value.coordinates) && isPoint(value.coordinates) && typeof value.coordinates.unit === "string");
-  return typeof value.id === "string" && typeof value.sheetId === "string"
-    && ["count", "length", "area", "angle", "radius", "point"].includes(String(value.type))
-    && typeof value.label === "string" && typeof value.calculatedValue === "number"
-    && Number.isFinite(value.calculatedValue) && typeof value.color === "string"
-    && typeof value.unit === "string" && Array.isArray(value.points) && value.points.every(isPoint)
-    && validCoordinates;
-}
-
-function isMarkup(value: unknown): value is SheetMarkup {
-  if (!isRecord(value)) return false;
-  const validPoint = (point: unknown) => isRecord(point)
-    && typeof point.x === "number" && Number.isFinite(point.x)
-    && typeof point.y === "number" && Number.isFinite(point.y);
-  return typeof value.id === "string" && typeof value.color === "string"
-    && ["cloud", "rect", "line", "arrow", "ellipse", "pen", "text"].includes(String(value.kind))
-    && Array.isArray(value.points) && value.points.every(validPoint);
-}
-
-function isCalibration(value: unknown): value is NonNullable<BlueprintSheet["calibration"]> {
-  if (!isRecord(value)) return false;
-  const validPoint = (point: unknown) => isRecord(point)
-    && typeof point.x === "number" && Number.isFinite(point.x)
-    && typeof point.y === "number" && Number.isFinite(point.y);
-  return typeof value.metersPerPixel === "number" && Number.isFinite(value.metersPerPixel) && value.metersPerPixel > 0
-    && typeof value.referenceMeters === "number" && Number.isFinite(value.referenceMeters) && value.referenceMeters > 0
-    && validPoint(value.p1) && validPoint(value.p2) && typeof value.calibratedAt === "string";
 }
 
 function validateImportedSheetState(state: Record<string, unknown>): void {
@@ -221,16 +195,16 @@ function createBlankSheet(file: File, type: "pdf" | "dxf" | "image"): BlueprintS
   };
 }
 
-function createEmptyCanvasSheet(): BlueprintSheet {
-  const id = newSheetId();
+function createEmptyCanvasSheet(id = `drawing-${crypto.randomUUID()}`): BlueprintSheet {
+  const code = id.slice(8, 16).toUpperCase();
   return {
     id,
     sourceKey: `blank:${id}`,
-    code: `S-${(Date.now() % 10000).toString().padStart(4, "0")}`,
+    code,
     title: tr("لوحة عمل فارغة"),
     discipline: tr("معماري") as DisciplineType,
     fileType: "dxf",
-    fileName: "blank.dxf",
+    fileName: `drawing-${code}.dxf`,
     fileSize: "0 " + tr("كيلوبايت"),
     scale: tr("غير معاير"),
     status: "new",
@@ -243,6 +217,8 @@ function createEmptyCanvasSheet(): BlueprintSheet {
 type NavSection = "home" | "viewer" | "sheets";
 type SidebarPanel = "layers" | "measurements" | "notes" | "properties" | null;
 
+const EMPTY_DRAWING: DrawnElement[] = [];
+
 export default function App() {
   const appShellRef = useRef<HTMLDivElement>(null);
   const languageMenuRef = useRef<HTMLDivElement>(null);
@@ -250,6 +226,12 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [sheets, setSheets] = useState<BlueprintSheet[]>([]);
   const [activeSheetId, setActiveSheetId] = useState<string>("");
+  const [drawingLaunch, setDrawingLaunch] = useState<{ sheetId: string; tool: NewDrawingTool }>();
+  const dxfImportRef = useRef<AbortController | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
+  const [loadingDxf, setLoadingDxf] = useState(false);
+  const [drawingsBySheet, setDrawingsBySheet] = useState<Record<string, DrawingDocument>>({});
+  const nativeIds = useRef(new Set<string>());
   const [dragActive, setDragActive] = useState(false);
   const [dark, setDark] = useState(() => effectiveTheme() === "dark");
   const [langEn, setLangEn] = useState(getLang() === "en");
@@ -268,7 +250,53 @@ export default function App() {
   const [commandResults, setCommandResults] = useState<ReturnType<typeof catalog.search> | null>(null);
   const [activeToolId, setActiveToolId] = useState<string>("");
 
+  const restoreNative = useCallback((drafts: DrawingDraft[]) => {
+    const additions = drafts.filter(({ document }) => {
+      if (nativeIds.current.has(document.id)) return false;
+      nativeIds.current.add(document.id);
+      return true;
+    });
+    if (!additions.length) return;
+    setSheets((previous) => [...previous, ...additions.map(({ document, sheet }) => ({
+      ...createEmptyCanvasSheet(document.id),
+      ...sheet,
+    }))]);
+    setDrawingsBySheet((previous) => ({
+      ...previous,
+      ...Object.fromEntries(additions.map(({ document }) => [document.id, document])),
+    }));
+  }, []);
+  const nativeDrafts = useMemo(() => sheets.flatMap((sheet): DrawingDraft[] => {
+    const document = drawingsBySheet[sheet.id];
+    return sheet.sourceKey?.startsWith("blank:") && document ? [{ document, sheet }] : [];
+  }), [sheets, drawingsBySheet]);
+  const { statuses: draftStatuses, notice: draftNotice, retry: retryDraft, waitForRestore } = useDrawingDraftStorage(nativeDrafts, restoreNative);
   const activeSheet = sheets.find((s) => s.id === activeSheetId) || sheets[0];
+  const activeDrawing = activeSheet ? drawingsBySheet[activeSheet.id] : undefined;
+  const drawnElements = useMemo(() => activeDrawing ? projectDrawing(activeDrawing) : EMPTY_DRAWING, [activeDrawing]);
+  const hasTemporaryDrawings = Object.keys(draftStatuses).some((id) => draftStatuses[id] !== "saved")
+    || Object.entries(drawingsBySheet).some(([id, { entities }]) => !nativeIds.current.has(id) && entities.length > 0);
+
+  const updateActiveDrawing = (update: (document: DrawingDocument) => DrawingDocument) => {
+    if (!activeSheet) return;
+    const { id } = activeSheet;
+    setDrawingsBySheet((previous) => {
+      const document = previous[id] ?? createDrawingDocument(id);
+      const next = update(document);
+      return next === document ? previous : { ...previous, [id]: next };
+    });
+  };
+
+  useEffect(() => {
+    if (!hasTemporaryDrawings) return;
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
+  }, [hasTemporaryDrawings]);
+
   const activeLayerState = activeSheet
     ? layerStatesBySheet[activeSheet.id] ?? loadLayerState(activeSheet.id)
     : {};
@@ -337,6 +365,7 @@ export default function App() {
 
   useEffect(() => {
     for (const sheet of sheets) {
+      if (sheet.sourceKey?.startsWith("blank:")) continue;
       const sourceKey = sheet.sourceKey || `id:${sheet.id}`;
       const state: PersistedSheetState = {
         measurementPins: sheet.measurementPins || [],
@@ -363,7 +392,7 @@ export default function App() {
       const stored = localStorage.getItem("qto-recent-files");
       if (stored) {
         const parsed = JSON.parse(stored);
-        setRecentFiles(parsed.slice(0, 5));
+        setRecentFiles(parsed.filter((sheet: BlueprintSheet) => !sheet.sourceKey?.startsWith("blank:")).slice(0, 5));
       }
     } catch { /* ignore */ }
   }, []);
@@ -394,12 +423,51 @@ export default function App() {
   };
 
   const showToast = (msg: string, type: "info" | "success" | "error" = "info") => {
+    window.clearTimeout(toastTimer.current);
     setToast({ msg, type });
-    setTimeout(() => setToast(null), 4000);
+    toastTimer.current = window.setTimeout(() => setToast(null), 4000);
   };
 
+  const cancelDxfImport = () => {
+    dxfImportRef.current?.abort();
+    dxfImportRef.current = null;
+    setLoadingDxf(false);
+  };
+
+  useEffect(() => () => {
+    dxfImportRef.current?.abort();
+    window.clearTimeout(toastTimer.current);
+  }, []);
+
   const handleFileSelect = async (file: File) => {
+    cancelDxfImport();
     const extension = file.name.split(".").pop()?.toLowerCase() || "";
+    if (`.${extension}` === DRAWING_EXTENSION) {
+      try {
+        if (file.size > MAX_SNAPSHOT_BYTES) throw new DrawingSnapshotError("size");
+        const decoded = decodeDrawingSnapshot(await file.text());
+        await waitForRestore();
+        const isCopy = nativeIds.current.has(decoded.document.id);
+        const id = isCopy ? `drawing-${crypto.randomUUID()}` : decoded.document.id;
+        const draft = isCopy ? {
+          document: { ...decoded.document, id },
+          sheet: {
+            ...decoded.sheet,
+            measurementPins: decoded.sheet.measurementPins.map((pin) => ({ ...pin, sheetId: id })),
+          },
+        } : decoded;
+        restoreNative([draft]);
+        setActiveSheetId(id);
+        setActiveNav("viewer");
+        showToast(tr(isCopy ? "فُتح الملف كنسخة مستقلة لحماية المخطط الموجود." : "تم فتح مخطط CAD Studio."), "success");
+      } catch (error) {
+        const reason = error instanceof DrawingSnapshotError ? error.reason : "invalid";
+        showToast(tr(reason === "version" ? "إصدار ملف المخطط غير مدعوم."
+          : reason === "size" ? "ملف المخطط أكبر من الحد المسموح (32 م.ب)."
+          : "تعذر فتح المخطط. ملف CAD Studio غير صالح."), "error");
+      }
+      return;
+    }
     const type = extension === "pdf" ? "pdf"
       : extension === "dxf" || extension === "dwg" ? "dxf"
       : ["png", "jpg", "jpeg"].includes(extension) ? "image"
@@ -417,10 +485,18 @@ export default function App() {
       sheet.calibration = persistedState.calibration;
       sheet.calibrationByPage = persistedState.calibrationByPage;
     }
-    showToast(tr("جارٍ قراءة الملف…"), "info");
+    const dxfImport = extension === "dxf" ? new AbortController() : null;
+    if (dxfImport) {
+      dxfImportRef.current = dxfImport;
+      setLoadingDxf(true);
+      setToast(null);
+    } else {
+      showToast(tr("جارٍ قراءة الملف…"), "info");
+    }
     try {
-      const arrayBuffer = await file.arrayBuffer();
-      if (type === "pdf") {
+      if (extension === "dwg" && file.size > 150 * 1024 * 1024) throw new Error(tr("ملف CAD كبير جداً (أكثر من 150 م.ب)."));
+      const arrayBuffer = dxfImport ? undefined : await file.arrayBuffer();
+      if (type === "pdf" && arrayBuffer) {
         const { renderPdfPage } = await import("./utils/pdfProcessor");
         const rendered = await renderPdfPage(arrayBuffer, persistedState?.pdfPageNumber || 1, 2);
         sheet.imageUrl = rendered.dataUrl;
@@ -434,18 +510,15 @@ export default function App() {
           showToast(tr("تم فتح PDF بلا طبقة نص قابلة للاستخراج؛ قد تظل هندسته المتجهة متاحة للتحليل."), "info");
         }
       } else if (type === "dxf") {
-        if (file.size > 150 * 1024 * 1024) throw new Error(tr("ملف CAD كبير جداً (أكثر من 150 م.ب)."));
         let parsed;
-        if (extension === "dwg") {
+        if (dxfImport) {
+          parsed = await openDxfImport(file, dxfImport.signal);
+          if (dxfImport.signal.aborted || dxfImportRef.current !== dxfImport) return;
+        } else if (arrayBuffer) {
           const { readDwgFile } = await import("./utils/dwgReader");
           parsed = (await readDwgFile(arrayBuffer)).result;
-        } else {
-          const bytes = new Uint8Array(arrayBuffer);
-          const unreadable = explainUnreadableDxf(bytes);
-          if (unreadable) throw new Error(unreadable);
-          parsed = parseDxfContent(decodeDxfBuffer(bytes).text);
         }
-        if (!parsed.totalEntities || !parsed.parsedData?.entities?.length) {
+        if (!parsed?.totalEntities || !parsed.parsedData?.entities?.length) {
           throw new Error(tr("لم يُعثر على عناصر رسم قابلة للعرض في الملف."));
         }
         sheet.dxfLayers = parsed.layers;
@@ -454,7 +527,7 @@ export default function App() {
       } else if (type === "image") {
         sheet.imageUrl = URL.createObjectURL(file);
       }
-      (sheet as any)._fileBuffer = arrayBuffer;
+      if (arrayBuffer) (sheet as any)._fileBuffer = arrayBuffer;
       (sheet as any)._file = file;
       if (persistedState?.layerState) {
         setLayerStatesBySheet((previous) => ({ ...previous, [sheet.id]: persistedState.layerState! }));
@@ -468,10 +541,20 @@ export default function App() {
       setActiveSheetId(sheet.id);
       setActiveNav("viewer");
       addToRecent(sheet);
-      showToast(tr("تم تحميل الملف بنجاح"), "success");
+      if (dxfImport) window.dispatchEvent(new CustomEvent(DXF_OPENED_EVENT, { detail: file }));
+      const report = dxfImport ? sheet.dxfData?.loadReport : undefined;
+      const hasWarnings = report && (report.truncated || report.repairs.length
+        || Object.keys(report.skipped).length || Object.keys(report.unsupported).length);
+      showToast(tr(hasWarnings ? "فُتح DXF مع ملاحظات. راجع تقرير القراءة." : "تم تحميل الملف بنجاح"), hasWarnings ? "info" : "success");
     } catch (e) {
-      console.error(e);
-      showToast(tr("فشل تحميل الملف: ") + (e as Error).message, "error");
+      if (dxfImport) {
+        if (!dxfImport.signal.aborted && dxfImportRef.current === dxfImport) showToast(dxfImportMessage(e), "error");
+      } else {
+        console.error(e);
+        showToast(tr("فشل تحميل الملف: ") + (e as Error).message, "error");
+      }
+    } finally {
+      if (dxfImport && dxfImportRef.current === dxfImport) cancelDxfImport();
     }
   };
 
@@ -523,7 +606,7 @@ export default function App() {
         },
       };
     }));
-    savePersistedCalibration(activeSheet.fileName, calibration, pageNumber);
+    if (!activeSheet.sourceKey?.startsWith("blank:")) savePersistedCalibration(activeSheet.fileName, calibration, pageNumber);
     showToast(tr("تم اعتماد معايرة المقياس"), "success");
   };
 
@@ -685,6 +768,28 @@ export default function App() {
     fileInputRef.current?.click();
   };
 
+  const handleNewDrawing = (tool?: NewDrawingTool) => {
+    cancelDxfImport();
+    const sheet = createEmptyCanvasSheet();
+    nativeIds.current.add(sheet.id);
+    setDrawingsBySheet((previous) => ({ ...previous, [sheet.id]: createDrawingDocument(sheet.id) }));
+    setDrawingLaunch(tool ? { sheetId: sheet.id, tool } : undefined);
+    setSheets((prev) => [...prev, sheet]);
+    setActiveSheetId(sheet.id);
+    setActiveNav("viewer");
+  };
+
+  const saveNativeFile = () => {
+    if (!activeDrawing || !activeSheet) return;
+    try {
+      const snapshot = encodeDrawingSnapshot({ document: activeDrawing, sheet: activeSheet });
+      downloadBlob(new Blob([snapshot], { type: "application/json" }), `drawing-${activeSheet.code}${DRAWING_EXTENSION}`);
+      showToast(tr("تم تجهيز نسخة ملف المخطط للتنزيل."), "success");
+    } catch {
+      showToast(tr("تعذر تجهيز ملف المخطط للتنزيل."), "error");
+    }
+  };
+
   const handleCommandOpen = () => setCommandOpen(true);
   const handleCommandClose = () => { setCommandOpen(false); setCommandQuery(""); setCommandResults(null); };
   const handleCommandChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -708,7 +813,7 @@ export default function App() {
     const hasPageCalibration = sheet?.fileType === "pdf" && sheet.calibrationByPage
       ? Object.prototype.hasOwnProperty.call(sheet.calibrationByPage, String(pageNumber))
       : pageNumber === 1 && !!sheet?.calibration;
-    if (sheet && !hasPageCalibration) {
+      if (sheet && !sheet.sourceKey?.startsWith("blank:") && !hasPageCalibration) {
       const persisted = loadPersistedCalibration(sheet.fileName, pageNumber);
       if (persisted) {
         setSheets((prev) => prev.map((s) => s.id !== sheet.id ? s : sheet.fileType === "pdf"
@@ -751,6 +856,15 @@ export default function App() {
 
         {/* Toast Container */}
         <div className="toast-container">
+          {loadingDxf && (
+            <div className="toast toast-info" role="status">
+              <span className="toast-message">{tr("جارٍ تحليل DXF…")}</span>
+              <button type="button" className="btn btn-outline" onClick={() => {
+                cancelDxfImport();
+                showToast(tr("أُلغيت قراءة DXF."));
+              }}>{tr("إلغاء")}</button>
+            </div>
+          )}
           {toast && (
             <div className={`toast toast-${toast.type}`}>
               <div className="toast-icon">
@@ -814,7 +928,7 @@ export default function App() {
             <button onClick={handleCommandOpen} className="btn btn-icon" aria-label={tr("الأوامر السريعة")} title={tr("الأوامر السريعة")}>
               <Search className="w-4 h-4" />
             </button>
-            <input type="file" ref={fileInputRef} hidden onChange={handleUpload} accept=".pdf,.dxf,.dwg,.png,.jpg,.jpeg" />
+            <input type="file" ref={fileInputRef} hidden onChange={handleUpload} accept={`.pdf,.dxf,.dwg,.png,.jpg,.jpeg,${DRAWING_EXTENSION}`} />
             <input ref={sheetStateInputRef} type="file" hidden onChange={handleImportSheetState} accept=".json,application/json" />
           </div>
         </header>
@@ -994,130 +1108,42 @@ export default function App() {
         {/* Main Content */}
         <main className="main-content">
           <div className="viewer-area">
-            {activeNav === "home" && sheets.length === 0 && (
-              <div className="welcome-screen">
-                <div className="welcome-hero">
-                  <div className="welcome-icon"><LayoutDashboard className="w-10 h-10" /></div>
-                  <h2 className="welcome-title">{tr("مرحباً بك في CAD Studio")}</h2>
-                  <p className="welcome-subtitle">
-                    {tr("عارض ومُعدّل المخططات الهندسية للمهندسين والمقاولين — يدعم DWG وDXF وPDF والصور، مع أدوات القياس والالتقاط والتعليق على المخططات الإنشائية والمعمارية.")}
-                  </p>
-                </div>
-
-                <div className="welcome-header-actions">
-                  <button onClick={handleNewFile} className="btn btn-primary">
-                    <Plus className="w-5 h-5" /> {tr("فتح مخطط جديد")}
-                  </button>
-                  <button onClick={() => fileInputRef.current?.click()} className="btn btn-outline">
-                    <Upload className="w-5 h-5" /> {tr("فتح ملف")}
-                  </button>
-                </div>
-
-                <div className="welcome-quick-actions">
-                  <button onClick={handleNewFile} className="quick-action-card">
-                    <div className="quick-action-icon"><Upload className="w-6 h-6" /></div>
-                    <span className="quick-action-title">{tr("فتح ملف مخطط")}</span>
-                    <span className="quick-action-desc">{tr("PDF، DXF، DWG، PNG، JPG")}</span>
-                  </button>
-                  <button onClick={() => setActiveNav("sheets")} className="quick-action-card">
-                    <div className="quick-action-icon"><FileText className="w-6 h-6" /></div>
-                    <span className="quick-action-title">{tr("جميع المخططات")}</span>
-                    <span className="quick-action-desc">{tr("إدارة وعرض الملفات")}</span>
-                  </button>
-                </div>
-
-                {recentFiles.length > 0 && (
-                  <div className="welcome-recent">
-                    <div className="welcome-recent-header">
-                      <h3 className="welcome-recent-title">{tr("آخر الملفات المفتوحة")}</h3>
-                    </div>
-                    <div className="recent-list">
-                      {recentFiles.map((sheet) => (
-                        <button key={sheet.id} onClick={() => handleOpenRecent(sheet)} className="recent-item">
-                          <div className="recent-icon"><FileText className="w-5 h-5" /></div>
-                          <div className="recent-info">
-                            <div className="recent-name">{sheet.title}</div>
-                            <div className="recent-meta">{td(sheet.fileSize)} • {new Date(sheet.createdAt).toLocaleDateString(dateLocale())}</div>
-                          </div>
-                          <ExternalLink className="w-4 h-4 text-text-muted" />
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {activeNav === "home" && sheets.length > 0 && (
-              <div className="welcome-screen">
-                <div className="welcome-hero">
-                  <div className="welcome-icon"><LayoutDashboard className="w-10 h-10" /></div>
-                  <h2 className="welcome-title">{tr("اختر مخططاً للبدء")}</h2>
-                  <p className="welcome-subtitle">
-                    {tr("لديك {0} مخططاً محملاً. اختر واحداً من القائمة الجانبية أو من الأسفل.", [sheets.length])}
-                  </p>
-                </div>
-
-                <div className="welcome-actions">
-                  <button onClick={handleNewFile} className="btn btn-primary">
-                    <Plus className="w-4 h-4" /> {tr("فتح ملف جديد")}
-                  </button>
-                </div>
-
-                <div className="welcome-recent">
-                  <div className="welcome-recent-header">
-                    <h3 className="welcome-recent-title">{tr("المخططات (ملفات المخططات)")}</h3>
-                  </div>
-                  <div className="recent-list">
-                    {sheets.map((sheet) => {
-                      const ext = sheet.fileName.split(".").pop()?.toUpperCase() || sheet.fileType.toUpperCase();
-                      return (
-                        <button key={sheet.id} onClick={() => { setActiveSheetId(sheet.id); setActiveNav("viewer"); }} className="recent-item">
-                          <div className="recent-icon"><FileText className="w-5 h-5" /></div>
-                          <div className="recent-info">
-                            <div className="recent-name">{sheet.title}</div>
-                            <div className="recent-meta" dir="ltr">{ext} • {td(sheet.fileSize)} • {tr("القياسات")}: <span dir="ltr">{sheet.measurementPins?.length || 0}</span></div>
-                          </div>
-                          <ExternalLink className="w-4 h-4 text-text-muted" />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {(activeNav === "viewer" || activeNav === "sheets") && (!sheets.length || !activeSheet) && (
-              <div className="qto-viewer-enter absolute inset-0">
-                <BlueprintViewer
-                  sheet={createEmptyCanvasSheet()}
-                  sheets={sheets}
-                  onSheetChange={(id) => { setActiveSheetId(id); setActiveNav("viewer"); }}
-                  onBack={handleViewerBack}
-                  onAddMeasurementPin={handleAddMeasurementPin}
-                  onRemoveMeasurementPin={handleRemoveMeasurementPin}
-                  onCalibrateSheet={handleCalibrateSheet}
-                  onSaveMarkups={handleSaveMarkups}
-                  onPdfPageChange={handlePdfPageChange}
-                  onExportSheetState={handleExportSheetState}
-                  onImportSheetState={() => sheetStateInputRef.current?.click()}
-                  onNote={showToast}
-                  layerState={{}}
-                  onLayerStateChange={handleLayerStateChange}
-                  frozenLayerState={{}}
-                  onFrozenLayerStateChange={handleFrozenLayerStateChange}
-                  selectedPinId={selectedPinId}
-                  onSelectedPinChange={setSelectedPinId}
-                  onSelectedEntityChange={setSelectedEntity}
-                  activeToolId={activeToolId}
-                />
-              </div>
+            {(activeNav === "home" || !activeSheet) && (
+              <StudioHome
+                sheets={sheets}
+                recentFiles={recentFiles}
+                draftStatuses={draftStatuses}
+                draftNotice={draftNotice}
+                onNewDrawing={handleNewDrawing}
+                onOpenFile={handleNewFile}
+                onOpenDrawing={handleOpenRecent}
+              />
             )}
 
             {(activeNav === "viewer" || activeNav === "sheets") && sheets.length > 0 && activeSheet && (
               <div className="qto-viewer-enter absolute inset-0">
                 <BlueprintViewer
                   sheet={activeSheet}
+                  initialDrawingTool={drawingLaunch?.sheetId === activeSheet.id ? drawingLaunch.tool : undefined}
+                  onDrawingToolActivated={() => setDrawingLaunch(undefined)}
+                  drawnElements={drawnElements}
+                  onDrawnElementsChange={(update) => {
+                    const transactionId = crypto.randomUUID();
+                    updateActiveDrawing((document) => updateDrawingFromStage(document, transactionId, update));
+                  }}
+                  onCreateLine={(start, end) => {
+                    const line = createDrawingLine(crypto.randomUUID(), start, end);
+                    if (!line) return false;
+                    updateActiveDrawing((document) => appendDrawingLine(document, document.revision, line));
+                    return true;
+                  }}
+                  canUndoDrawing={!!activeDrawing?.undo.length}
+                  canRedoDrawing={!!activeDrawing?.redo.length}
+                  onUndoDrawing={() => updateActiveDrawing(undoDrawing)}
+                  onRedoDrawing={() => updateActiveDrawing(redoDrawing)}
+                  draftSaveStatus={draftStatuses[activeSheet.id]}
+                  onRetryDraft={() => retryDraft(activeSheet.id)}
+                  onSaveNativeFile={draftStatuses[activeSheet.id] ? saveNativeFile : undefined}
                   sheets={sheets}
                   onSheetChange={(id) => { setActiveSheetId(id); setActiveNav("viewer"); }}
                   onBack={handleViewerBack}

@@ -896,225 +896,24 @@ canvas, svg {
   border: 1px solid var(--border-subtle);
 }
 
-/* ========================================
-   HOME / WELCOME SCREEN
-   ======================================== */
-
-.welcome-screen {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: safe center;
-  box-sizing: border-box;
-  height: 100%;
-  min-height: 0;
-  padding: clamp(1rem, 3vh, 2rem);
-  overflow-y: auto;
-  text-align: center;
-  background: var(--surface-base);
+/* Drafting toolbar */
+.studio-viewer-ribbon {
+  background: var(--surface-elevated);
+  border-block-end: 1px solid var(--border-subtle);
+  box-shadow: 0 3px 16px #07142630;
 }
 
-.welcome-hero {
-  max-width: 640px;
-  margin-bottom: 2.5rem;
-}
-.welcome-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 80px;
-  height: 80px;
-  border-radius: var(--radius-xl);
-  background: var(--accent-gradient);
-  box-shadow: 0 8px 32px var(--accent-glow);
-  margin-bottom: 1.5rem;
-}
-.welcome-icon svg {
-  width: 40px;
-  height: 40px;
-  color: var(--text-inverse);
-}
-.welcome-title {
-  font-size: 1.75rem;
-  font-weight: 800;
-  color: var(--text-primary);
-  line-height: 1.2;
-  margin-bottom: 0.75rem;
-}
-.welcome-subtitle {
-  font-size: 1rem;
-  color: var(--text-secondary);
-  line-height: 1.6;
-  max-width: 480px;
-  margin: 0 auto;
+.studio-viewer-ribbon .qto-ribbon-tab {
+  border-radius: 0.5rem 0.5rem 0 0;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
-.welcome-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 1rem;
-  margin-bottom: 3rem;
-  width: 100%;
-  max-width: 640px;
+.studio-viewer-ribbon .qto-ribbon-tab[aria-selected='true'] {
+  box-shadow: inset 0 -2px var(--accent-primary);
 }
 
-.welcome-header-actions {
-  display: flex;
-  gap: 0.75rem;
-  justify-content: center;
-  margin-bottom: 2rem;
-  width: 100%;
-  max-width: 640px;
-}
-
-.welcome-quick-actions {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 1rem;
-  width: 100%;
-  max-width: 720px;
-  margin-bottom: 2.5rem;
-}
-.quick-action-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 1.5rem;
-  background: var(--surface-panel);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xl);
-  text-decoration: none;
-  color: var(--text-primary);
-  transition: all var(--duration-normal) var(--ease-snap);
-  position: relative;
-  overflow: hidden;
-}
-.quick-action-card::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  background: var(--accent-gradient);
-  opacity: 0;
-  transition: opacity var(--duration-normal) var(--ease-snap);
-}
-.quick-action-card:hover {
-  border-color: var(--border-accent);
-  box-shadow: var(--shadow-lg);
-  transform: translateY(-2px);
-}
-.quick-action-card:hover::before {
-  opacity: 1;
-}
-.quick-action-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 48px;
-  height: 48px;
-  border-radius: var(--radius-lg);
-  background: var(--accent-bg);
-  color: var(--accent-primary);
-}
-.quick-action-icon svg {
-  width: 24px;
-  height: 24px;
-}
-.quick-action-title {
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-.quick-action-desc {
-  font-size: 0.75rem;
-  color: var(--text-muted);
-  text-align: center;
-}
-
-.welcome-recent {
-  width: 100%;
-  max-width: 640px;
-  text-align: inline-start;
-}
-.welcome-recent-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 1rem;
-}
-.welcome-recent-title {
-  font-size: 0.875rem;
-  font-weight: 700;
-  color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-.recent-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-.recent-item {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.75rem 1rem;
-  background: var(--surface-panel);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  transition: all var(--duration-fast) var(--ease-snap);
-  cursor: pointer;
-}
-.recent-item:hover {
-  border-color: var(--border-accent);
-  background: var(--surface-hover);
-}
-.recent-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius);
-  background: var(--accent-bg);
-  color: var(--accent-primary);
-  flex-shrink: 0;
-}
-.recent-info {
-  flex: 1;
-  min-width: 0;
-}
-.recent-name {
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.recent-meta {
-  font-size: 0.75rem;
-  color: var(--text-muted);
-}
-.recent-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 2rem;
-  color: var(--text-muted);
-  text-align: center;
-}
-.recent-empty svg {
-  width: 48px;
-  height: 48px;
-  margin-bottom: 1rem;
-  opacity: 0.5;
+@media (prefers-reduced-motion: reduce) {
+  .studio-viewer-ribbon .qto-ribbon-tab { transition: none; }
 }
 
 /* ========================================
@@ -1436,24 +1235,26 @@ html, body, #root {
     font-size: 0.75rem;
   }
 
-  .nav-sidebar.expanded {
-    width: min(84vw, 260px);
-    box-shadow: var(--shadow-xl);
-  }
-
+  .nav-sidebar.expanded,
   .nav-sidebar.collapsed {
-    width: var(--nav-width);
-    height: var(--nav-width);
-    bottom: auto;
+    position: relative;
+    inset: auto;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    border: 0;
+    border-block-end: 1px solid var(--border-subtle);
   }
 
-  .nav-sidebar.collapsed .nav-header {
-    height: var(--nav-width);
-    padding-inline: 0.25rem;
-  }
-
-  .nav-sidebar.collapsed .nav-list {
+  .nav-sidebar .nav-header {
     display: none;
+  }
+
+  .nav-sidebar .nav-list,
+  .nav-sidebar.collapsed .nav-list {
+    flex-direction: row;
+    overflow: auto hidden;
+    padding: 0.25rem 0.5rem;
   }
 
   .nav-sidebar.expanded ~ .main-content,
@@ -1461,49 +1262,28 @@ html, body, #root {
     margin-inline-start: 0;
   }
 
+  .nav-sidebar .nav-item,
   .nav-sidebar.collapsed .nav-item {
+    flex: 1 0 auto;
     justify-content: center;
-    gap: 0;
+    gap: 0.4rem;
     padding-inline: 0.5rem;
+  }
+
+  .nav-sidebar .nav-item.active::before {
+    display: none;
   }
 
   .nav-sidebar.collapsed .nav-label,
   .nav-sidebar.collapsed .nav-badge {
-    display: none;
+    display: inline;
   }
 
   .app-shell.has-side-panel .main-content {
     margin-inline-end: 0;
   }
 
-  .welcome-screen {
-    padding: 1rem 0.75rem calc(1rem + env(safe-area-inset-bottom));
-  }
-
-  .welcome-hero {
-    margin-bottom: 1.5rem;
-  }
-
-  .welcome-actions {
-    margin-bottom: 1.5rem;
-  }
-
-  .welcome-header-actions {
-    margin-bottom: 1rem;
-  }
-
-  .welcome-quick-actions {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 0.625rem;
-    margin-bottom: 1.5rem;
-  }
-
-  .quick-action-card {
-    gap: 0.5rem;
-    padding: 1rem 0.75rem;
-  }
-
-  .sidebar-panels {
+  [dir] .sidebar-panels {
     top: auto;
     right: 0;
     bottom: 0;
@@ -1514,10 +1294,12 @@ html, body, #root {
     border-top: 1px solid var(--border-subtle);
     border-inline: 0;
     transform: translateY(100%);
+    visibility: hidden;
   }
 
-  .sidebar-panels.open {
+  [dir] .sidebar-panels.open {
     transform: translateY(0);
+    visibility: visible;
   }
 }
 

@@ -7,6 +7,7 @@
 import type { DisplayList, DPrim, DPattern, DText } from "./displayList";
 import { aciToHex, isContinuous, STANDARD_LINETYPES, trueColorToHex } from "./cadStyle";
 import { onPaperColor } from "../paperColor";
+import { drawCanvasText, type CanvasTextRun } from "./canvasText";
 
 export interface LayerStyle { color: string; ltype: string; lw: number }
 
@@ -22,6 +23,7 @@ export interface CadRenderStyle {
   highlightLayer?: string;
   /** Handles drawn highlighted (selection). */
   selected?: Set<string>;
+  collectText?: (run: CanvasTextRun) => void;
 }
 
 /** Stage placement: stage px = offset + (world − min) × scale, y flipped (stage height H). */
@@ -309,12 +311,12 @@ export function renderDisplayList(
     const selected = !!style.selected?.has(t.src);
     ctx.globalAlpha = hl && !isHl ? 0.2 : 1;
     ctx.fillStyle = selected ? (style.dark ? "#38bdf8" : "#0369a1") : isHl ? hlColour : resolveColor(t.layer, t.color);
-    drawText(ctx, t, sx, sy, hStage);
+    drawText(ctx, t, sx, sy, hStage, style.collectText);
   }
   ctx.restore();
 }
 
-function drawText(ctx: CanvasRenderingContext2D, t: DText, sx: number, sy: number, hStage: number) {
+function drawText(ctx: CanvasRenderingContext2D, t: DText, sx: number, sy: number, hStage: number, collect?: (run: CanvasTextRun) => void) {
   const em = hStage * 1.4;
   ctx.font = `${em}px "Segoe UI", Tahoma, Arial, sans-serif`;
   ctx.save();
@@ -324,7 +326,7 @@ function drawText(ctx: CanvasRenderingContext2D, t: DText, sx: number, sy: numbe
   // Arabic from a keyboard-mapped CAD font runs leftward from its point.
   const left = t.rtl ? t.hAlign === 0 ? "right" : t.hAlign === 2 ? "left" : "center" : t.hAlign === 1 ? "center" : t.hAlign === 2 ? "right" : "left";
   ctx.textAlign = left as CanvasTextAlign;
-  if (t.rtl) ctx.direction = "rtl";
+  ctx.direction = t.direction;
   let lines = t.text.split("\n");
   if (t.mtext && t.wrap > 0) {
     const maxW = (t.wrap * hStage) / Math.max(t.h, 1e-12) / Math.max(t.widthFactor, 0.01);
@@ -344,13 +346,13 @@ function drawText(ctx: CanvasRenderingContext2D, t: DText, sx: number, sy: numbe
   const adv = hStage * 1.667 * (t.lineSpacing || 1);
   if (!t.mtext) {
     ctx.textBaseline = t.vAlign === 3 ? "top" : t.vAlign === 2 ? "middle" : t.vAlign === 1 ? "bottom" : "alphabetic";
-    ctx.fillText(lines.join(" ").slice(0, 400), 0, 0);
+    drawCanvasText(ctx, lines.join(" ").slice(0, 400), 0, 0, collect);
   } else {
     // MTEXT: attachment point top / middle / bottom of the whole block.
     ctx.textBaseline = "alphabetic";
     const blockH = hStage + adv * (lines.length - 1);
     const firstBase = t.vAlign === 3 ? hStage : t.vAlign === 2 ? hStage - blockH / 2 : hStage - blockH;
-    lines.forEach((ln, i) => ctx.fillText(ln.slice(0, 400), 0, firstBase + i * adv));
+    lines.forEach((ln, i) => drawCanvasText(ctx, ln.slice(0, 400), 0, firstBase + i * adv, collect));
   }
   ctx.restore();
 }

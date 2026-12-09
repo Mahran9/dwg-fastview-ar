@@ -5,6 +5,8 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./index.css";
 import { initTheme } from "./theme";
 import { applyLang } from "./i18n";
+import { DRAWING_EXTENSION } from "./cad/drawingSnapshot";
+import { DXF_OPENED_EVENT } from "./utils/cad/openDxfImport";
 
 applyLang();
 initTheme();
@@ -254,10 +256,16 @@ if (typeof window !== "undefined") {
     const target = ev.target;
     if (target instanceof HTMLInputElement && target.type === "file" && target.files?.length) {
       Array.from(target.files).forEach((f) => {
-        saveDrawingFile(f);
+        const name = f.name.toLowerCase();
+        if (!name.endsWith(DRAWING_EXTENSION) && !name.endsWith(".dxf")) saveDrawingFile(f);
       });
     }
   }, true);
+
+  window.addEventListener(DXF_OPENED_EVENT, (event) => {
+    const file = (event as CustomEvent<File>).detail;
+    if (file instanceof File) void saveDrawingFile(file);
+  });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", renderSavedDrawingsPanel);

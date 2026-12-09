@@ -22,7 +22,9 @@ export interface CadReadReport {
   entityCount: number;
 }
 
-export const emptyReport = (): CadReadReport => ({ skipped: {}, unsupported: {}, repairs: [], truncated: false, entityCount: 0 });
+export const emptyReport = (): CadReadReport => ({
+  skipped: Object.create(null), unsupported: Object.create(null), repairs: [], truncated: false, entityCount: 0,
+});
 
 type G = [number, string];
 
@@ -556,8 +558,8 @@ export function readDxfText(text: string): { parsed: any; report: CadReadReport;
   const styleFonts = new Map<string, string>();
   const parsed: any = {
     header: {},
-    tables: { layer: { layers: {} }, lineType: { lineTypes: {} }, style: { styles: {} } },
-    blocks: {},
+    tables: { layer: { layers: Object.create(null) }, lineType: { lineTypes: Object.create(null) }, style: { styles: Object.create(null) } },
+    blocks: Object.create(null),
     entities: [],
   };
   const sc = new Scanner(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
@@ -576,7 +578,9 @@ export function readDxfText(text: string): { parsed: any; report: CadReadReport;
       if (section === "HEADER") readHeader(sc, parsed);
       else if (section === "TABLES") readTables(sc, parsed, styleFonts);
       else if (section === "BLOCKS") readBlocks(sc, parsed, rep, counter);
-      else if (section === "ENTITIES") parsed.entities.push(...readEntities(sc, rep, "ENDSEC", counter));
+      else if (section === "ENTITIES") {
+        for (const entity of readEntities(sc, rep, "ENDSEC", counter)) parsed.entities.push(entity);
+      }
       else {
         // CLASSES, OBJECTS, THUMBNAILIMAGE, ACDSDATA: not needed for drawing; skip to their end.
         for (;;) { const q = sc.next(); if (!q || (q[0] === 0 && /^(ENDSEC|EOF)$/i.test(q[1].trim()))) break; }

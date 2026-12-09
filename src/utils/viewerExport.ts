@@ -5,6 +5,8 @@
 import type { MeasurementPin, SheetMarkup } from "../types";
 import { renderDxfToCanvas, ParsedDxfResult, DXF_DARK_BG } from "./dxfParser";
 import { markupPath } from "./markups";
+import { cadTextDirection } from "./cad/cadTextDirection";
+import { drawCanvasText, type CanvasTextRun } from "./cad/canvasText";
 
 const W = 1000, H = 700;
 
@@ -30,6 +32,8 @@ export interface ExportInput {
   imgBox?: { ox: number; oy: number; w: number; h: number };
   pins: MeasurementPin[];
   markups: SheetMarkup[];
+  blank?: boolean;
+  collectText?: (run: CanvasTextRun) => void;
 }
 
 /** Draws the sheet; returns null when there is nothing to draw (e.g. a demo sheet). */
@@ -44,6 +48,7 @@ export function renderSheetForExport(o: ExportInput): HTMLCanvasElement | null {
     // Drawn as the stage at 3× (same fit and padding), so measurements and markups land where they are on screen.
     renderDxfToCanvas(c, o.dxf, o.layerState || {}, undefined, {
       dark: o.dark,
+      collectText: o.collectText,
       view: { stageW: W, stageH: H, zoom: k, panX: 0, panY: 0, stageOx: 0, stageOy: 0, dpr: 1 },
     });
     map = (p) => ({ x: p.x * W * k, y: p.y * H * k });
@@ -59,14 +64,27 @@ export function renderSheetForExport(o: ExportInput): HTMLCanvasElement | null {
     ctx.drawImage(o.img, 0, 0);
     ctx.filter = "none";
     map = (p) => ({ x: ((p.x * W - b.ox) / b.w) * c.width, y: ((p.y * H - b.oy) / b.h) * c.height });
+  } else if (o.blank) {
+    k = 3;
+    c.width = W * k;
+    c.height = H * k;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = o.dark ? DXF_DARK_BG : "#ffffff";
+    ctx.fillRect(0, 0, c.width, c.height);
+    map = (p) => ({ x: p.x * W * k, y: p.y * H * k });
   } else return null;
 
   const ctx = c.getContext("2d")!;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
-  ctx.direction = "ltr"; // notes start at the point they were placed, as on screen
+  // Keep the physical anchor while deriving each label's paragraph direction.
   ctx.textAlign = "left";
+  const label = (text: string, x: number, y: number, fontPx: number) => {
+    ctx.direction = cadTextDirection(text);
+    ctx.font = `bold ${fontPx}px "Segoe UI", Tahoma, Arial, sans-serif`;
+    drawCanvasText(ctx, text, x, y, o.collectText);
+  };
   const lw = Math.max(2, 2.5 * k);
   for (const pin of o.pins) {
     const pts = pin.points.map(map);
@@ -77,8 +95,7 @@ export function renderSheetForExport(o: ExportInput): HTMLCanvasElement | null {
       ctx.arc(pts[0].x, pts[0].y, 4 * k, 0, Math.PI * 2);
       ctx.fill();
       const coordinates = pin.coordinates ? `X ${pin.coordinates.x} · Y ${pin.coordinates.y} ${pin.coordinates.unit}` : pin.label;
-      ctx.font = `bold ${Math.round(10 * k)}px sans-serif`;
-      ctx.fillText(coordinates, pts[0].x + 6 * k, pts[0].y - 6 * k);
+      label(coordinates, pts[0].x + 6 * k, pts[0].y - 6 * k, Math.round(10 * k));
       continue;
     }
     if (pin.type === "count") {
@@ -97,8 +114,7 @@ export function renderSheetForExport(o: ExportInput): HTMLCanvasElement | null {
     }
     ctx.stroke();
     const a = pts[0];
-    ctx.font = `bold ${Math.round(12 * k)}px sans-serif`;
-    ctx.fillText(`${pin.label}: ${pin.calculatedValue} ${pin.unit}`, a.x + 6 * k, a.y - 6 * k);
+    label(`${pin.label}: \u2066${pin.calculatedValue} ${pin.unit}\u2069`, a.x + 6 * k, a.y - 6 * k, Math.round(12 * k));
   }
   // Markups: their paths are in stage px; scale them into the export.
   const s = map({ x: 1 / W, y: 0 }).x - map({ x: 0, y: 0 }).x; // export px per stage px
@@ -106,9 +122,10 @@ export function renderSheetForExport(o: ExportInput): HTMLCanvasElement | null {
   for (const m of o.markups) {
     ctx.strokeStyle = ctx.fillStyle = m.color;
     if (m.kind === "text") {
-      const p = map(m.points[0]);
-      ctx.font = `bold ${Math.round((m.size || 14) * s)}px sans-serif`;
-      ctx.fillText(m.text || "", p.x, p.y);
+      if (m.points.length > 0) {
+        const p = map(m.points[0]);
+        label(m.text || "", p.x, p.y, Math.round((m.size || 14) * s));
+      }
       continue;
     }
     ctx.save();
@@ -134,19 +151,104 @@ export function downloadBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-/** Prints the image alone (a hidden frame), fitted to the page. */
-export function printBlob(blob: Blob, title: string) {
+const SVG = "http://www.w3.org/2000/svg";
+const svgBaselines: Record<CanvasTextBaseline, string> = {
+  top: "text-before-edge", hanging: "hanging", middle: "central", alphabetic: "alphabetic",
+  ideographic: "ideographic", bottom: "text-after-edge",
+};
+
+/** Print fit-to-page geometry with a separately rendered Unicode text layer. */
+export function printSheet(
+  blob: Blob, title: string, width: number, height: number, language: "ar" | "en",
+  textRuns: CanvasTextRun[], drawingOverlay?: SVGSVGElement, fitCadLabels = false,
+) {
   const url = URL.createObjectURL(blob);
   const f = document.createElement("iframe");
+  f.dataset.cadPrint = "";
+  f.title = title;
   f.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
   document.body.appendChild(f);
   const d = f.contentDocument!;
   d.open();
-  d.write(`<!doctype html><title>${title.replace(/[<&]/g, "")}</title><style>@page{margin:8mm}html,body{margin:0}img{width:100%;height:auto;display:block}</style><img src="${url}">`);
+  d.write("<!doctype html><html><head></head><body></body></html>");
   d.close();
-  const img = d.querySelector("img")!;
-  const go = () => { f.contentWindow?.focus(); f.contentWindow?.print(); setTimeout(() => { f.remove(); URL.revokeObjectURL(url); }, 60000); };
-  if (img.complete) go(); else img.onload = go;
+  d.title = title;
+  d.documentElement.lang = language;
+  let left = 0, top = 0, right = width, bottom = height;
+  if (fitCadLabels) {
+    for (const { bounds } of textRuns) {
+      if (![bounds.left, bounds.top, bounds.right, bounds.bottom].every(Number.isFinite)) continue;
+      // Give edge labels room, within one half-stage around the fitted drawing.
+      left = Math.min(left, Math.max(-width / 2, bounds.left - 6));
+      right = Math.max(right, Math.min(width * 1.5, bounds.right + 6));
+      top = Math.min(top, Math.max(-height / 2, bounds.top - 6));
+      bottom = Math.max(bottom, Math.min(height * 1.5, bounds.bottom + 6));
+    }
+  }
+  const plotWidth = right - left, plotHeight = bottom - top;
+  const landscape = plotWidth >= plotHeight;
+  const paperWidth = landscape ? 280.5 : 193.5, paperHeight = landscape ? 193.5 : 280.5;
+  const frameWidth = Math.min(paperWidth, paperHeight * plotWidth / plotHeight);
+  const style = d.createElement("style");
+  style.textContent = `@page{size:A4 ${landscape ? "landscape" : "portrait"};margin:8mm;background:white}
+    html,body{margin:0;background:white;color-scheme:only light}
+    main{position:relative;margin:0 auto;overflow:hidden;width:${frameWidth}mm;height:${frameWidth * plotHeight / plotWidth}mm}
+    main>img,main>svg{position:absolute;inset:0;display:block;width:100%;height:100%}
+    main>.drawing-plane{inset:auto;left:${-100 * left / plotWidth}%;top:${-100 * top / plotHeight}%;
+      width:${100 * width / plotWidth}%;height:${100 * height / plotHeight}%}`;
+  d.head.append(style);
+  const sheet = d.createElement("main");
+  const img = d.createElement("img");
+  img.alt = "";
+  img.className = "drawing-plane";
+  sheet.append(img);
+  if (textRuns.length) {
+    const overlay = d.createElementNS(SVG, "svg");
+    overlay.setAttribute("viewBox", `${left} ${top} ${plotWidth} ${plotHeight}`);
+    overlay.setAttribute("preserveAspectRatio", "none");
+    for (const run of textRuns) {
+      const text = d.createElementNS(SVG, "text");
+      const { a, b, c, d: dy, e, f: fy } = run.matrix;
+      const rtl = run.direction === "rtl";
+      const anchor = run.align === "center" ? "middle"
+        : run.align === "left" ? (rtl ? "end" : "start")
+        : run.align === "right" ? (rtl ? "start" : "end") : run.align;
+      text.setAttribute("transform", `matrix(${a} ${b} ${c} ${dy} ${e} ${fy})`);
+      text.setAttribute("x", String(run.x));
+      text.setAttribute("y", String(run.y));
+      text.setAttribute("direction", rtl ? "rtl" : "ltr");
+      text.setAttribute("text-anchor", anchor);
+      text.setAttribute("dominant-baseline", svgBaselines[run.baseline]);
+      text.setAttribute("fill", run.color);
+      text.setAttribute("opacity", String(run.opacity));
+      text.style.font = run.font;
+      text.style.whiteSpace = "pre";
+      text.style.unicodeBidi = "isolate";
+      text.textContent = run.text;
+      overlay.append(text);
+    }
+    sheet.append(overlay);
+  }
+  if (drawingOverlay) {
+    const drawing = d.importNode(drawingOverlay, true);
+    drawing.removeAttribute("style");
+    drawing.setAttribute("class", "drawing-plane");
+    sheet.append(drawing);
+  }
+  d.body.append(sheet);
+  const cleanup = () => { f.remove(); URL.revokeObjectURL(url); };
+  img.onerror = cleanup;
+  img.onload = () => {
+    const win = f.contentWindow;
+    if (!win) { cleanup(); return; }
+    // Chrome can use a system fallback Arabic font, so let text layout settle before printing.
+    void d.fonts.ready.then(() => {
+      win.focus();
+      win.print();
+      setTimeout(cleanup, 60_000);
+    });
+  };
+  img.src = url;
 }
 
 /** Shares the image through the device's share sheet; falls back to saving it. Returns how it went. */

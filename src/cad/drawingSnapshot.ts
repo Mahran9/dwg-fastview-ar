@@ -1,0 +1,114 @@
+import type { BlueprintSheet, MeasurementPin, SheetMarkup } from "../types";
+import { isCalibration, isMarkup, isMeasurementPin, isRecord } from "../utils/sheetStateValidation.ts";
+import { createDrawingDocument, type DrawingDocument } from "./drawingDocument.ts";
+
+export const DRAWING_EXTENSION = ".cadstudio";
+export const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
+const FORMAT = "cad-studio-drawing";
+const VERSION = 1;
+const MAX_ENTITIES = 100_000;
+const MAX_POINTS = 1_000_000;
+const documentId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/;
+const entityId = /^[a-zA-Z0-9][a-zA-Z0-9_:-]{0,127}$/;
+const color = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i;
+
+const pointCounts = {
+  line: 2, rect: 2, circle: 2, arc: 3, ellipse: 3, polyline: 2,
+  dimLinear: 2, dimAligned: 2, dimRadius: 2, dimDiameter: 2, dimArc: 3,
+  mtext: 1, leader: 2,
+} satisfies Record<DrawingDocument["entities"][number]["type"], number>;
+
+export type DrawingDraft = {
+  document: DrawingDocument;
+  sheet: Pick<BlueprintSheet, "createdAt" | "measurementPins" | "markups" | "calibration">;
+};
+
+export class DrawingSnapshotError extends Error {
+  readonly reason: "invalid" | "version" | "size";
+
+  constructor(reason: DrawingSnapshotError["reason"]) {
+    super(`Drawing snapshot: ${reason}`);
+    this.reason = reason;
+  }
+}
+
+function invalid(): never {
+  throw new DrawingSnapshotError("invalid");
+}
+
+function finite(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function validPin(value: unknown): value is MeasurementPin {
+  return isMeasurementPin(value) && typeof value.type === "string" && color.test(value.color)
+    && (value.bulges === undefined || (Array.isArray(value.bulges) && value.bulges.every(finite)))
+    && (value.pageNumber === undefined || (Number.isSafeInteger(value.pageNumber) && value.pageNumber >= 1))
+    && (value.linkedItemId === undefined || typeof value.linkedItemId === "string")
+    && (value.category === undefined || typeof value.category === "string");
+}
+
+function validMarkup(value: unknown): value is SheetMarkup {
+  return isMarkup(value) && typeof value.kind === "string" && color.test(value.color)
+    && (value.text === undefined || typeof value.text === "string")
+    && (value.size === undefined || (finite(value.size) && value.size > 0));
+}
+
+function validateEntities(value: unknown): DrawingDocument["entities"] {
+  if (!Array.isArray(value) || value.length > MAX_ENTITIES) invalid();
+  const identifiers = new Set<string>();
+  let pointsTotal = 0;
+  return value.map((entity: unknown): DrawingDocument["entities"][number] => {
+    if (!isRecord(entity) || typeof entity.id !== "string" || !entityId.test(entity.id) || identifiers.has(entity.id)
+      || entity.layerId !== "0" || typeof entity.type !== "string" || !Object.hasOwn(pointCounts, entity.type)
+      || typeof entity.color !== "string" || !color.test(entity.color)
+      || (entity.text !== undefined && typeof entity.text !== "string")
+      || !Array.isArray(entity.points)) invalid();
+    const type = entity.type as keyof typeof pointCounts;
+    pointsTotal += entity.points.length;
+    if (pointsTotal > MAX_POINTS || entity.points.length < pointCounts[type] || (type === "line" && entity.points.length !== 2)) invalid();
+    const points = entity.points.map((point: unknown) => {
+      if (!isRecord(point) || !finite(point.x) || !finite(point.y)) invalid();
+      return { x: point.x, y: point.y };
+    });
+    if (type === "line" && points[0].x === points[1].x && points[0].y === points[1].y) invalid();
+    identifiers.add(entity.id);
+    return { id: entity.id, layerId: "0", type, points, color: entity.color, text: entity.text };
+  });
+}
+
+export function encodeDrawingSnapshot({ document, sheet }: DrawingDraft): string {
+  const { id, revision, units, layers, entities } = document;
+  const { createdAt, measurementPins, markups, calibration } = sheet;
+  const text = JSON.stringify({
+    format: FORMAT, version: VERSION,
+    document: { id, revision, units, layers, entities },
+    sheet: { createdAt, measurementPins, markups: markups ?? [], calibration },
+  });
+  // Validate before offering a download or replacing the last recoverable revision.
+  decodeDrawingSnapshot(text);
+  return text;
+}
+
+export function decodeDrawingSnapshot(text: string): DrawingDraft {
+  if (typeof text !== "string") invalid();
+  if (new Blob([text]).size > MAX_SNAPSHOT_BYTES) throw new DrawingSnapshotError("size");
+  let input: unknown;
+  try { input = JSON.parse(text); } catch { invalid(); }
+  if (!isRecord(input) || input.format !== FORMAT) invalid();
+  if (input.version !== VERSION) throw new DrawingSnapshotError("version");
+  if (!isRecord(input.document) || !isRecord(input.sheet)) invalid();
+  const { id, revision, units, layers, entities } = input.document;
+  if (typeof id !== "string" || !documentId.test(id) || !finite(revision) || !Number.isSafeInteger(revision) || revision < 0
+    || units !== "unitless" || !Array.isArray(layers) || layers.length !== 1
+    || !isRecord(layers[0]) || layers[0].id !== "0" || layers[0].name !== "0") invalid();
+  const { createdAt, measurementPins, markups, calibration } = input.sheet;
+  if (typeof createdAt !== "string" || !Number.isFinite(Date.parse(createdAt))
+    || !Array.isArray(measurementPins) || !measurementPins.every(validPin)
+    || !Array.isArray(markups) || !markups.every(validMarkup)
+    || (calibration !== undefined && !isCalibration(calibration))) invalid();
+  return {
+    document: { ...createDrawingDocument(id), revision, entities: validateEntities(entities) },
+    sheet: { createdAt, measurementPins, markups, calibration },
+  };
+}

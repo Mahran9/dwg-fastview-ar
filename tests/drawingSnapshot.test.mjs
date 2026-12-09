@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { appendDrawingLine, createDrawingDocument, createDrawingLine } from "../src/cad/drawingDocument.ts";
+import { decodeDrawingSnapshot, DrawingSnapshotError, encodeDrawingSnapshot } from "../src/cad/drawingSnapshot.ts";
+
+const document = appendDrawingLine(
+  createDrawingDocument("drawing-sample"),
+  0,
+  createDrawingLine("entity-a", { x: 0.25, y: 0.5 }, { x: 0.75, y: 0.8 }),
+);
+const sheet = {
+  createdAt: "2026-12-09T00:00:00.000Z",
+  measurementPins: [{
+    id: "pin-a", sheetId: document.id, type: "length", label: "طول معلوم",
+    color: "#0d9488", points: [{ x: 0, y: 0 }, { x: 1, y: 1 }], calculatedValue: 2, unit: "m",
+  }],
+  markups: [{ id: "note-a", kind: "text", text: "ملاحظة عربية", color: "#fff", points: [{ x: 0.5, y: 0.5 }] }],
+  calibration: {
+    metersPerPixel: 0.01, referenceMeters: 2, p1: { x: 0.2, y: 0.2 }, p2: { x: 0.4, y: 0.2 },
+    calibratedAt: "2026-12-09T01:00:00.000Z",
+  },
+};
+const initial = encodeDrawingSnapshot({ document, sheet });
+const invalid = (error) => error instanceof DrawingSnapshotError && error.reason === "invalid";
+
+test("a native file restores entities, geometry, identity, annotations and calibration", () => {
+  const restored = decodeDrawingSnapshot(initial);
+  assert.deepEqual(restored.sheet, sheet);
+  assert.equal(restored.document.id, document.id);
+  assert.equal(restored.document.revision, document.revision);
+  assert.equal(restored.document.entities[0].id, document.entities[0].id);
+  assert.deepEqual(restored.document.entities[0].points, document.entities[0].points);
+  assert.deepEqual(restored.document.undo, []);
+  assert.equal(encodeDrawingSnapshot(restored), initial);
+});
+
+test("a future version and malformed or unrelated files are rejected distinctly", () => {
+  const payload = JSON.parse(initial);
+  assert.throws(() => decodeDrawingSnapshot(JSON.stringify({ ...payload, version: 2 })),
+    (error) => error instanceof DrawingSnapshotError && error.reason === "version");
+  assert.throws(() => decodeDrawingSnapshot(initial.slice(0, 40)), invalid);
+  assert.throws(() => decodeDrawingSnapshot("{}"), invalid);
+});
+
+test("invalid coordinates, duplicate identity and invalid layer references are rejected", () => {
+  const payload = JSON.parse(initial);
+  const entity = payload.document.entities[0];
+  for (const entities of [[entity, entity], [{ ...entity, layerId: "missing" }],
+    [{ ...entity, points: [{ x: "0", y: 0 }, { x: 1, y: 0 }] }],
+    [{ ...entity, points: [entity.points[0], entity.points[0]] }]]) {
+    assert.throws(() => decodeDrawingSnapshot(JSON.stringify({
+      ...payload, document: { ...payload.document, entities },
+    })), invalid);
+  }
+});
+
+test("export rejects unreadable annotation data before it can replace a stored snapshot", () => {
+  assert.throws(() => encodeDrawingSnapshot({
+    document,
+    sheet: { ...sheet, markups: [{ ...sheet.markups[0], text: 42 }] },
+  }), invalid);
+});

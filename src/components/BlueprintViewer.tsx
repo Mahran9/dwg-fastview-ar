@@ -83,7 +83,9 @@ import { MARKUP_COLOURS, markupPath, markupAt, thinStroke } from "../utils/marku
 import { renderSheetForExport, canvasToBlob, downloadBlob, printSheet, shareBlob } from "../utils/viewerExport";
 import { cadTextDirection } from "../utils/cad/cadTextDirection";
 import type { CanvasTextRun } from "../utils/cad/canvasText";
-import { parseEngineeringLine, stageToEngineering, type DrawingUnit, type EngineeringUnit } from "../cad/engineeringCoordinates";
+import { orthogonalPoint, parseEngineeringLine, stageToEngineering, type DrawingUnit, type EngineeringUnit } from "../cad/engineeringCoordinates";
+import type { DrawingTransform, DrawingTransformMode } from "../cad/drawingTransform";
+import { DrawingTransformDialog } from "./DrawingTransformDialog";
 import { auditEngineeringContext, createAgentSystem, AgentContext, CoordinatorAgent } from "../agents";
 import { typeLabel } from "../constants/measurement";
 import { PropertiesPanel } from "./PropertiesPanel";
@@ -93,7 +95,7 @@ import { computeDxfStatistics } from "../utils/dxfStatistics";
 import { t as tr, dir, td } from "../i18n";
 import type { DrawingLayers, DrawingPoint, DrawnElement, editDrawingLayers } from "../cad/drawingDocument";
 import { MAX_DRAWING_LAYERS, validDrawingLayerName } from "../cad/drawingDocument";
-import { buildDraftPicking, pickDraft, snapDraft, windowDraft } from "../cad/draftPicking";
+import { buildDraftPicking, draftArc, pickDraft, snapDraft, windowDraft } from "../cad/draftPicking";
 import { DRAFT_SAVE_LABELS, type DraftSaveStatus } from "../cad/useDrawingDraftStorage";
 import { NumInput } from "./NumInput";
 import {
@@ -201,6 +203,7 @@ interface BlueprintViewerProps {
   onDrawingToolActivated: () => void;
   drawnElements: DrawnElement[];
   drawingLayers?: DrawingLayers;
+  onModifyDrawing: (ids: ReadonlySet<string>, command: DrawingTransform) => boolean;
   onEditDrawingLayers: (action: Parameters<typeof editDrawingLayers>[1]) => void;
   onDrawnElementsChange: (update: (previous: DrawnElement[]) => DrawnElement[]) => void;
   onCreateLine: (start: DrawingPoint, end: DrawingPoint) => boolean;
@@ -328,6 +331,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   onDrawingToolActivated,
   drawnElements,
   drawingLayers,
+  onModifyDrawing,
   onEditDrawingLayers,
   onDrawnElementsChange: setDrawnElements,
   onCreateLine,
@@ -377,6 +381,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const unitLabel = (unit: EngineeringUnit) => td(({ mm: "مم", cm: "سم", m: "م" })[unit]);
   const [selectedDrawnIndex, setSelectedDrawnIndex] = useState<number | null>(null);
   const [windowIds, setWindowIds] = useState<ReadonlySet<string>>(new Set());
+  const [transformMode, setTransformMode] = useState<Exclude<DrawingTransformMode, "erase"> | null>(null);
   const [layerName, setLayerName] = useState("");
   const [layerNameError, setLayerNameError] = useState(false);
   const changeDraftLayer = (action: Parameters<typeof editDrawingLayers>[1]) => {
@@ -604,6 +609,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setLayerName("");
     setLayerNameError(false);
     setPendingModify(null);
+    setTransformMode(null);
     setLineStartInput("");
     setLineEndInput("");
     setLineInputError(false);
@@ -900,8 +906,14 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     return engineeringUnit ? stagePxAt(clientX, clientY) : localPoint(clientX, clientY);
   };
   const draftSnap = drawingLayers && !isDragging && placesPoint && (loupe ?? hover);
-  const snapMarker = draftSnap && (draftSnap.kind === "end" || draftSnap.kind === "mid" || draftSnap.kind === "center")
-    ? { kind: draftSnap.kind, at: engineeringUnit ? screenOf(draftSnap.p) : { x: draftSnap.p.x / STAGE_W * draftWidth, y: draftSnap.p.y / STAGE_H * draftHeight } }
+  const draftScreenPoint = (p: DrawingPoint) => {
+    const matrix = draftSvgRef.current?.getScreenCTM();
+    if (!matrix) return screenOf(p);
+    const screen = new DOMPoint(p.x / STAGE_W * draftWidth, p.y / STAGE_H * draftHeight).matrixTransform(matrix);
+    return localPoint(screen.x, screen.y);
+  };
+  const snapMarker = draftSnap && draftSnap.kind && ["end", "mid", "center", "intersection", "ortho"].includes(draftSnap.kind)
+    ? { kind: draftSnap.kind, at: draftScreenPoint(draftSnap.p) }
     : null;
   /** Centres a stage point on screen at zoom `nz`. */
   const centreOn = (sp: { x: number; y: number }, nz: number) => {
@@ -1521,9 +1533,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       }
     }
     const last = activePoints[activePoints.length - 1];
+    if (drawingLayers && draftPoint && DRAFT_POINT_MODES.includes(toolMode)) {
+      const kind = orthoOn && last ? "ortho" : null;
+      const at = orthoOn && last ? orthogonalPoint(draftPoint, { x: last.x * draftWidth, y: last.y * draftHeight }) : draftPoint;
+      return { p: { x: at.x / draftWidth * STAGE_W, y: at.y / draftHeight * STAGE_H }, kind };
+    }
     if (orthoOn && last && toolMode !== "count") {
-      const lx = last.x * STAGE_W, ly = last.y * STAGE_H;
-      return { p: Math.abs(sp.x - lx) >= Math.abs(sp.y - ly) ? { x: sp.x, y: ly } : { x: lx, y: sp.y }, kind: "ortho" };
+      return { p: orthogonalPoint(sp, { x: last.x * STAGE_W, y: last.y * STAGE_H }), kind: "ortho" };
     }
     return { p: sp, kind: null };
   };
@@ -1659,6 +1675,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       }
       if (found >= 0) {
         setSelectedDrawnIndex(found);
+        if (isTemporaryDrawing && pendingModify && pendingModify !== "offset") {
+          const mode = pendingModify;
+          setPendingModify(null);
+          startNativeTransform(mode, found);
+          return;
+        }
         if (pendingModify === "move") { setPendingModify(null); setShowMoveDialog(true); return; }
         if (pendingModify === "copy") { setPendingModify(null); setShowCopyDialog(true); return; }
         if (pendingModify === "rotate") { setPendingModify(null); setShowRotateDialog(true); return; }
@@ -2018,6 +2040,30 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setWindowIds(new Set());
   };
 
+  const transformSelection = (command: DrawingTransform, index = selectedDrawnIndex) => {
+    const ids = new Set(windowIds);
+    const single = index === null ? undefined : drawnElements[index]?.id;
+    if (single) ids.add(single);
+    if (!onModifyDrawing(ids, command)) return false;
+    if (command.type === "erase") {
+      setSelectedDrawnIndex(null);
+      setWindowIds(new Set());
+      setToolMode("select");
+    }
+    return true;
+  };
+
+  const startNativeTransform = (mode: DrawingTransformMode, index = selectedDrawnIndex) => {
+    if (index === null && !windowCount) {
+      pickTool("select");
+      setPendingModify(mode);
+      onNote?.(tr("حدد العناصر التي تريد تعديلها."));
+      return;
+    }
+    if (mode === "erase") transformSelection({ type: "erase" }, index);
+    else setTransformMode(mode);
+  };
+
   const moveDrawnBy = (dx: number, dy: number) => {
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
@@ -2115,6 +2161,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
 
   const applyErase = (index = selectedDrawnIndex) => {
+    if (isTemporaryDrawing) { transformSelection({ type: "erase" }, index); return; }
     if (index === null) return;
     setDrawnElements((prev) => prev.filter((_, i) => i !== index));
     setSelectedDrawnIndex(null);
@@ -2173,6 +2220,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const addHist = (c: string) => setCommandHistory((h) => [...h.filter((x) => x !== c), c]);
     const addOut = (msg: string) => setCommandOutput((o) => [...o.slice(-99), msg]);
     addHist(cmd);
+    const transformCommands: readonly string[] = ["move", "copy", "rotate", "scale", "mirror", "erase"];
+    if (isTemporaryDrawing && transformCommands.includes(lower)) {
+      startNativeTransform(lower as DrawingTransformMode);
+      return;
+    }
     if (lower === "zoom" || lower === "z") { setRibbon("view"); addOut(tr("أمر ZOOM: استخدم عجلة الماوس أو زر تكبير/تصغير")); }
     else if (lower === "pan" || lower === "p") { setRibbon("view"); pickTool("select"); addOut(tr("أمر PAN: اضغط زر الماوس الأوسط أو Shift+سحب")); }
     else if (lower === "zoomwindow" || lower === "zw") { pickTool("zoomWindow"); addOut(tr("أمر ZOOMWINDOW: اسحب مستطيلاً للتكبير")); }
@@ -2215,6 +2267,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   // point, Ctrl+F finds text, F1 help, Ctrl+1 properties, Ctrl+2 measurements, Ctrl+~ command line. Listened in the capture phase so the app's own Ctrl+Z (project undo) waits its turn.
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keyRef.current = (e: KeyboardEvent) => {
+    if (transformMode) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
     const k = e.key.toLowerCase();
@@ -2255,11 +2308,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     else if ((e.ctrlKey || e.metaKey) && e.shiftKey && k === "z") { stop(); redoDraw(); }
       else if (e.key === "Delete") {
         if (selectedPinId) { stop(); onRemoveMeasurementPin(selectedPinId); setSelectedPinId(null); }
-        else if (windowCount > 1) {
-          stop();
-          setDrawnElements((prev) => prev.filter(({ id, layerId }) => !id || !windowIds.has(id) || hiddenDraftLayers.has(layerId ?? "0")));
-          setWindowIds(new Set());
-        } else if (selectedDrawnIndex !== null) { stop(); applyErase(); }
+        else if (selectedDrawnIndex !== null || windowCount > 0) { stop(); applyErase(); }
       }
   };
   useEffect(() => {
@@ -2556,12 +2605,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={() => pickTool("drawPolyline")} className={rbBtn(toolMode === "drawPolyline")} aria-pressed={toolMode === "drawPolyline"}><Pencil className="w-4 h-4" />{tr("متعدد")}</button>
             </>, "draw"),
             rbGroup(tr("تعديل"), <>
-              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("move"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تحريكه")); } else { setShowMoveDialog(true); } }} className={rbBtn(toolMode === "move" || pendingModify === "move")} aria-pressed={toolMode === "move" || pendingModify === "move" ? true : undefined}><Move className="w-4 h-4" />{tr("تحريك")}</button>
-              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("copy"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد نسخه")); } else { setShowCopyDialog(true); } }} className={rbBtn(toolMode === "copy" || pendingModify === "copy")} aria-pressed={toolMode === "copy" || pendingModify === "copy" ? true : undefined}><Copy className="w-4 h-4" />{tr("نسخ")}</button>
-              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("rotate"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تدويره")); } else { setShowRotateDialog(true); } }} className={rbBtn(toolMode === "rotate" || pendingModify === "rotate")} aria-pressed={toolMode === "rotate" || pendingModify === "rotate" ? true : undefined}><RotateCw className="w-4 h-4" />{tr("تدوير")}</button>
-              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("scale"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تغيير حجمه")); } else { setShowScaleDialog(true); } }} className={rbBtn(toolMode === "scale" || pendingModify === "scale")} aria-pressed={toolMode === "scale" || pendingModify === "scale" ? true : undefined}><Square className="w-4 h-4" />{tr("تحجيم")}</button>
-              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("mirror"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد عكسه")); } else { pickTool("mirror"); setActivePoints([]); } }} className={rbBtn(toolMode === "mirror" || pendingModify === "mirror")} aria-pressed={toolMode === "mirror" || pendingModify === "mirror" ? true : undefined}><FlipVertical2 className="w-4 h-4" />{tr("مرآة")}</button>
-              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("erase"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد حذفه")); } else { applyErase(); } }} className={rbBtn(toolMode === "erase" || pendingModify === "erase")} aria-pressed={toolMode === "erase" || pendingModify === "erase" ? true : undefined}><Trash2 className="w-4 h-4" />{tr("مسح")}</button>
+              <button aria-label={isTemporaryDrawing ? tr("نقل التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("move"); return; } if (selectedDrawnIndex === null) { setPendingModify("move"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تحريكه")); } else { setShowMoveDialog(true); } }} className={rbBtn(toolMode === "move" || pendingModify === "move")} aria-pressed={toolMode === "move" || pendingModify === "move" ? true : undefined}><Move className="w-4 h-4" />{tr(isTemporaryDrawing ? "نقل" : "تحريك")}</button>
+              <button aria-label={isTemporaryDrawing ? tr("نسخ التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("copy"); return; } if (selectedDrawnIndex === null) { setPendingModify("copy"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد نسخه")); } else { setShowCopyDialog(true); } }} className={rbBtn(toolMode === "copy" || pendingModify === "copy")} aria-pressed={toolMode === "copy" || pendingModify === "copy" ? true : undefined}><Copy className="w-4 h-4" />{tr("نسخ")}</button>
+              <button aria-label={isTemporaryDrawing ? tr("تدوير التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("rotate"); return; } if (selectedDrawnIndex === null) { setPendingModify("rotate"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تدويره")); } else { setShowRotateDialog(true); } }} className={rbBtn(toolMode === "rotate" || pendingModify === "rotate")} aria-pressed={toolMode === "rotate" || pendingModify === "rotate" ? true : undefined}><RotateCw className="w-4 h-4" />{tr("تدوير")}</button>
+              <button aria-label={isTemporaryDrawing ? tr("تحجيم التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("scale"); return; } if (selectedDrawnIndex === null) { setPendingModify("scale"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تغيير حجمه")); } else { setShowScaleDialog(true); } }} className={rbBtn(toolMode === "scale" || pendingModify === "scale")} aria-pressed={toolMode === "scale" || pendingModify === "scale" ? true : undefined}><Square className="w-4 h-4" />{tr("تحجيم")}</button>
+              <button aria-label={isTemporaryDrawing ? tr("عكس التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("mirror"); return; } if (selectedDrawnIndex === null) { setPendingModify("mirror"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد عكسه")); } else { pickTool("mirror"); setActivePoints([]); } }} className={rbBtn(toolMode === "mirror" || pendingModify === "mirror")} aria-pressed={toolMode === "mirror" || pendingModify === "mirror" ? true : undefined}><FlipVertical2 className="w-4 h-4" />{tr("مرآة")}</button>
+              <button aria-label={isTemporaryDrawing ? tr("حذف العناصر المحددة") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("erase"); return; } if (selectedDrawnIndex === null) { setPendingModify("erase"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد حذفه")); } else { applyErase(); } }} className={rbBtn(toolMode === "erase" || pendingModify === "erase")} aria-pressed={toolMode === "erase" || pendingModify === "erase" ? true : undefined}><Trash2 className="w-4 h-4" />{tr(isTemporaryDrawing ? "حذف" : "مسح")}</button>
               <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("offset"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد إزاحته موازياً")); } else { setShowOffsetDialog(true); } }} className={rbBtn(toolMode === "offset" || pendingModify === "offset")} aria-pressed={toolMode === "offset" || pendingModify === "offset" ? true : undefined}><RotateCw className="w-4 h-4" />{tr("الإزاحة الموازية")}</button>
             </>, "modify"),
             rbGroup(tr("العرض"), <>
@@ -2581,7 +2630,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 <button onClick={() => setSnapModes((s) => ({ ...s, end: !s.end }))} className={rbBtn(snapModes.end)} title={tr("التقاط النهاية")} aria-label={tr("التقاط النهاية")} aria-pressed={snapModes.end}><MapPin className="w-3 h-3" /></button>
                 <button onClick={() => setSnapModes((s) => ({ ...s, mid: !s.mid }))} className={rbBtn(snapModes.mid)} title={tr("التقاط المنتصف")} aria-label={tr("التقاط المنتصف")} aria-pressed={snapModes.mid}><Minus className="w-3 h-3" /></button>
                 <button onClick={() => setSnapModes((s) => ({ ...s, center: !s.center }))} className={rbBtn(snapModes.center)} title={tr("التقاط المركز")} aria-label={tr("التقاط المركز")} aria-pressed={snapModes.center}><Circle className="w-3 h-3" /></button>
-                {!drawingLayers && <button onClick={() => setSnapModes((s) => ({ ...s, intersection: !s.intersection }))} aria-pressed={snapModes.intersection}><Crosshair className="w-3 h-3" /></button>}
+                <button onClick={() => setSnapModes((s) => ({ ...s, intersection: !s.intersection }))} className={rbBtn(snapModes.intersection)} aria-label={tr("التقاط التقاطع")} title={tr("التقاط التقاطع")} aria-pressed={snapModes.intersection}><Crosshair className="w-3 h-3" /></button>
               </div>
               <button onClick={() => setOrthoOn((v) => !v)} className={rbBtn(orthoOn)} title="F8" aria-pressed={orthoOn}><CornerDownLeft className="w-4 h-4" />{tr("متعامد")}</button>
             </>, "display"),
@@ -2796,7 +2845,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         }`}
       >
         {dxfView && <canvas ref={dxfCanvasRef} className="absolute inset-0 pointer-events-none" style={{ width: "100%", height: "100%" }} />}
-        {windowCount > 0 && <output className="pointer-events-none absolute end-3 top-3 z-20 rounded border border-border-subtle bg-surface-panel px-2 py-1 text-xs">
+              {windowCount > 0 && <output className="pointer-events-none absolute end-3 top-3 z-20 rounded border border-border-subtle bg-surface-panel px-2 py-1 text-xs">
           {tr("عدد العناصر المحددة {0}", [windowCount])}
         </output>}
         {windowSelect && drawingLayers && (() => {
@@ -2810,6 +2859,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             {snapMarker.kind === "end" && <rect x={4} y={4} width={12} height={12} />}
             {snapMarker.kind === "mid" && <path d="M10 3 17 16H3Z" />}
             {snapMarker.kind === "center" && <circle cx={10} cy={10} r={6} />}
+            {snapMarker.kind === "intersection" && <path d="M4 4L16 16M4 16L16 4" />}
+            {snapMarker.kind === "ortho" && <path d="M4 4V16H16" stroke="#d97706" />}
           </g>
         </svg>}
         {drawnElements.length > 0 && (
@@ -2836,17 +2887,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 return <circle key={i} cx={cx} cy={cy} r={r} stroke={color} fill="none" strokeWidth={sw} />;
               }
               if (el.type === "arc") {
-                const cx = el.points[0].x * draftWidth;
-                const cy = el.points[0].y * draftHeight;
-                const r = draftRadius(el.points[0], el.points[1]);
-                const startAngle = Math.atan2(el.points[1].y - el.points[0].y, el.points[1].x - el.points[0].x);
-                const endAngle = Math.atan2(el.points[2].y - el.points[0].y, el.points[2].x - el.points[0].x);
-                const x1 = cx + r * Math.cos(startAngle);
-                const y1 = cy + r * Math.sin(startAngle);
-                const x2 = cx + r * Math.cos(endAngle);
-                const y2 = cy + r * Math.sin(endAngle);
-                const largeArc = Math.abs(endAngle - startAngle) % (2 * Math.PI) > Math.PI ? 1 : 0;
-                return <path key={i} d={`M ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 0 ${x2} ${y2}`} stroke={color} fill="none" strokeWidth={sw} />;
+                const [center, start, end] = el.points.map(({ x, y }) => ({ x: x * draftWidth, y: y * draftHeight }));
+                const arc = draftArc(center, start, end, engineeringUnit ? 1 : draftWidth / draftHeight);
+                return <path key={i} d={`M ${arc.start.x} ${arc.start.y} A ${arc.radius} ${arc.radius} 0 ${arc.sweep > Math.PI ? 1 : 0} 0 ${arc.end.x} ${arc.end.y}`} stroke={color} fill="none" strokeWidth={sw} />;
               }
               if (el.type === "ellipse") {
                 const cx = el.points[0].x * draftWidth;
@@ -3825,6 +3868,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       )}
 
       {/* Command Line Panel */}
+      {transformMode && <DrawingTransformDialog mode={transformMode} unit={engineeringUnit ?? "mm"}
+        unitLabel={engineeringUnit ? unitLabel(engineeringUnit) : tr("وحدات اللوحة")}
+        onApply={transformSelection} onClose={() => setTransformMode(null)} />}
       {showMoveDialog && (
         <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="bg-surface-panel rounded-xl p-4 shadow-xl w-72" dir={dir()}>

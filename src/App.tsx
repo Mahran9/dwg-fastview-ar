@@ -21,6 +21,7 @@ import {
   createDrawingDocument,
   createDrawingLine,
   editDrawingLayers,
+  modifyDrawing,
   projectDrawing,
   redoDrawing,
   setDrawingUnits,
@@ -1142,6 +1143,14 @@ export default function App() {
                   canUndoDrawing={!!activeDrawing?.undo.length}
                   drawingUnits={activeDrawing?.units ?? "unitless"}
                   drawingLayers={activeDrawing}
+                  onModifyDrawing={(ids, command) => {
+                    if (!activeDrawing) return false;
+                    const revision = activeDrawing.revision;
+                    const next = modifyDrawing(activeDrawing, revision, ids, command, crypto.randomUUID());
+                    if (next === activeDrawing) return false;
+                    updateActiveDrawing((document) => document.revision === revision ? next : document);
+                    return true;
+                  }}
                   onEditDrawingLayers={(action) => updateActiveDrawing((document) => editDrawingLayers(document, action))}
                   onDrawingUnitsChange={(units) => updateActiveDrawing((document) => setDrawingUnits(document, units))}
                   canRedoDrawing={!!activeDrawing?.redo.length}

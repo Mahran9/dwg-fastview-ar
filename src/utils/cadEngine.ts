@@ -231,9 +231,12 @@ export const buildDxfFromEntities = (entities: CadEntity[], unitCode?: number, l
               { x: ent.points[0].x, y: ent.points[1].y },
             ]
           : ent.points;
-      const closed = ent.type === 'rectangle' ? 1 : 0;
-      lines.push('0', 'LWPOLYLINE', '8', layer, '90', String(pts.length), '70', String(closed));
-      for (const p of pts) {
+      const last = pts.at(-1)!;
+      const repeatedStart = pts.length > 3 && last.x === pts[0].x && last.y === pts[0].y;
+      const closed = ent.type === 'rectangle' || repeatedStart;
+      const vertices = repeatedStart ? pts.slice(0, -1) : pts;
+      lines.push('0', 'LWPOLYLINE', '8', layer, '90', String(vertices.length), '70', closed ? '1' : '0');
+      for (const p of vertices) {
         lines.push('10', String(p.x), '20', String(p.y));
       }
     } else if (ent.type === 'circle' && ent.points.length >= 1 && typeof ent.radius === 'number') {

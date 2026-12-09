@@ -1,4 +1,5 @@
-import type { DrawingUnit } from "./engineeringCoordinates";
+import { engineeringToStage, isDrawingCoordinate, stageToEngineering, type DrawingUnit } from "./engineeringCoordinates.ts";
+import { drawingTransformMatrix, type DrawingTransform } from "./drawingTransform.ts";
 
 export type DrawingPoint = Readonly<{ x: number; y: number }>;
 
@@ -151,6 +152,58 @@ export function editDrawingLayers(document: DrawingDocument, action:
 export function setDrawingUnits(document: DrawingDocument, units: DrawingUnit): DrawingDocument {
   if (document.units === units) return document;
   return commit(document, document.revision, { index: 0, removed: [], inserted: [], units: { before: document.units, after: units } });
+}
+
+// Apply one document revision to the entire visible selection.
+export function modifyDrawing(
+  document: DrawingDocument, baseRevision: number, ids: ReadonlySet<string>, command: DrawingTransform, transactionId: string,
+): DrawingDocument {
+  if (document.revision !== baseRevision || !ids.size) return document;
+  const hidden = new Set(document.layers.filter(({ visible }) => visible === false).map(({ id }) => id));
+  const selected = (entity: DrawingEntity) => ids.has(entity.id) && !hidden.has(entity.layerId);
+  const first = document.entities.findIndex(selected);
+  if (first === -1) return document;
+  let last = document.entities.length - 1;
+  while (!selected(document.entities[last])) last--;
+  const source = document.entities.slice(first, last + 1);
+  if (command.type === "erase") {
+    return commit(document, baseRevision, { index: first, removed: source, inserted: source.filter((entity) => !selected(entity)) });
+  }
+  const matrix = drawingTransformMatrix(command);
+  if (!matrix) return document;
+  const { a, b, c, d, origin, offset } = matrix;
+  const unit = document.units === "unitless" ? "mm" : document.units;
+  const axial = (Math.abs(b) < 1e-14 && Math.abs(c) < 1e-14) || (Math.abs(a) < 1e-14 && Math.abs(d) < 1e-14);
+  const inserted: DrawingEntity[] = [];
+  for (const entity of source) {
+    if (!selected(entity)) {
+      if (command.type !== "copy") inserted.push(entity);
+      continue;
+    }
+    if (entity.type === "ellipse" && !axial) return document;
+    const world = entity.points.map((point) => stageToEngineering(reflectY(point), unit));
+    let type = entity.type;
+    let original = world;
+    if (type === "rect" && !axial) {
+      const [p, q] = original;
+      type = "polyline";
+      original = [p, { x: q.x, y: p.y }, q, { x: p.x, y: q.y }, p];
+    }
+    const transformed = original.map(({ x, y }) => ({
+      x: a * (x - origin.x) + c * (y - origin.y) + offset.x,
+      y: b * (x - origin.x) + d * (y - origin.y) + offset.y,
+    }));
+    if (!transformed.every((point) => isDrawingCoordinate(point, unit))) return document;
+    if (type === "ellipse" && Math.abs(a) < 1e-14 && Math.abs(d) < 1e-14) [transformed[1], transformed[2]] = [transformed[2], transformed[1]];
+    if (type === "arc" && command.type === "mirror") [transformed[1], transformed[2]] = [transformed[2], transformed[1]];
+    inserted.push({
+      ...entity, type, id: command.type === "copy" ? `${transactionId}:${inserted.length}` : entity.id,
+      points: transformed.map((point) => reflectY(engineeringToStage(point, unit))),
+    });
+  }
+  return command.type === "copy"
+    ? commit(document, baseRevision, { index: document.entities.length, removed: [], inserted })
+    : commit(document, baseRevision, { index: first, removed: source, inserted });
 }
 
 // Compatibility adapter for existing drafting tools while their typed commands are migrated.

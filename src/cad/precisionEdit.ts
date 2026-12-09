@@ -1,9 +1,16 @@
 import type { DrawingPoint } from "./drawingDocument";
 
 export type BoundaryOperation = "trim" | "extend";
+export type CornerOperation = "fillet" | "chamfer";
+export type ConnectionOperation = CornerOperation | "break" | "join";
+export type ConnectionEdit =
+  | { type: CornerOperation; firstId: string; secondId: string; firstPick: DrawingPoint; secondPick: DrawingPoint; size: number }
+  | { type: "break"; targetId: string; pick: DrawingPoint }
+  | { type: "join"; firstId: string; secondId: string };
 export type PrecisionEdit =
   | { type: BoundaryOperation; boundaryId: string; targetId: string; pick: DrawingPoint }
-  | { type: "offset"; targetId: string; distance: number };
+  | { type: "offset"; targetId: string; distance: number }
+  | ConnectionEdit;
 
 const cross = (a: DrawingPoint, b: DrawingPoint) => a.x * b.y - a.y * b.x;
 const difference = (a: DrawingPoint, b: DrawingPoint) => ({ x: a.x - b.x, y: a.y - b.y });

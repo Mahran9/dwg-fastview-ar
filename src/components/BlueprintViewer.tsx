@@ -84,7 +84,7 @@ import { renderSheetForExport, canvasToBlob, downloadBlob, printSheet, shareBlob
 import { cadTextDirection } from "../utils/cad/cadTextDirection";
 import type { CanvasTextRun } from "../utils/cad/canvasText";
 import { orthogonalPoint, parseDrawingNumber, parseEngineeringLine, stageToEngineering, type DrawingUnit, type EngineeringUnit } from "../cad/engineeringCoordinates";
-import type { BoundaryOperation, PrecisionEdit } from "../cad/precisionEdit";
+import type { BoundaryOperation, ConnectionOperation, PrecisionEdit } from "../cad/precisionEdit";
 import type { DrawingTransform, DrawingTransformMode } from "../cad/drawingTransform";
 import { DrawingTransformDialog } from "./DrawingTransformDialog";
 import { NumericShapeForm } from "./NumericShapeForm";
@@ -227,11 +227,13 @@ interface BlueprintViewerProps {
   onSaveNativeFile?: () => void;
 }
 
-type ToolMode = "select" | "windowSelect" | BoundaryOperation | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader" | "info" | "move" | "copy" | "offset" | SmartMode;
+type ToolMode = "select" | "windowSelect" | BoundaryOperation | ConnectionOperation | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader" | "info" | "move" | "copy" | "offset" | SmartMode;
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point", "dimLinear", "dimAligned", "dimRadius", "dimDiameter", "dimArc", "mtext", "leader"];
 const DRAFT_POINT_MODES: readonly ToolMode[] = ["drawLine", "drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline", "mirror"];
+const connectionLabel = { fillet: "تدوير الزاوية", chamfer: "شطف الزاوية", break: "تقسيم خط", join: "ضم الخطوط" } as const;
+const isConnectionTool = (mode: string): mode is ConnectionOperation => Object.hasOwn(connectionLabel, mode);
 const numericShapeByTool: Partial<Record<ToolMode, NumericShape>> = {
   drawRect: "rect", drawCircle: "circle", drawArc: "arc", drawEllipse: "ellipse", drawPolyline: "polyline",
 };
@@ -404,6 +406,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setHover(null);
     setBoundaryId(undefined);
     setBoundaryError(false);
+    setConnectionPick(undefined);
+    setConnectionError("");
     onEditDrawingLayers(action);
   };
   const [showMoveDialog, setShowMoveDialog] = useState(false);
@@ -417,6 +421,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [offsetError, setOffsetError] = useState(false);
   const [boundaryId, setBoundaryId] = useState<string>();
   const [boundaryError, setBoundaryError] = useState(false);
+  const [connectionPick, setConnectionPick] = useState<{ id: string; point: DrawingPoint }>();
+  const [connectionSize, setConnectionSize] = useState("");
+  const [connectionError, setConnectionError] = useState("");
   const [pendingModify, setPendingModify] = useState<"move" | "copy" | "rotate" | "scale" | "mirror" | "erase" | "offset" | null>(null);
   const [showRotateDialog, setShowRotateDialog] = useState(false);
   const [rotateAngle, setRotateAngle] = useState("0");
@@ -631,6 +638,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setTransformMode(null);
     setBoundaryId(undefined);
     setBoundaryError(false);
+    setConnectionPick(undefined);
+    setConnectionError("");
     setShowOffsetDialog(false);
     setOffsetError(false);
     setLineStartInput("");
@@ -1596,6 +1605,45 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
     const draftPoint = draftPointAt(e.clientX, e.clientY);
+    if (isConnectionTool(toolMode)) {
+      const index = draftPicking ? pickDraft(draftPicking, draftPoint, 8 / (engineeringUnit ? zoom : 1)) : -1;
+      const entity = drawnElements[index];
+      if (!entity?.id || (entity.type !== "line" && !(toolMode === "join" && entity.type === "polyline"))) {
+        setConnectionError(tr(toolMode === "join" ? "اختر خطًا أو خطًا متعددًا مفتوحًا." : "اختر خطًا مستقيمًا."));
+        return;
+      }
+      const point = { x: draftPoint.x / draftWidth, y: draftPoint.y / draftHeight };
+      if (toolMode !== "break" && !connectionPick) {
+        setConnectionPick({ id: entity.id, point });
+        setSelectedDrawnIndex(index);
+        setConnectionError("");
+        return;
+      }
+      let command: PrecisionEdit;
+      if (toolMode === "break") {
+        const snapped = resolvePoint(sp, draftPoint);
+        command = { type: toolMode, targetId: entity.id, pick: snapped.kind ? { x: snapped.p.x / STAGE_W, y: snapped.p.y / STAGE_H } : point };
+      }
+      else {
+        const first = connectionPick!;
+        if (toolMode === "join") command = { type: toolMode, firstId: first.id, secondId: entity.id };
+        else {
+          const size = parseDrawingNumber(connectionSize);
+          if (size === null || size <= 0) { setConnectionError(tr("أدخل قيمة موجبة صالحة.")); return; }
+          command = { type: toolMode, firstId: first.id, secondId: entity.id, firstPick: first.point, secondPick: point, size };
+        }
+      }
+      if (!onPrecisionEdit(command)) {
+        setConnectionError(tr(toolMode === "join" ? "اختر عنصرين على الطبقة نفسها لهما طرف مشترك واحد."
+          : toolMode === "break" ? "انقر داخل الخط بعيدًا عن طرفيه."
+          : "اختر خطين متقاطعين على الطبقة نفسها وقيمة تتسع لها الزاوية."));
+        return;
+      }
+      setSelectedDrawnIndex(null);
+      setConnectionPick(undefined);
+      setConnectionError("");
+      return;
+    }
     if (toolMode === "trim" || toolMode === "extend") {
       const index = draftPicking ? pickDraft(draftPicking, draftPoint, 8 / (engineeringUnit ? zoom : 1)) : -1;
       const line = drawnElements[index];
@@ -2076,6 +2124,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setWindowIds(new Set());
     setBoundaryId(undefined);
     setBoundaryError(false);
+    setConnectionPick(undefined);
+    setConnectionError("");
   };
 
   const transformSelection = (command: DrawingTransform, index = selectedDrawnIndex) => {
@@ -2275,6 +2325,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setWindowIds(new Set());
     setBoundaryId(undefined);
     setBoundaryError(false);
+    setConnectionPick(undefined);
+    setConnectionError("");
   };
 
   const pickTool = (mode: ToolMode) => {
@@ -2284,6 +2336,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     }
     if (mode === "dimsettings") { setShowDimensionSettings(true); return; }
     windowStart.current = null;
+    setConnectionPick(undefined);
+    setConnectionError("");
+    if (isConnectionTool(mode)) setSelectedDrawnIndex(null);
     setBoundaryId(undefined);
     setBoundaryError(false);
     setWindowIds(new Set());
@@ -2298,6 +2353,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const addHist = (c: string) => setCommandHistory((h) => [...h.filter((x) => x !== c), c]);
     const addOut = (msg: string) => setCommandOutput((o) => [...o.slice(-99), msg]);
     addHist(cmd);
+    if (isTemporaryDrawing && isConnectionTool(lower)) {
+      setRibbon("view");
+      pickTool(lower);
+      return;
+    }
     if (isTemporaryDrawing && (lower === "trim" || lower === "extend" || lower === "offset")) {
       setRibbon("view");
       if (lower === "offset") beginOffset();
@@ -2351,6 +2411,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   // point, Ctrl+F finds text, F1 help, Ctrl+1 properties, Ctrl+2 measurements, Ctrl+~ command line. Listened in the capture phase so the app's own Ctrl+Z (project undo) waits its turn.
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keyRef.current = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && isConnectionTool(toolMode)) { setSelectedDrawnIndex(null); pickTool("select"); return; }
     if (e.key === "Escape" && showOffsetDialog) { setShowOffsetDialog(false); return; }
     if (e.key === "Escape" && (toolMode === "trim" || toolMode === "extend")) { setSelectedDrawnIndex(null); pickTool("select"); return; }
     if (transformMode) return;
@@ -2887,6 +2948,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               {isTemporaryDrawing && <>
                 <button onClick={() => beginBoundary("trim")} className={rbBtn(toolMode === "trim")} aria-pressed={toolMode === "trim"}>{tr("قص خط")}</button>
                 <button onClick={() => beginBoundary("extend")} className={rbBtn(toolMode === "extend")} aria-pressed={toolMode === "extend"}>{tr("تمديد خط")}</button>
+                {(["fillet", "chamfer", "break", "join"] as const).map((mode) => (
+                  <button key={mode} onClick={() => pickTool(mode)} className={rbBtn(toolMode === mode)} aria-pressed={toolMode === mode}>{tr(connectionLabel[mode])}</button>
+                ))}
               </>}
               <button onClick={() => beginOffset()} className={rbBtn(showOffsetDialog || pendingModify === "offset")} aria-pressed={showOffsetDialog || pendingModify === "offset"}><RotateCw className="w-4 h-4" />{tr("الإزاحة الموازية")}</button>
             </>, "modify"),
@@ -3050,6 +3114,23 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle bg-surface-panel px-3 py-2 text-xs">
           <span role="status">{tr(!boundaryId ? "اختر خط الحد." : toolMode === "trim" ? "انقر على جزء الخط الذي تريد قصّه." : "انقر قرب طرف الخط الذي تريد تمديده.")}</span>
           {boundaryError && <span role="alert" className="text-red-600">{tr(boundaryId ? "اختر خطًا آخر يتقاطع مع الحد الفعلي في الاتجاه المطلوب." : "اختر خطًا ظاهرًا ليكون الحد.")}</span>}
+          <button type="button" className="btn btn-outline" onClick={() => { setSelectedDrawnIndex(null); pickTool("select"); }}>{tr("إلغاء")}</button>
+        </div>
+      )}
+      {isConnectionTool(toolMode) && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle bg-surface-panel px-3 py-2 text-xs" data-connection-tool={toolMode}>
+          {(toolMode === "fillet" || toolMode === "chamfer") && (
+            <label className="inline-flex flex-wrap items-center gap-2">
+              {tr(toolMode === "fillet" ? "نصف قطر التدوير" : "مسافة الشطف على كل خط")}
+              <bdi>{engineeringUnit ? unitLabel(engineeringUnit) : tr("وحدات اللوحة")}</bdi>
+              <input dir="ltr" inputMode="decimal" value={connectionSize} onChange={(e) => { setConnectionSize(e.target.value); setConnectionError(""); }}
+                className="w-24 rounded border border-border-subtle bg-surface-panel px-2 py-1 text-text" />
+            </label>
+          )}
+          <span role="status">{tr(toolMode === "break" ? "انقر على موضع التقسيم داخل الخط." :
+            toolMode === "join" ? (connectionPick ? "اختر العنصر الثاني." : "اختر العنصر الأول.") :
+            connectionPick ? "انقر على الجانب الذي تريد إبقاءه من الخط الثاني." : "انقر على الجانب الذي تريد إبقاءه من الخط الأول.")}</span>
+          {connectionError && <span role="alert" className="text-red-600">{connectionError}</span>}
           <button type="button" className="btn btn-outline" onClick={() => { setSelectedDrawnIndex(null); pickTool("select"); }}>{tr("إلغاء")}</button>
         </div>
       )}

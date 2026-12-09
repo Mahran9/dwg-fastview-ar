@@ -1,7 +1,8 @@
-import { engineeringToStage, isDrawingCoordinate, stageToEngineering, type DrawingUnit } from "./engineeringCoordinates.ts";
+import { ENGINEERING_UNITS, engineeringToStage, isDrawingCoordinate, stageToEngineering, type DrawingUnit, type EngineeringUnit } from "./engineeringCoordinates.ts";
 import { drawingTransformMatrix, type DrawingTransform } from "./drawingTransform.ts";
 import { validOrientedEllipse } from "./ellipseGeometry.ts";
-import { editLineAtBoundary, offsetGeometry, type PrecisionEdit } from "./precisionEdit.ts";
+import { editLineAtBoundary, offsetGeometry, type ConnectionEdit, type PrecisionEdit } from "./precisionEdit.ts";
+import { breakLine, connectCorner, joinPaths } from "./lineConnections.ts";
 
 export type DrawingPoint = Readonly<{ x: number; y: number }>;
 
@@ -146,7 +147,7 @@ export function editDrawingLayers(document: DrawingDocument, action:
     const layer = layers.find(({ id }) => id === action.id);
     if (!layer || (action.type === "activate" && (layer.visible === false || layer.id === activeLayerId))) return document;
     if (action.type === "toggle" && layer.id === activeLayerId) return document;
-    after = action.type === "activate" ? { layers, activeLayerId } : {
+    after = action.type === "activate" ? { layers, activeLayerId: layer.id } : {
       activeLayerId, layers: layers.map((item) => item === layer ? { ...item, visible: layer.visible === false } : item),
     };
   }
@@ -161,10 +162,11 @@ export function setDrawingUnits(document: DrawingDocument, units: DrawingUnit): 
 export function applyPrecisionEdit(document: DrawingDocument, revision: number, command: PrecisionEdit, id: string): DrawingDocument {
   if (revision !== document.revision) return document;
   const hidden = new Set(document.layers.filter(({ visible }) => visible === false).map(({ id: layerId }) => layerId));
+  const unit = document.units === "unitless" ? "mm" : document.units;
+  if ("firstId" in command || command.type === "break") return applyConnection(document, command, id, unit, hidden);
   const index = document.entities.findIndex((entity) => entity.id === command.targetId && !hidden.has(entity.layerId));
   if (index < 0) return document;
   const target = document.entities[index];
-  const unit = document.units === "unitless" ? "mm" : document.units;
   const world = (points: readonly DrawingPoint[]) => points.map((point) => stageToEngineering(reflectY(point), unit));
   let result: DrawingPoint[] | null;
   if (command.type === "offset") {
@@ -183,6 +185,47 @@ export function applyPrecisionEdit(document: DrawingDocument, revision: number, 
     return commit(document, revision, { index: document.entities.length, removed: [], inserted: [{ ...target, id, points }] });
   }
   return commit(document, revision, { index, removed: [target], inserted: [{ ...target, points }] });
+}
+
+function applyConnection(document: DrawingDocument, command: ConnectionEdit, id: string, unit: EngineeringUnit, hidden: ReadonlySet<string>): DrawingDocument {
+  const find = (entityId: string) => document.entities.findIndex((e) => e.id === entityId && !hidden.has(e.layerId));
+  const world = (entity: DrawingEntity) => entity.points.map((p) => stageToEngineering(reflectY(p), unit));
+  const pointsOf = (points: readonly DrawingPoint[]) => points.map((p) => reflectY(engineeringToStage(p, unit)));
+  const revision = document.revision;
+  if (command.type === "break") {
+    const index = find(command.targetId);
+    const source = document.entities[index];
+    if (source?.type !== "line") return document;
+    const hit = breakLine(world(source), stageToEngineering(command.pick, unit));
+    if (!hit || !isDrawingCoordinate(hit, unit)) return document;
+    const [split] = pointsOf([hit]);
+    return commit(document, revision, { index, removed: [source], inserted: [
+      { ...source, points: [source.points[0], split] }, { ...source, id, points: [split, source.points[1]] },
+    ] });
+  }
+  const i = find(command.firstId), j = find(command.secondId);
+  const first = document.entities[i], second = document.entities[j];
+  if (!first || !second || i === j || first.layerId !== second.layerId) return document;
+  const index = Math.min(i, j);
+  const removed = document.entities.slice(index, Math.max(i, j) + 1);
+  if (command.type === "join") {
+    if (![first.type, second.type].every((type) => type === "line" || type === "polyline")) return document;
+    const points = joinPaths(world(first), world(second), 1e-6 / ENGINEERING_UNITS[unit]);
+    if (!points?.every((p) => isDrawingCoordinate(p, unit))) return document;
+    const joined: DrawingEntity = { ...first, type: "polyline", points: pointsOf(points) };
+    const inserted = removed.flatMap((entity, offset) => offset === 0 ? [joined] : entity === first || entity === second ? [] : [entity]);
+    return commit(document, revision, { index, removed, inserted });
+  }
+  if (first.type !== "line" || second.type !== "line") return document;
+  const result = connectCorner(command.type, world(first), world(second),
+    [stageToEngineering(command.firstPick, unit), stageToEngineering(command.secondPick, unit)], command.size);
+  if (!result || ![...result.firstLine, ...result.secondLine, ...result.connector].every((p) => isDrawingCoordinate(p, unit))) return document;
+  const inserted = removed.map((entity) => entity === first ? { ...first, points: pointsOf(result.firstLine) }
+    : entity === second ? { ...second, points: pointsOf(result.secondLine) } : entity);
+  const connector = pointsOf(result.connector);
+  if (connector[0].x === connector[1].x && connector[0].y === connector[1].y) return document;
+  inserted.push({ ...first, id, type: command.type === "fillet" ? "arc" : "line", points: connector });
+  return commit(document, revision, { index, removed, inserted });
 }
 
 // Apply one document revision to the entire visible selection.

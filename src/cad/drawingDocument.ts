@@ -1,6 +1,7 @@
 import { engineeringToStage, isDrawingCoordinate, stageToEngineering, type DrawingUnit } from "./engineeringCoordinates.ts";
 import { drawingTransformMatrix, type DrawingTransform } from "./drawingTransform.ts";
 import { validOrientedEllipse } from "./ellipseGeometry.ts";
+import { editLineAtBoundary, offsetGeometry, type PrecisionEdit } from "./precisionEdit.ts";
 
 export type DrawingPoint = Readonly<{ x: number; y: number }>;
 
@@ -155,6 +156,33 @@ export function editDrawingLayers(document: DrawingDocument, action:
 export function setDrawingUnits(document: DrawingDocument, units: DrawingUnit): DrawingDocument {
   if (document.units === units) return document;
   return commit(document, document.revision, { index: 0, removed: [], inserted: [], units: { before: document.units, after: units } });
+}
+
+export function applyPrecisionEdit(document: DrawingDocument, revision: number, command: PrecisionEdit, id: string): DrawingDocument {
+  if (revision !== document.revision) return document;
+  const hidden = new Set(document.layers.filter(({ visible }) => visible === false).map(({ id: layerId }) => layerId));
+  const index = document.entities.findIndex((entity) => entity.id === command.targetId && !hidden.has(entity.layerId));
+  if (index < 0) return document;
+  const target = document.entities[index];
+  const unit = document.units === "unitless" ? "mm" : document.units;
+  const world = (points: readonly DrawingPoint[]) => points.map((point) => stageToEngineering(reflectY(point), unit));
+  let result: DrawingPoint[] | null;
+  if (command.type === "offset") {
+    if (target.type !== "line" && target.type !== "circle" && target.type !== "arc") return document;
+    result = offsetGeometry(target.type, world(target.points), command.distance);
+  } else {
+    const boundary = document.entities.find((entity) => entity.id === command.boundaryId && !hidden.has(entity.layerId));
+    if (!boundary || boundary === target || boundary.type !== "line" || target.type !== "line") return document;
+    result = editLineAtBoundary(command.type, world(target.points), world(boundary.points), stageToEngineering(command.pick, unit));
+  }
+  if (!result?.every((point) => isDrawingCoordinate(point, unit))) return document;
+  const points = result.map((point) => reflectY(engineeringToStage(point, unit)));
+  if (points[0].x === points[1].x && points[0].y === points[1].y) return document;
+  if (command.type === "offset") {
+    if (points.every(({ x, y }, i) => x === target.points[i]?.x && y === target.points[i]?.y)) return document;
+    return commit(document, revision, { index: document.entities.length, removed: [], inserted: [{ ...target, id, points }] });
+  }
+  return commit(document, revision, { index, removed: [target], inserted: [{ ...target, points }] });
 }
 
 // Apply one document revision to the entire visible selection.

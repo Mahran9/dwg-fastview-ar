@@ -83,7 +83,8 @@ import { MARKUP_COLOURS, markupPath, markupAt, thinStroke } from "../utils/marku
 import { renderSheetForExport, canvasToBlob, downloadBlob, printSheet, shareBlob } from "../utils/viewerExport";
 import { cadTextDirection } from "../utils/cad/cadTextDirection";
 import type { CanvasTextRun } from "../utils/cad/canvasText";
-import { orthogonalPoint, parseEngineeringLine, stageToEngineering, type DrawingUnit, type EngineeringUnit } from "../cad/engineeringCoordinates";
+import { orthogonalPoint, parseDrawingNumber, parseEngineeringLine, stageToEngineering, type DrawingUnit, type EngineeringUnit } from "../cad/engineeringCoordinates";
+import type { BoundaryOperation, PrecisionEdit } from "../cad/precisionEdit";
 import type { DrawingTransform, DrawingTransformMode } from "../cad/drawingTransform";
 import { DrawingTransformDialog } from "./DrawingTransformDialog";
 import { NumericShapeForm } from "./NumericShapeForm";
@@ -210,6 +211,7 @@ interface BlueprintViewerProps {
   onDrawingToolActivated: () => void;
   drawnElements: DrawnElement[];
   drawingLayers?: DrawingLayers;
+  onPrecisionEdit: (command: PrecisionEdit) => boolean;
   onModifyDrawing: (ids: ReadonlySet<string>, command: DrawingTransform) => boolean;
   onEditDrawingLayers: (action: Parameters<typeof editDrawingLayers>[1]) => void;
   onDrawnElementsChange: (update: (previous: DrawnElement[]) => DrawnElement[]) => void;
@@ -225,7 +227,7 @@ interface BlueprintViewerProps {
   onSaveNativeFile?: () => void;
 }
 
-type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader" | "info" | "move" | "copy" | "offset" | SmartMode;
+type ToolMode = "select" | "windowSelect" | BoundaryOperation | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader" | "info" | "move" | "copy" | "offset" | SmartMode;
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point", "dimLinear", "dimAligned", "dimRadius", "dimDiameter", "dimArc", "mtext", "leader"];
@@ -341,6 +343,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   onDrawingToolActivated,
   drawnElements,
   drawingLayers,
+  onPrecisionEdit,
   onModifyDrawing,
   onEditDrawingLayers,
   onDrawnElementsChange: setDrawnElements,
@@ -399,6 +402,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setSelectedDrawnIndex(null);
     setWindowIds(new Set());
     setHover(null);
+    setBoundaryId(undefined);
+    setBoundaryError(false);
     onEditDrawingLayers(action);
   };
   const [showMoveDialog, setShowMoveDialog] = useState(false);
@@ -409,6 +414,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [copyDy, setCopyDy] = useState("0");
   const [showOffsetDialog, setShowOffsetDialog] = useState(false);
   const [offsetDistance, setOffsetDistance] = useState("0");
+  const [offsetError, setOffsetError] = useState(false);
+  const [boundaryId, setBoundaryId] = useState<string>();
+  const [boundaryError, setBoundaryError] = useState(false);
   const [pendingModify, setPendingModify] = useState<"move" | "copy" | "rotate" | "scale" | "mirror" | "erase" | "offset" | null>(null);
   const [showRotateDialog, setShowRotateDialog] = useState(false);
   const [rotateAngle, setRotateAngle] = useState("0");
@@ -621,6 +629,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setLayerNameError(false);
     setPendingModify(null);
     setTransformMode(null);
+    setBoundaryId(undefined);
+    setBoundaryError(false);
+    setShowOffsetDialog(false);
+    setOffsetError(false);
     setLineStartInput("");
     setLineEndInput("");
     setLineInputError(false);
@@ -755,15 +767,17 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     ? buildDraftPicking(drawnElements, hiddenDraftLayers, draftWidth, draftHeight, Boolean(engineeringUnit)) : null,
     [Boolean(drawingLayers), drawnElements, hiddenDraftLayers, draftWidth, draftHeight, Boolean(engineeringUnit)]);
   const windowCount = windowIds.size ? visibleDrawnElements.filter(({ id }) => id && windowIds.has(id)).length : 0;
-  const draftRadius = (a: DrawingPoint, b: DrawingPoint) => Math.hypot(
-    (a.x - b.x) * draftWidth, (a.y - b.y) * (engineeringUnit ? draftHeight : draftWidth),
-  );
   const engineeringOverlayStyle = engineeringUnit ? {
     overflow: "visible", transformOrigin: "0 0",
     transform: `translate(${pan.x}px, ${pan.y}px) rotate(${rot * 90}deg) scale(${zoom}) translate(${stageOx}px, ${stageOy}px)`,
   } : undefined;
-  const lastEngineeringLine = engineeringUnit && toolMode === "drawLine"
-    ? visibleDrawnElements.slice().reverse().find(({ type }) => type === "line") : undefined;
+  const lastEngineeringLine = useMemo(() => {
+    if (!engineeringUnit || toolMode !== "drawLine") return undefined;
+    for (let i = visibleDrawnElements.length - 1; i >= 0; i--) {
+      if (visibleDrawnElements[i].type === "line") return visibleDrawnElements[i];
+    }
+    return undefined;
+  }, [visibleDrawnElements, engineeringUnit, toolMode]);
   const lastEngineeringLength = lastEngineeringLine && engineeringUnit ? (() => {
     const [a, b] = lastEngineeringLine.points.map((point) => stageToEngineering(point, engineeringUnit));
     return Math.hypot(b.x - a.x, b.y - a.y);
@@ -1582,6 +1596,19 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
     const draftPoint = draftPointAt(e.clientX, e.clientY);
+    if (toolMode === "trim" || toolMode === "extend") {
+      const index = draftPicking ? pickDraft(draftPicking, draftPoint, 8 / (engineeringUnit ? zoom : 1)) : -1;
+      const line = drawnElements[index];
+      if (line?.type !== "line" || !line.id || line.id === boundaryId) { setBoundaryError(true); return; }
+      if (!boundaryId) {
+        setBoundaryId(line.id);
+        setSelectedDrawnIndex(index);
+        setBoundaryError(false);
+        return;
+      }
+      setBoundaryError(!onPrecisionEdit({ type: toolMode, boundaryId, targetId: line.id, pick: { x: draftPoint.x / draftWidth, y: draftPoint.y / draftHeight } }));
+      return;
+    }
     if (draftPicking && toolMode === "erase") {
       const index = pickDraft(draftPicking, draftPoint, 8 / (engineeringUnit ? zoom : 1));
       if (index >= 0) applyErase(index);
@@ -1696,7 +1723,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         if (pendingModify === "scale") { setPendingModify(null); setShowScaleDialog(true); return; }
         if (pendingModify === "mirror") { setPendingModify(null); pickTool("mirror"); setActivePoints([]); return; }
         if (pendingModify === "erase") { setPendingModify(null); applyErase(found); return; }
-        if (pendingModify === "offset") { setPendingModify(null); setShowOffsetDialog(true); return; }
+        if (pendingModify === "offset") { setPendingModify(null); beginOffset(found); return; }
         return;
       }
       setSelectedDrawnIndex(null);
@@ -2047,6 +2074,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     onUndoDrawing();
     setSelectedDrawnIndex(null);
     setWindowIds(new Set());
+    setBoundaryId(undefined);
+    setBoundaryError(false);
   };
 
   const transformSelection = (command: DrawingTransform, index = selectedDrawnIndex) => {
@@ -2094,11 +2123,41 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setCopyDy("0");
   };
 
-  const applyOffset = (distance: number) => {
+  const beginBoundary = (mode: BoundaryOperation) => {
+    const selected = selectedDrawnIndex === null ? undefined : drawnElements[selectedDrawnIndex];
+    pickTool(mode);
+    setBoundaryId(selected?.type === "line" && !hiddenDraftLayers.has(selected.layerId ?? "0") ? selected.id : undefined);
+  };
+
+  const beginOffset = (index = selectedDrawnIndex) => {
+    if (index === null) {
+      pickTool("select");
+      setPendingModify("offset");
+      onNote?.(tr("اضغط على العنصر المراد إزاحته موازياً"));
+      return;
+    }
+    const entity = drawnElements[index];
+    if (isTemporaryDrawing && (!entity || !["line", "circle", "arc"].includes(entity.type))) {
+      onNote?.(tr("تدعم الإزاحة الخط والدائرة والقوس."));
+      return;
+    }
+    setOffsetError(false);
+    setShowOffsetDialog(true);
+  };
+
+  const applyOffset = () => {
+    const distance = parseDrawingNumber(offsetDistance);
     if (selectedDrawnIndex === null) return;
     const el = drawnElements[selectedDrawnIndex];
-    const offsetted = toDrawnElement(applyModifyToEntity(toCadEntity(el), "offset", { offsetDist: distance })[1], el.color, el.text);
-    setDrawnElements((prev) => [...prev, offsetted]);
+    if (isTemporaryDrawing) {
+      if (distance === null || !el?.id || !onPrecisionEdit({ type: "offset", targetId: el.id, distance })) {
+        setOffsetError(true);
+        return;
+      }
+    } else {
+      const offsetted = toDrawnElement(applyModifyToEntity(toCadEntity(el), "offset", { offsetDist: distance ?? 0 })[1], el.color, el.text);
+      setDrawnElements((prev) => [...prev, offsetted]);
+    }
     setShowOffsetDialog(false);
     setOffsetDistance("0");
   };
@@ -2214,6 +2273,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     onRedoDrawing();
     setSelectedDrawnIndex(null);
     setWindowIds(new Set());
+    setBoundaryId(undefined);
+    setBoundaryError(false);
   };
 
   const pickTool = (mode: ToolMode) => {
@@ -2223,6 +2284,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     }
     if (mode === "dimsettings") { setShowDimensionSettings(true); return; }
     windowStart.current = null;
+    setBoundaryId(undefined);
+    setBoundaryError(false);
     setWindowIds(new Set());
     if (mode === "windowSelect") setSelectedDrawnIndex(null);
     setToolMode(mode); setActivePoints([]); setActiveBulges([]); setDraft(null); setSelectedPinId(null); setSmart(null); setSmartMsg(""); setPicked(null);
@@ -2235,6 +2298,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const addHist = (c: string) => setCommandHistory((h) => [...h.filter((x) => x !== c), c]);
     const addOut = (msg: string) => setCommandOutput((o) => [...o.slice(-99), msg]);
     addHist(cmd);
+    if (isTemporaryDrawing && (lower === "trim" || lower === "extend" || lower === "offset")) {
+      setRibbon("view");
+      if (lower === "offset") beginOffset();
+      else beginBoundary(lower);
+      return;
+    }
     const transformCommands: readonly string[] = ["move", "copy", "rotate", "scale", "mirror", "erase"];
     if (isTemporaryDrawing && transformCommands.includes(lower)) {
       startNativeTransform(lower as DrawingTransformMode);
@@ -2282,6 +2351,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   // point, Ctrl+F finds text, F1 help, Ctrl+1 properties, Ctrl+2 measurements, Ctrl+~ command line. Listened in the capture phase so the app's own Ctrl+Z (project undo) waits its turn.
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keyRef.current = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && showOffsetDialog) { setShowOffsetDialog(false); return; }
+    if (e.key === "Escape" && (toolMode === "trim" || toolMode === "extend")) { setSelectedDrawnIndex(null); pickTool("select"); return; }
     if (transformMode) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
@@ -2501,6 +2572,193 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       <div className="pt-0.5 pb-0.5 text-center text-[9px] font-bold text-slate-400">{caption}</div>
     </div>
   );
+  // Camera and cursor updates reuse the same SVG entities until geometry or rendering inputs change.
+  const draftGeometry = useMemo(() => drawnElements.map((el, i) => {
+    if (hiddenDraftLayers.has(el.layerId ?? "0")) return null;
+    const isSelected = i === selectedDrawnIndex || (el.id && windowIds.has(el.id));
+    const sw = isSelected ? 4 : 2;
+    const color = isSelected ? "#f59e0b" : el.color;
+    if (el.type === "line") {
+      return <line key={i} x1={el.points[0].x * draftWidth} y1={el.points[0].y * draftHeight} x2={el.points[1].x * draftWidth} y2={el.points[1].y * draftHeight} stroke={color} strokeWidth={sw} />;
+    }
+    if (el.type === "rect") {
+      const x = Math.min(el.points[0].x, el.points[1].x) * draftWidth;
+      const y = Math.min(el.points[0].y, el.points[1].y) * draftHeight;
+      const w = Math.abs(el.points[1].x - el.points[0].x) * draftWidth;
+      const h = Math.abs(el.points[1].y - el.points[0].y) * draftHeight;
+      return <rect key={i} x={x} y={y} width={w} height={h} stroke={color} fill="none" strokeWidth={sw} />;
+    }
+    if (el.type === "circle") {
+      const cx = el.points[0].x * draftWidth;
+      const cy = el.points[0].y * draftHeight;
+      const [center, edge] = el.points;
+      const r = Math.hypot((edge.x - center.x) * draftWidth, (edge.y - center.y) * (engineeringUnit ? draftHeight : draftWidth));
+      return <circle key={i} cx={cx} cy={cy} r={r} stroke={color} fill="none" strokeWidth={sw} />;
+    }
+    if (el.type === "arc") {
+      const [center, start, end] = el.points.map(({ x, y }) => ({ x: x * draftWidth, y: y * draftHeight }));
+      const arc = draftArc(center, start, end, engineeringUnit ? 1 : draftWidth / draftHeight);
+      return <path key={i} d={`M ${arc.start.x} ${arc.start.y} A ${arc.radius} ${arc.radius} 0 ${arc.sweep > Math.PI ? 1 : 0} 0 ${arc.end.x} ${arc.end.y}`} stroke={color} fill="none" strokeWidth={sw} />;
+    }
+    if (el.type === "ellipse") {
+      if (el.oriented) {
+        const { center, u, v } = ellipseAxes(el.points.map(({ x, y }) => ({ x: x * draftWidth, y: y * draftHeight })), true);
+        const { major, minor, theta } = ellipsePrincipalAxes(u, v);
+        return <ellipse key={i} cx={center.x} cy={center.y} rx={major} ry={minor}
+          transform={`rotate(${theta * 180 / Math.PI} ${center.x} ${center.y})`} stroke={color} fill="none" strokeWidth={sw} />;
+      }
+      const cx = el.points[0].x * draftWidth;
+      const cy = el.points[0].y * draftHeight;
+      const rx = Math.abs(el.points[1].x - el.points[0].x) * draftWidth;
+      const ry = Math.abs(el.points[2].y - el.points[0].y) * draftHeight;
+      return <ellipse key={i} cx={cx} cy={cy} rx={rx} ry={ry} stroke={color} fill="none" strokeWidth={sw} />;
+    }
+    if (el.type === "polyline") {
+      const pts = el.points.map((p) => `${p.x * draftWidth},${p.y * draftHeight}`).join(" ");
+      return <polyline key={i} points={pts} stroke={color} fill="none" strokeWidth={sw} />;
+    }
+    if (el.type === "dimLinear" && el.points.length >= 2) {
+      const x0 = el.points[0].x * draftWidth, y0 = el.points[0].y * draftHeight;
+      const x1 = el.points[1].x * draftWidth, y1 = el.points[1].y * draftHeight;
+      const dx = x1 - x0, dy = y1 - y0;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 2) return null;
+      const ux = dx / dist, uy = dy / dist;
+      const nx = -uy, ny = ux;
+      const off = 14 / zoom;
+      const ex0x = x0 + nx * off, ex0y = y0 + ny * off;
+      const ex1x = x1 + nx * off, ex1y = y1 + ny * off;
+      const tx = (x0 + x1) / 2 + nx * (off + 6 / zoom);
+      const ty = (y0 + y1) / 2 + ny * (off + 6 / zoom);
+      const arrow = (ax: number, ay: number, bx: number, by: number) => {
+        const adx = bx - ax, ady = by - ay;
+        const alen = Math.hypot(adx, ady) || 1;
+        const uax = adx / alen, uay = ady / alen;
+        const aw = 7 / zoom;
+        return <path key="arr" d={`M${ax} ${ay}L${bx - uax * aw + uay * (aw * 0.5)} ${by - uay * aw - uax * (aw * 0.5)}L${bx - uax * aw - uay * (aw * 0.5)} ${by - uay * aw + uax * (aw * 0.5)}Z`} fill={color} />;
+      };
+      return (
+        <g key={i}>
+          <line x1={ex0x} y1={ex0y} x2={x0} y2={y0} stroke={color} strokeWidth={sw} vectorEffect="non-scaling-stroke" />
+          <line x1={ex1x} y1={ex1y} x2={x1} y2={y1} stroke={color} strokeWidth={sw} vectorEffect="non-scaling-stroke" />
+          <line x1={ex0x} y1={ex0y} x2={ex1x} y2={ex1y} stroke={color} strokeWidth={sw} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          {arrow(ex0x, ex0y, ex1x, ex1y)}
+          {arrow(ex1x, ex1y, ex0x, ex0y)}
+          <text x={tx} y={ty} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" textAnchor="middle" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
+        </g>
+      );
+    }
+    if (el.type === "mtext" && el.points.length >= 1) {
+      const tx = el.points[0].x * draftWidth, ty = el.points[0].y * draftHeight;
+      const lines = (el.text || "").split("\n");
+      return (
+        <g key={i}>
+          {lines.map((ln, li) => {
+            const direction = cadTextDirection(ln);
+            return (
+              <text key={li} x={tx} y={ty + li * (14 / zoom)} fill={color} fontSize={12 / zoom}
+                fontFamily="Segoe UI, Tahoma, Arial, sans-serif" dominantBaseline="alphabetic" direction={direction}
+                textAnchor={direction === "rtl" ? "end" : "start"} style={{ unicodeBidi: "isolate" }} pointerEvents="none">{ln}</text>
+            );
+          })}
+        </g>
+      );
+    }
+    if (el.type === "leader" && el.points.length >= 2) {
+      const sx = el.points[0].x * draftWidth, sy = el.points[0].y * draftHeight;
+      const ex = el.points[1].x * draftWidth, ey = el.points[1].y * draftHeight;
+      const dx = ex - sx, dy = ey - sy;
+      const dist = Math.hypot(dx, dy) || 1;
+      const ux = dx / dist, uy = dy / dist;
+      const aw = 8 / zoom;
+      const direction = cadTextDirection(el.text || "");
+      return (
+        <g key={i}>
+          <line x1={sx} y1={sy} x2={ex} y2={ey} stroke={color} strokeWidth={sw} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          <path d={`M${sx} ${sy}L${sx + ux * aw - uy * (aw * 0.5)} ${sy + uy * aw + ux * (aw * 0.5)}L${sx + ux * aw + uy * (aw * 0.5)} ${sy + uy * aw - ux * (aw * 0.5)}Z`} fill={color} />
+          <text x={ex + 4 / zoom} y={ey} fill={color} fontSize={12 / zoom}
+            fontFamily="Segoe UI, Tahoma, Arial, sans-serif" dominantBaseline="middle" direction={direction}
+            textAnchor={direction === "rtl" ? "end" : "start"} style={{ unicodeBidi: "isolate" }} pointerEvents="none">{el.text || ""}</text>
+          </g>
+      );
+    }
+    if (el.type === "dimAligned" && el.points.length >= 2) {
+      const x0 = el.points[0].x * draftWidth, y0 = el.points[0].y * draftHeight;
+      const x1 = el.points[1].x * draftWidth, y1 = el.points[1].y * draftHeight;
+      const dx = x1 - x0, dy = y1 - y0;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 2) return null;
+      const ux = dx / dist, uy = dy / dist;
+      const nx = -uy, ny = ux;
+      const off = 14 / zoom;
+      const ex0x = x0 + nx * off, ex0y = y0 + ny * off;
+      const ex1x = x1 + nx * off, ex1y = y1 + ny * off;
+      const tx = (x0 + x1) / 2 + nx * (off + 6 / zoom);
+      const ty = (y0 + y1) / 2 + ny * (off + 6 / zoom);
+      const arrow = (ax: number, ay: number, bx: number, by: number) => {
+        const adx = bx - ax, ady = by - ay;
+        const alen = Math.hypot(adx, ady) || 1;
+        const uax = adx / alen, uay = ady / alen;
+        const aw = 7 / zoom;
+        return <path key="arr" d={`M${ax} ${ay}L${bx - uax * aw + uay * (aw * 0.5)} ${by - uay * aw - uax * (aw * 0.5)}L${bx - uax * aw - uay * (aw * 0.5)} ${by - uay * aw + uax * (aw * 0.5)}Z`} fill={color} />;
+      };
+      return (
+        <g key={i}>
+          <line x1={ex0x} y1={ex0y} x2={ex1x} y2={ex1y} stroke={color} strokeWidth={sw} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          {arrow(ex0x, ex0y, ex1x, ex1y)}
+          {arrow(ex1x, ex1y, ex0x, ex0y)}
+          <text x={tx} y={ty} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" textAnchor="middle" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
+        </g>
+      );
+    }
+    if (el.type === "dimDiameter" && el.points.length >= 2) {
+      const cx = el.points[0].x * draftWidth, cy = el.points[0].y * draftHeight;
+      const ex = el.points[1].x * draftWidth, ey = el.points[1].y * draftHeight;
+      const r = Math.hypot(ex - cx, ey - cy);
+      return (
+        <g key={i}>
+          <circle cx={cx} cy={cy} r={r} stroke={color} fill="none" strokeWidth={sw} vectorEffect="non-scaling-stroke" />
+          <line x1={cx} y1={cy} x2={ex} y2={ey} stroke={color} strokeWidth={sw} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          <path d={`M${ex - 3 * (ex - cx) / Math.max(r, 1)} ${ey - 3 * (ey - cy) / Math.max(r, 1)}L${ex} ${ey}L${ex - 3 * (ey - cy) / Math.max(r, 1)} ${ey + 3 * (ex - cx) / Math.max(r, 1)}Z`} fill={color} />
+          <text x={ex + 4 / zoom} y={ey} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
+        </g>
+      );
+    }
+    if (el.type === "dimRadius" && el.points.length >= 2) {
+      const cx = el.points[0].x * draftWidth, cy = el.points[0].y * draftHeight;
+      const ex = el.points[1].x * draftWidth, ey = el.points[1].y * draftHeight;
+      const r = Math.hypot(ex - cx, ey - cy);
+      return (
+        <g key={i}>
+          <circle cx={cx} cy={cy} r={r} stroke={color} fill="none" strokeWidth={sw} vectorEffect="non-scaling-stroke" />
+          <line x1={cx} y1={cy} x2={ex} y2={ey} stroke={color} strokeWidth={sw} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          <path d={`M${ex - 3 * (ex - cx) / Math.max(r, 1)} ${ey - 3 * (ey - cy) / Math.max(r, 1)}L${ex} ${ey}L${ex - 3 * (ey - cy) / Math.max(r, 1)} ${ey + 3 * (ex - cx) / Math.max(r, 1)}Z`} fill={color} />
+          <text x={ex + 4 / zoom} y={ey - 8 / zoom} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
+        </g>
+      );
+    }
+    if (el.type === "dimArc" && el.points.length >= 3) {
+      const cx = el.points[0].x * draftWidth, cy = el.points[0].y * draftHeight;
+      const r = Math.hypot(el.points[1].x * draftWidth - cx, el.points[1].y * draftHeight - cy);
+      const start = Math.atan2(el.points[1].y * draftHeight - cy, el.points[1].x * draftWidth - cx);
+      const end = Math.atan2(el.points[2].y * draftHeight - cy, el.points[2].x * draftWidth - cx);
+      let sweep = end - start;
+      while (sweep < 0) sweep += 2 * Math.PI;
+      while (sweep > 2 * Math.PI) sweep -= 2 * Math.PI;
+      const x1 = cx + r * Math.cos(start), y1 = cy + r * Math.sin(start);
+      const x2 = cx + r * Math.cos(end), y2 = cy + r * Math.sin(end);
+      const largeArc = sweep > Math.PI ? 1 : 0;
+      const midAngle = start + sweep / 2;
+      const mx = cx + r * Math.cos(midAngle) * 0.6, my = cy + r * Math.sin(midAngle) * 0.6;
+      return (
+        <g key={i}>
+          <path d={`M ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 0 ${x2} ${y2}`} stroke={color} fill="none" strokeWidth={sw} vectorEffect="non-scaling-stroke" />
+          <text x={mx} y={my} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" textAnchor="middle" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
+        </g>
+      );
+    }
+    return null;
+  }), [drawnElements, hiddenDraftLayers, selectedDrawnIndex, windowIds, draftWidth, draftHeight, engineeringUnit, zoom]);
   const svgContent = "";
 
   return (
@@ -2626,7 +2884,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button aria-label={isTemporaryDrawing ? tr("تحجيم التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("scale"); return; } if (selectedDrawnIndex === null) { setPendingModify("scale"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تغيير حجمه")); } else { setShowScaleDialog(true); } }} className={rbBtn(toolMode === "scale" || pendingModify === "scale")} aria-pressed={toolMode === "scale" || pendingModify === "scale" ? true : undefined}><Square className="w-4 h-4" />{tr("تحجيم")}</button>
               <button aria-label={isTemporaryDrawing ? tr("عكس التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("mirror"); return; } if (selectedDrawnIndex === null) { setPendingModify("mirror"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد عكسه")); } else { pickTool("mirror"); setActivePoints([]); } }} className={rbBtn(toolMode === "mirror" || pendingModify === "mirror")} aria-pressed={toolMode === "mirror" || pendingModify === "mirror" ? true : undefined}><FlipVertical2 className="w-4 h-4" />{tr("مرآة")}</button>
               <button aria-label={isTemporaryDrawing ? tr("حذف العناصر المحددة") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("erase"); return; } if (selectedDrawnIndex === null) { setPendingModify("erase"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد حذفه")); } else { applyErase(); } }} className={rbBtn(toolMode === "erase" || pendingModify === "erase")} aria-pressed={toolMode === "erase" || pendingModify === "erase" ? true : undefined}><Trash2 className="w-4 h-4" />{tr(isTemporaryDrawing ? "حذف" : "مسح")}</button>
-              <button onClick={() => { if (selectedDrawnIndex === null) { setPendingModify("offset"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد إزاحته موازياً")); } else { setShowOffsetDialog(true); } }} className={rbBtn(toolMode === "offset" || pendingModify === "offset")} aria-pressed={toolMode === "offset" || pendingModify === "offset" ? true : undefined}><RotateCw className="w-4 h-4" />{tr("الإزاحة الموازية")}</button>
+              {isTemporaryDrawing && <>
+                <button onClick={() => beginBoundary("trim")} className={rbBtn(toolMode === "trim")} aria-pressed={toolMode === "trim"}>{tr("قص خط")}</button>
+                <button onClick={() => beginBoundary("extend")} className={rbBtn(toolMode === "extend")} aria-pressed={toolMode === "extend"}>{tr("تمديد خط")}</button>
+              </>}
+              <button onClick={() => beginOffset()} className={rbBtn(showOffsetDialog || pendingModify === "offset")} aria-pressed={showOffsetDialog || pendingModify === "offset"}><RotateCw className="w-4 h-4" />{tr("الإزاحة الموازية")}</button>
             </>, "modify"),
             rbGroup(tr("العرض"), <>
               <button onClick={() => setShowLayersDropdown(!showLayersDropdown)} className={rbBtn(showLayersDropdown)}><LayersIcon className="w-4 h-4" />{tr("الطبقات")}</button>
@@ -2784,6 +3046,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           setActivePoints([]);
           setPreviewPt(null);
         }} />}
+      {(toolMode === "trim" || toolMode === "extend") && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle bg-surface-panel px-3 py-2 text-xs">
+          <span role="status">{tr(!boundaryId ? "اختر خط الحد." : toolMode === "trim" ? "انقر على جزء الخط الذي تريد قصّه." : "انقر قرب طرف الخط الذي تريد تمديده.")}</span>
+          {boundaryError && <span role="alert" className="text-red-600">{tr(boundaryId ? "اختر خطًا آخر يتقاطع مع الحد الفعلي في الاتجاه المطلوب." : "اختر خطًا ظاهرًا ليكون الحد.")}</span>}
+          <button type="button" className="btn btn-outline" onClick={() => { setSelectedDrawnIndex(null); pickTool("select"); }}>{tr("إلغاء")}</button>
+        </div>
+      )}
 
       {showLayersDropdown && drawingLayers && (
         <section aria-label={tr("طبقات المخطط")} className="shrink-0 border-b border-border-subtle bg-surface-panel p-3 text-xs">
@@ -2887,191 +3156,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         </svg>}
         {drawnElements.length > 0 && (
           <svg ref={draftSvgRef} data-draft-geometry className="absolute inset-0 pointer-events-none" style={{ width: "100%", height: "100%", ...engineeringOverlayStyle }}>
-            {drawnElements.map((el, i) => {
-              if (hiddenDraftLayers.has(el.layerId ?? "0")) return null;
-              const isSelected = i === selectedDrawnIndex || (el.id && windowIds.has(el.id));
-              const sw = isSelected ? 4 : 2;
-              const color = isSelected ? "#f59e0b" : el.color;
-              if (el.type === "line") {
-                return <line key={i} x1={el.points[0].x * draftWidth} y1={el.points[0].y * draftHeight} x2={el.points[1].x * draftWidth} y2={el.points[1].y * draftHeight} stroke={color} strokeWidth={sw} />;
-              }
-              if (el.type === "rect") {
-                const x = Math.min(el.points[0].x, el.points[1].x) * draftWidth;
-                const y = Math.min(el.points[0].y, el.points[1].y) * draftHeight;
-                const w = Math.abs(el.points[1].x - el.points[0].x) * draftWidth;
-                const h = Math.abs(el.points[1].y - el.points[0].y) * draftHeight;
-                return <rect key={i} x={x} y={y} width={w} height={h} stroke={color} fill="none" strokeWidth={sw} />;
-              }
-              if (el.type === "circle") {
-                const cx = el.points[0].x * draftWidth;
-                const cy = el.points[0].y * draftHeight;
-                const r = draftRadius(el.points[0], el.points[1]);
-                return <circle key={i} cx={cx} cy={cy} r={r} stroke={color} fill="none" strokeWidth={sw} />;
-              }
-              if (el.type === "arc") {
-                const [center, start, end] = el.points.map(({ x, y }) => ({ x: x * draftWidth, y: y * draftHeight }));
-                const arc = draftArc(center, start, end, engineeringUnit ? 1 : draftWidth / draftHeight);
-                return <path key={i} d={`M ${arc.start.x} ${arc.start.y} A ${arc.radius} ${arc.radius} 0 ${arc.sweep > Math.PI ? 1 : 0} 0 ${arc.end.x} ${arc.end.y}`} stroke={color} fill="none" strokeWidth={sw} />;
-              }
-              if (el.type === "ellipse") {
-                if (el.oriented) {
-                  const { center, u, v } = ellipseAxes(el.points.map(({ x, y }) => ({ x: x * draftWidth, y: y * draftHeight })), true);
-                  const { major, minor, theta } = ellipsePrincipalAxes(u, v);
-                  return <ellipse key={i} cx={center.x} cy={center.y} rx={major} ry={minor}
-                    transform={`rotate(${theta * 180 / Math.PI} ${center.x} ${center.y})`} stroke={color} fill="none" strokeWidth={sw} />;
-                }
-                const cx = el.points[0].x * draftWidth;
-                const cy = el.points[0].y * draftHeight;
-                const rx = Math.abs(el.points[1].x - el.points[0].x) * draftWidth;
-                const ry = Math.abs(el.points[2].y - el.points[0].y) * draftHeight;
-                return <ellipse key={i} cx={cx} cy={cy} rx={rx} ry={ry} stroke={color} fill="none" strokeWidth={sw} />;
-              }
-              if (el.type === "polyline") {
-                const pts = el.points.map((p) => `${p.x * draftWidth},${p.y * draftHeight}`).join(" ");
-                return <polyline key={i} points={pts} stroke={color} fill="none" strokeWidth={sw} />;
-              }
-              if (el.type === "dimLinear" && el.points.length >= 2) {
-                const x0 = el.points[0].x * draftWidth, y0 = el.points[0].y * draftHeight;
-                const x1 = el.points[1].x * draftWidth, y1 = el.points[1].y * draftHeight;
-                const dx = x1 - x0, dy = y1 - y0;
-                const dist = Math.hypot(dx, dy);
-                if (dist < 2) return null;
-                const ux = dx / dist, uy = dy / dist;
-                const nx = -uy, ny = ux;
-                const off = 14 / zoom;
-                const ex0x = x0 + nx * off, ex0y = y0 + ny * off;
-                const ex1x = x1 + nx * off, ex1y = y1 + ny * off;
-                const tx = (x0 + x1) / 2 + nx * (off + 6 / zoom);
-                const ty = (y0 + y1) / 2 + ny * (off + 6 / zoom);
-                const arrow = (ax: number, ay: number, bx: number, by: number) => {
-                  const adx = bx - ax, ady = by - ay;
-                  const alen = Math.hypot(adx, ady) || 1;
-                  const uax = adx / alen, uay = ady / alen;
-                  const aw = 7 / zoom;
-                  return <path key="arr" d={`M${ax} ${ay}L${bx - uax * aw + uay * (aw * 0.5)} ${by - uay * aw - uax * (aw * 0.5)}L${bx - uax * aw - uay * (aw * 0.5)} ${by - uay * aw + uax * (aw * 0.5)}Z`} fill={color} />;
-                };
-                return (
-                  <g key={i}>
-                    <line x1={ex0x} y1={ex0y} x2={x0} y2={y0} stroke={color} strokeWidth={sw} vectorEffect="non-scaling-stroke" />
-                    <line x1={ex1x} y1={ex1y} x2={x1} y2={y1} stroke={color} strokeWidth={sw} vectorEffect="non-scaling-stroke" />
-                    <line x1={ex0x} y1={ex0y} x2={ex1x} y2={ex1y} stroke={color} strokeWidth={sw} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-                    {arrow(ex0x, ex0y, ex1x, ex1y)}
-                    {arrow(ex1x, ex1y, ex0x, ex0y)}
-                    <text x={tx} y={ty} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" textAnchor="middle" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
-                  </g>
-                );
-              }
-              if (el.type === "mtext" && el.points.length >= 1) {
-                const tx = el.points[0].x * draftWidth, ty = el.points[0].y * draftHeight;
-                const lines = (el.text || "").split("\n");
-                return (
-                  <g key={i}>
-                    {lines.map((ln, li) => {
-                      const direction = cadTextDirection(ln);
-                      return (
-                        <text key={li} x={tx} y={ty + li * (14 / zoom)} fill={color} fontSize={12 / zoom}
-                          fontFamily="Segoe UI, Tahoma, Arial, sans-serif" dominantBaseline="alphabetic" direction={direction}
-                          textAnchor={direction === "rtl" ? "end" : "start"} style={{ unicodeBidi: "isolate" }} pointerEvents="none">{ln}</text>
-                      );
-                    })}
-                  </g>
-                );
-              }
-              if (el.type === "leader" && el.points.length >= 2) {
-                const sx = el.points[0].x * draftWidth, sy = el.points[0].y * draftHeight;
-                const ex = el.points[1].x * draftWidth, ey = el.points[1].y * draftHeight;
-                const dx = ex - sx, dy = ey - sy;
-                const dist = Math.hypot(dx, dy) || 1;
-                const ux = dx / dist, uy = dy / dist;
-                const aw = 8 / zoom;
-                const direction = cadTextDirection(el.text || "");
-                return (
-                  <g key={i}>
-                    <line x1={sx} y1={sy} x2={ex} y2={ey} stroke={color} strokeWidth={sw} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-                    <path d={`M${sx} ${sy}L${sx + ux * aw - uy * (aw * 0.5)} ${sy + uy * aw + ux * (aw * 0.5)}L${sx + ux * aw + uy * (aw * 0.5)} ${sy + uy * aw - ux * (aw * 0.5)}Z`} fill={color} />
-                    <text x={ex + 4 / zoom} y={ey} fill={color} fontSize={12 / zoom}
-                      fontFamily="Segoe UI, Tahoma, Arial, sans-serif" dominantBaseline="middle" direction={direction}
-                      textAnchor={direction === "rtl" ? "end" : "start"} style={{ unicodeBidi: "isolate" }} pointerEvents="none">{el.text || ""}</text>
-                    </g>
-                );
-              }
-              if (el.type === "dimAligned" && el.points.length >= 2) {
-                const x0 = el.points[0].x * draftWidth, y0 = el.points[0].y * draftHeight;
-                const x1 = el.points[1].x * draftWidth, y1 = el.points[1].y * draftHeight;
-                const dx = x1 - x0, dy = y1 - y0;
-                const dist = Math.hypot(dx, dy);
-                if (dist < 2) return null;
-                const ux = dx / dist, uy = dy / dist;
-                const nx = -uy, ny = ux;
-                const off = 14 / zoom;
-                const ex0x = x0 + nx * off, ex0y = y0 + ny * off;
-                const ex1x = x1 + nx * off, ex1y = y1 + ny * off;
-                const tx = (x0 + x1) / 2 + nx * (off + 6 / zoom);
-                const ty = (y0 + y1) / 2 + ny * (off + 6 / zoom);
-                const arrow = (ax: number, ay: number, bx: number, by: number) => {
-                  const adx = bx - ax, ady = by - ay;
-                  const alen = Math.hypot(adx, ady) || 1;
-                  const uax = adx / alen, uay = ady / alen;
-                  const aw = 7 / zoom;
-                  return <path key="arr" d={`M${ax} ${ay}L${bx - uax * aw + uay * (aw * 0.5)} ${by - uay * aw - uax * (aw * 0.5)}L${bx - uax * aw - uay * (aw * 0.5)} ${by - uay * aw + uax * (aw * 0.5)}Z`} fill={color} />;
-                };
-                return (
-                  <g key={i}>
-                    <line x1={ex0x} y1={ex0y} x2={ex1x} y2={ex1y} stroke={color} strokeWidth={sw} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-                    {arrow(ex0x, ex0y, ex1x, ex1y)}
-                    {arrow(ex1x, ex1y, ex0x, ex0y)}
-                    <text x={tx} y={ty} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" textAnchor="middle" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
-                  </g>
-                );
-              }
-              if (el.type === "dimDiameter" && el.points.length >= 2) {
-                const cx = el.points[0].x * draftWidth, cy = el.points[0].y * draftHeight;
-                const ex = el.points[1].x * draftWidth, ey = el.points[1].y * draftHeight;
-                const r = Math.hypot(ex - cx, ey - cy);
-                return (
-                  <g key={i}>
-                    <circle cx={cx} cy={cy} r={r} stroke={color} fill="none" strokeWidth={sw} vectorEffect="non-scaling-stroke" />
-                    <line x1={cx} y1={cy} x2={ex} y2={ey} stroke={color} strokeWidth={sw} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-                    <path d={`M${ex - 3 * (ex - cx) / Math.max(r, 1)} ${ey - 3 * (ey - cy) / Math.max(r, 1)}L${ex} ${ey}L${ex - 3 * (ey - cy) / Math.max(r, 1)} ${ey + 3 * (ex - cx) / Math.max(r, 1)}Z`} fill={color} />
-                    <text x={ex + 4 / zoom} y={ey} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
-                  </g>
-                );
-              }
-              if (el.type === "dimRadius" && el.points.length >= 2) {
-                const cx = el.points[0].x * draftWidth, cy = el.points[0].y * draftHeight;
-                const ex = el.points[1].x * draftWidth, ey = el.points[1].y * draftHeight;
-                const r = Math.hypot(ex - cx, ey - cy);
-                return (
-                  <g key={i}>
-                    <circle cx={cx} cy={cy} r={r} stroke={color} fill="none" strokeWidth={sw} vectorEffect="non-scaling-stroke" />
-                    <line x1={cx} y1={cy} x2={ex} y2={ey} stroke={color} strokeWidth={sw} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-                    <path d={`M${ex - 3 * (ex - cx) / Math.max(r, 1)} ${ey - 3 * (ey - cy) / Math.max(r, 1)}L${ex} ${ey}L${ex - 3 * (ey - cy) / Math.max(r, 1)} ${ey + 3 * (ex - cx) / Math.max(r, 1)}Z`} fill={color} />
-                    <text x={ex + 4 / zoom} y={ey - 8 / zoom} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
-                  </g>
-                );
-              }
-              if (el.type === "dimArc" && el.points.length >= 3) {
-                const cx = el.points[0].x * draftWidth, cy = el.points[0].y * draftHeight;
-                const r = Math.hypot(el.points[1].x * draftWidth - cx, el.points[1].y * draftHeight - cy);
-                const start = Math.atan2(el.points[1].y * draftHeight - cy, el.points[1].x * draftWidth - cx);
-                const end = Math.atan2(el.points[2].y * draftHeight - cy, el.points[2].x * draftWidth - cx);
-                let sweep = end - start;
-                while (sweep < 0) sweep += 2 * Math.PI;
-                while (sweep > 2 * Math.PI) sweep -= 2 * Math.PI;
-                const x1 = cx + r * Math.cos(start), y1 = cy + r * Math.sin(start);
-                const x2 = cx + r * Math.cos(end), y2 = cy + r * Math.sin(end);
-                const largeArc = sweep > Math.PI ? 1 : 0;
-                const midAngle = start + sweep / 2;
-                const mx = cx + r * Math.cos(midAngle) * 0.6, my = cy + r * Math.sin(midAngle) * 0.6;
-                return (
-                  <g key={i}>
-                    <path d={`M ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 0 ${x2} ${y2}`} stroke={color} fill="none" strokeWidth={sw} vectorEffect="non-scaling-stroke" />
-                    <text x={mx} y={my} fill={color} fontSize={(12 / zoom)} fontFamily="monospace" textAnchor="middle" dominantBaseline="middle" pointerEvents="none">{el.text || ""}</text>
-                  </g>
-                );
-              }
-              return null;
-            })}
+            {draftGeometry}
           </svg>
         )}
         <div
@@ -3943,19 +4028,22 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       )}
       {showOffsetDialog && (
         <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="bg-surface-panel rounded-xl p-4 shadow-xl w-72" dir={dir()}>
+          <form role="dialog" aria-label={tr("الإزاحة الموازية")} aria-modal="true" onSubmit={(event) => { event.preventDefault(); applyOffset(); }}
+            className="bg-surface-panel rounded-xl p-4 shadow-xl w-72" dir={dir()}>
             <h3 className="text-sm font-bold mb-3">{tr("الإزاحة الموازية")}</h3>
             <div className="flex gap-2 mb-3">
               <label className="flex-1 text-xs">
-                {tr("مسافة الإزاحة")}
-                <input type="text" lang="en" inputMode="decimal" dir="ltr" value={offsetDistance} onChange={(e) => setOffsetDistance(e.target.value)} className="w-full h-8 rounded border px-2 text-sm" />
+                {tr("مسافة الإزاحة")} {isTemporaryDrawing && <bdi>{engineeringUnit ? unitLabel(engineeringUnit) : tr("وحدات اللوحة")}</bdi>}
+                <input type="text" inputMode="decimal" dir="ltr" autoFocus value={offsetDistance} onChange={(e) => { setOffsetDistance(e.target.value); setOffsetError(false); }} className="w-full h-8 rounded border px-2 text-sm" />
               </label>
             </div>
+            {isTemporaryDrawing && <p className="mb-2 text-xs text-text-muted">{tr("الموجب يسار اتجاه الخط أو للخارج، والسالب يمين الخط أو للداخل.")}</p>}
+            {offsetError && <p role="alert" className="mb-2 text-xs text-red-600">{tr("أدخل إزاحة صالحة وغير صفرية ضمن حدود الشكل.")}</p>}
             <div className="flex gap-2 justify-end">
-              <button onClick={() => setShowOffsetDialog(false)} className="px-3 py-1 rounded border text-xs">{tr("إلغاء")}</button>
-              <button onClick={() => applyOffset(parseFloat(offsetDistance) || 0)} className="px-3 py-1 rounded bg-accent text-white text-xs">{tr("تطبيق")}</button>
+              <button type="button" onClick={() => setShowOffsetDialog(false)} className="px-3 py-1 rounded border text-xs">{tr("إلغاء")}</button>
+              <button type="submit" className="px-3 py-1 rounded bg-accent text-white text-xs">{tr("تطبيق")}</button>
             </div>
-          </div>
+          </form>
         </div>
       )}
       {showRotateDialog && (

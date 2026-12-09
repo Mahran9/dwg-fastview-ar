@@ -5,7 +5,11 @@ const http = require("node:http");
 const { spawn, spawnSync } = require("node:child_process");
 
 const root = process.cwd();
-const profile = fs.mkdtempSync(path.join(root, ".wrangler", "cad-browser-"));
+const scratch = path.join(root, ".wrangler");
+fs.mkdirSync(scratch, { recursive: true });
+const profileRoot = fs.realpathSync(scratch);
+assert.equal(path.relative(fs.realpathSync(root), profileRoot).toLowerCase(), ".wrangler");
+const profile = fs.mkdtempSync(path.join(profileRoot, "cad-browser-"));
 const dist = path.join(root, "dist");
 const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".svg": "image/svg+xml", ".pdf": "application/pdf" };
 const proofResources = new Map(Object.entries({
@@ -157,6 +161,12 @@ async function run() {
   }
   assert.equal(await evaluate("document.documentElement.lang"), "en");
   assert.equal(await evaluate("document.documentElement.dir"), "ltr");
+  if (process.argv.includes("--benchmark-mvp")) {
+    const runBenchmark = require("./benchmark-native-mvp.cjs");
+    await runBenchmark({ evaluate, until, click, button, ribbon, back, home, cdp });
+    assert.deepEqual(errors, []);
+    return;
+  }
   await evaluate("document.querySelector('input[type=file]').click=()=>window.openFileCalled=true");
   await click(button("Open File", home), "open file action");
   assert.equal(await evaluate("window.openFileCalled"), true);
@@ -698,6 +708,63 @@ async function run() {
   console.log("PASS numeric creation, v4 ellipse rotation and reflection, reopening and five-entity DXF export/import");
 
   await back();
+  await click(button("Line", home), "start precision trim drawing");
+  await until(() => evaluate(`Boolean(${numericForm})`), "open numeric line form for precision edits");
+  await setUnits("cm");
+  await enterLine("0,-12", "0,12");
+  await enterLine("-15,0", "15,0");
+  await enterLine("8,5", "16,5");
+  await until(async () => (await shapeCount("line")) === 3, "three fixture lines");
+  await saved();
+  await evaluate("window.precisionDownload='';const originalPrecision=URL.createObjectURL.bind(URL);URL.createObjectURL=(blob)=>{if(blob.type==='application/json')blob.text().then(v=>window.precisionDownload=v);return originalPrecision(blob)}");
+  await click(button("Save Drawing File"), "obtain precision document ID");
+  const precisionId = JSON.parse(await until(() => evaluate("window.precisionDownload"), "download precision drawing")).document.id;
+  const readPrecision = async () => JSON.parse((await readLocal(precisionId)).current).document.entities;
+  const beforePrecision = await readPrecision();
+  await click(button("Trim Line", ribbon), "trim command");
+  await pause(240);
+  await clickPoint(await svgPoint(500, 260));
+  await until(() => evaluate("document.body.innerText.includes('Click the part of the line to trim.')"), "visible boundary chosen");
+  await clickPoint(await svgPoint(600, 350));
+  await saved();
+  assert.deepEqual(worldCm((await readPrecision())[1].points[1]), [0, 0]);
+  await click(button("Extend Line", ribbon), "extend command uses selected boundary");
+  await pause(240);
+  await clickPoint(await svgPoint(640, 300));
+  await until(() => evaluate("document.body.innerText.includes('Select another line that meets the actual boundary')"), "wrong endpoint rejected");
+  await clickPoint(await svgPoint(585, 300));
+  await saved();
+  assert.deepEqual(worldCm((await readPrecision())[2].points[0]), [0, 5]);
+  await click(button("Select and Pan", ribbon), "select line to offset");
+  await pause(240);
+  await clickPoint(await svgPoint(425, 350));
+  await click(button("Offset", ribbon), "open precise offset dialog");
+  const offsetForm = query('form[role=dialog][aria-label="Offset"]');
+  await until(() => evaluate(`Boolean(${offsetForm})`), "offset form visible");
+  await click(button("Apply", offsetForm), "reject default zero offset");
+  await until(() => evaluate(`Boolean(${offsetForm}.querySelector('[role=alert]'))`), "invalid offset feedback");
+  await evaluate(`(el=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'٢');el.dispatchEvent(new Event('input',{bubbles:true}))})(${offsetForm}.querySelector('input'))`);
+  await click(button("Apply", offsetForm), "offset by two centimeters");
+  await saved();
+  const precisionResult = await readPrecision();
+  assert.equal(precisionResult.length, 4);
+  assert.deepEqual(precisionResult[3].points.map(worldCm), [[-15, 2], [0, 2]]);
+  for (let i = 0; i < 3; i++) {
+    await click(button("Undo Drawing Edit", ribbon), "undo one precision operation");
+    await saved();
+  }
+  assert.deepEqual(await readPrecision(), beforePrecision);
+  for (let i = 0; i < 3; i++) {
+    await click(button("Redo Drawing Edit", ribbon), "redo one precision operation");
+    await saved();
+  }
+  assert.deepEqual(await readPrecision(), precisionResult);
+  await reloadHome();
+  await click(nameSelector(precisionId), "reopen precision edits");
+  await until(async () => (await shapeCount("line")) === 4, "precision geometry reopens");
+  console.log("PASS finite boundary trim and extend, exact signed offset, rejection, group history and reopening");
+
+  await back();
   await evaluate("window.arabicCanvasCalls=[];window.originalCadFillText=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){if(text.includes('CAD-42')) window.arabicCanvasCalls.push({text,direction:this.direction,anchor:this.textAlign});return window.originalCadFillText.call(this,text,...args)};");
   await upload("arabic-plot-fixture.dxf", fs.readFileSync(path.join(root, ".wrangler/arabic-plot-fixture.dxf"), "utf8"), "application/dxf");
   await until(() => evaluate("window.arabicCanvasCalls.length>=2"), "production DXF Canvas draws both Arabic labels");
@@ -796,5 +863,8 @@ run().catch((error) => { console.error(error); process.exitCode = 1; }).finally(
   socket?.close();
   if (chrome?.pid) spawnSync("taskkill.exe", ["/pid", String(chrome.pid), "/t", "/f"], {stdio:"ignore", windowsHide:true});
   server.close();
-  fs.rmSync(profile, {recursive:true, force:true, maxRetries:6, retryDelay:150});
+  const resolved = fs.realpathSync(profile);
+  assert.equal(path.dirname(resolved).toLowerCase(), profileRoot.toLowerCase());
+  assert(path.basename(resolved).startsWith("cad-browser-"));
+  fs.rmSync(resolved, {recursive:true, force:true, maxRetries:6, retryDelay:150});
 });

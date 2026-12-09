@@ -18,6 +18,7 @@ import {
 import { BlueprintViewer, type NewDrawingTool } from "./components/BlueprintViewer";
 import {
   appendDrawingLine,
+  applyPrecisionEdit,
   createDrawingDocument,
   createDrawingLine,
   editDrawingLayers,
@@ -1143,6 +1144,14 @@ export default function App() {
                   canUndoDrawing={!!activeDrawing?.undo.length}
                   drawingUnits={activeDrawing?.units ?? "unitless"}
                   drawingLayers={activeDrawing}
+                  onPrecisionEdit={(command) => {
+                    if (!activeDrawing) return false;
+                    const revision = activeDrawing.revision;
+                    const next = applyPrecisionEdit(activeDrawing, revision, command, crypto.randomUUID());
+                    if (next === activeDrawing) return false;
+                    updateActiveDrawing((document) => document.revision === revision ? next : document);
+                    return true;
+                  }}
                   onModifyDrawing={(ids, command) => {
                     if (!activeDrawing) return false;
                     const revision = activeDrawing.revision;

@@ -1,11 +1,11 @@
 import type { BlueprintSheet, MeasurementPin, SheetMarkup } from "../types";
 import { isCalibration, isMarkup, isMeasurementPin, isRecord } from "../utils/sheetStateValidation.ts";
 import { createDrawingDocument, type DrawingDocument } from "./drawingDocument.ts";
+import { isEngineeringUnit } from "./engineeringCoordinates.ts";
 
 export const DRAWING_EXTENSION = ".cadstudio";
 export const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
 const FORMAT = "cad-studio-drawing";
-const VERSION = 1;
 const MAX_ENTITIES = 100_000;
 const MAX_POINTS = 1_000_000;
 const documentId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/;
@@ -81,7 +81,7 @@ export function encodeDrawingSnapshot({ document, sheet }: DrawingDraft): string
   const { id, revision, units, layers, entities } = document;
   const { createdAt, measurementPins, markups, calibration } = sheet;
   const text = JSON.stringify({
-    format: FORMAT, version: VERSION,
+    format: FORMAT, version: units === "unitless" ? 1 : 2,
     document: { id, revision, units, layers, entities },
     sheet: { createdAt, measurementPins, markups: markups ?? [], calibration },
   });
@@ -96,11 +96,12 @@ export function decodeDrawingSnapshot(text: string): DrawingDraft {
   let input: unknown;
   try { input = JSON.parse(text); } catch { invalid(); }
   if (!isRecord(input) || input.format !== FORMAT) invalid();
-  if (input.version !== VERSION) throw new DrawingSnapshotError("version");
+  if (input.version !== 1 && input.version !== 2) throw new DrawingSnapshotError("version");
   if (!isRecord(input.document) || !isRecord(input.sheet)) invalid();
   const { id, revision, units, layers, entities } = input.document;
   if (typeof id !== "string" || !documentId.test(id) || !finite(revision) || !Number.isSafeInteger(revision) || revision < 0
-    || units !== "unitless" || !Array.isArray(layers) || layers.length !== 1
+    || (units !== "unitless" && (input.version !== 2 || !isEngineeringUnit(units)))
+    || !Array.isArray(layers) || layers.length !== 1
     || !isRecord(layers[0]) || layers[0].id !== "0" || layers[0].name !== "0") invalid();
   const { createdAt, measurementPins, markups, calibration } = input.sheet;
   if (typeof createdAt !== "string" || !Number.isFinite(Date.parse(createdAt))
@@ -108,7 +109,7 @@ export function decodeDrawingSnapshot(text: string): DrawingDraft {
     || !Array.isArray(markups) || !markups.every(validMarkup)
     || (calibration !== undefined && !isCalibration(calibration))) invalid();
   return {
-    document: { ...createDrawingDocument(id), revision, entities: validateEntities(entities) },
+    document: { ...createDrawingDocument(id), revision, units, entities: validateEntities(entities) },
     sheet: { createdAt, measurementPins, markups, calibration },
   };
 }

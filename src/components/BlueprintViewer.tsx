@@ -83,6 +83,7 @@ import { MARKUP_COLOURS, markupPath, markupAt, thinStroke } from "../utils/marku
 import { renderSheetForExport, canvasToBlob, downloadBlob, printSheet, shareBlob } from "../utils/viewerExport";
 import { cadTextDirection } from "../utils/cad/cadTextDirection";
 import type { CanvasTextRun } from "../utils/cad/canvasText";
+import { parseEngineeringLine, stageToEngineering, type DrawingUnit, type EngineeringUnit } from "../cad/engineeringCoordinates";
 import { auditEngineeringContext, createAgentSystem, AgentContext, CoordinatorAgent } from "../agents";
 import { typeLabel } from "../constants/measurement";
 import { PropertiesPanel } from "./PropertiesPanel";
@@ -200,6 +201,8 @@ interface BlueprintViewerProps {
   onDrawnElementsChange: (update: (previous: DrawnElement[]) => DrawnElement[]) => void;
   onCreateLine: (start: DrawingPoint, end: DrawingPoint) => boolean;
   canUndoDrawing: boolean;
+  drawingUnits: DrawingUnit;
+  onDrawingUnitsChange: (unit: EngineeringUnit) => void;
   canRedoDrawing: boolean;
   onUndoDrawing: () => void;
   onRedoDrawing: () => void;
@@ -322,6 +325,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   onDrawnElementsChange: setDrawnElements,
   onCreateLine,
   canUndoDrawing,
+  drawingUnits,
+  onDrawingUnitsChange,
   canRedoDrawing,
   onUndoDrawing,
   onRedoDrawing,
@@ -355,6 +360,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [loadedImage, setLoadedImage] = useState<{ url?: string; aspect: number } | null>(null);
   const imageAspect = loadedImage && loadedImage.url === sheet.imageUrl ? loadedImage.aspect : undefined;
   const isTemporaryDrawing = sheet.sourceKey?.startsWith("blank:") ?? false;
+  const engineeringUnit = isTemporaryDrawing && drawingUnits !== "unitless" ? drawingUnits : undefined;
+  const [lineStartInput, setLineStartInput] = useState("");
+  const [lineEndInput, setLineEndInput] = useState("");
+  const [lineInputError, setLineInputError] = useState(false);
+  const fitAfterLine = useRef(false);
+  const linePreview = engineeringUnit ? parseEngineeringLine(lineStartInput, lineEndInput, engineeringUnit) : null;
+  const unitLabel = (unit: EngineeringUnit) => td(({ mm: "مم", cm: "سم", m: "م" })[unit]);
   const [selectedDrawnIndex, setSelectedDrawnIndex] = useState<number | null>(null);
   const [showMoveDialog, setShowMoveDialog] = useState(false);
   const [moveDx, setMoveDx] = useState("0");
@@ -570,6 +582,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setPicked(null);
     setSelectedDrawnIndex(null);
     setPendingModify(null);
+    setLineStartInput("");
+    setLineEndInput("");
+    setLineInputError(false);
+    fitAfterLine.current = false;
   }, [sheet.id]);
   useEffect(() => { onSelectedEntityChange?.(picked); }, [picked, onSelectedEntityChange]);
 
@@ -636,7 +652,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const dxfImportReport = dxfSummary?.sourceEncoding ? dxfSummary.loadReport : undefined;
   const sumReport = (counts: Record<string, number>) => Object.values(counts).reduce((sum, count) => sum + count, 0);
   /** Current drawing's native unit code (from DXF metadata), or undefined. */
-  const drawingUnitCode = () => dxfSummary?.unitInfo?.code;
+  const drawingUnitCode = () => engineeringUnit ? ({ mm: 4, cm: 5, m: 6 })[engineeringUnit] : dxfSummary?.unitInfo?.code;
   /** Convert a metres value into the drawing's native unit. */
   const metresToNative = (m: number) => m * (UNIT_FACTOR[drawingUnitCode() ?? 0] || 1);
   /** Convert a square-metres value into the drawing's native area unit. */
@@ -665,14 +681,15 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const dxfStats = useMemo(() => dxfTool ? computeDxfStatistics(dxfTool) : null, [dxfTool]);
   const toolGeom = dxfTool ? dxfTool.geom : geom;
   const autoMpp = (() => {
+    if (engineeringUnit) return 0.001;
     if (dxfSummary) return dxfMetersPerCanvasPixel(dxfSummary, STAGE_W, STAGE_H);
     const v = sheet.pdfVector;
     const den = pdfScaleDenominator(v);
     if (!v || !den || !v.pageWidthPt || !v.pageHeightPt) return 0;
     return ptToMetres(1, den, v.userUnit || 1) / stagePxPerPt(v, STAGE_W, STAGE_H, imageAspect);
   })();
-  const metersPerPixel = activeCalibration?.metersPerPixel ?? (autoMpp || 0.02);
-  const scaleState: "manual" | "auto" | "none" = activeCalibration ? "manual" : autoMpp ? "auto" : "none";
+  const metersPerPixel = engineeringUnit ? autoMpp : activeCalibration?.metersPerPixel ?? (autoMpp || 0.02);
+  const scaleState: "manual" | "auto" | "none" = engineeringUnit ? "auto" : activeCalibration ? "manual" : autoMpp ? "auto" : "none";
 
   // The stage is centred in the viewport; overlays live in a stage-sized layer at this offset.
   useEffect(() => {
@@ -691,6 +708,21 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   }, [sheet.id]);
   const stageOx = (size.w - STAGE_W) / 2;
   const stageOy = (size.h - STAGE_H) / 2;
+  const draftWidth = engineeringUnit ? STAGE_W : size.w;
+  const draftHeight = engineeringUnit ? STAGE_H : size.h;
+  const draftRadius = (a: DrawingPoint, b: DrawingPoint) => Math.hypot(
+    (a.x - b.x) * draftWidth, (a.y - b.y) * (engineeringUnit ? draftHeight : draftWidth),
+  );
+  const engineeringOverlayStyle = engineeringUnit ? {
+    overflow: "visible", transformOrigin: "0 0",
+    transform: `translate(${pan.x}px, ${pan.y}px) rotate(${rot * 90}deg) scale(${zoom}) translate(${stageOx}px, ${stageOy}px)`,
+  } : undefined;
+  const lastEngineeringLine = engineeringUnit && toolMode === "drawLine"
+    ? drawnElements.slice().reverse().find(({ type }) => type === "line") : undefined;
+  const lastEngineeringLength = lastEngineeringLine && engineeringUnit ? (() => {
+    const [a, b] = lastEngineeringLine.points.map((point) => stageToEngineering(point, engineeringUnit));
+    return Math.hypot(b.x - a.x, b.y - a.y);
+  })() : undefined;
 
   // A DXF/DWG is drawn like a CAD program: into a screen-sized canvas, re-drawn sharp at every zoom and pan.
   const dxfView = sheet.fileType === "dxf" && !!sheet.dxfRawSummary && !sheet.imageUrl;
@@ -758,11 +790,34 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
     const odd = q % 2 === 1;
+    if (engineeringUnit && drawnElements.length) {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const element of drawnElements) {
+        for (const { x, y } of element.points) {
+          minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+          minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+        }
+      }
+      if (Number.isFinite(minX + minY)) {
+        const spanX = Math.max(1, (maxX - minX) * STAGE_W), spanY = Math.max(1, (maxY - minY) * STAGE_H);
+        const z = Math.min(1, r.width * 0.85 / (odd ? spanY : spanX), r.height * 0.85 / (odd ? spanX : spanY));
+        const c = rotP({ x: (r.width - STAGE_W) / 2 + (minX + maxX) * STAGE_W / 2,
+          y: (r.height - STAGE_H) / 2 + (minY + maxY) * STAGE_H / 2 }, q);
+        setZoom(z);
+        setPan({ x: r.width / 2 - z * c.x, y: r.height / 2 - z * c.y });
+        return;
+      }
+    }
     const z = Math.min(1, r.width / (odd ? STAGE_H : STAGE_W), r.height / (odd ? STAGE_W : STAGE_H));
     const c = rotP({ x: r.width / 2, y: r.height / 2 }, q);
     setZoom(z);
     setPan({ x: r.width / 2 - z * c.x, y: r.height / 2 - z * c.y });
   };
+  useEffect(() => {
+    if (!fitAfterLine.current) return;
+    fitAfterLine.current = false;
+    fitView();
+  }, [drawnElements]);
   const regenView = () => {
     setPicked(null);
     setActivePoints([]);
@@ -792,7 +847,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const viewRef = useRef({ zoom, pan, rot });
   viewRef.current = { zoom, pan, rot };
   const MAX_ZOOM = sheet.fileType === "dxf" && !sheet.imageUrl ? 400 : 8;
-  const MIN_ZOOM = 0.2;
+  const MIN_ZOOM = engineeringUnit ? 1e-8 : 0.2;
 
   const localPoint = (clientX: number, clientY: number) => {
     const r = containerRef.current?.getBoundingClientRect();
@@ -867,7 +922,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (!el || !r) return;
     const { x: sx, y: sy } = stagePxAt(clientX, clientY);
     const n = (v: number) => v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    if (dxfTool) { const w = dxfTool.toWorld(sx, sy); el.textContent = `X ${n(w.x)}  Y ${n(w.y)}`; }
+    if (engineeringUnit) { const w = stageToEngineering({ x: sx / STAGE_W, y: sy / STAGE_H }, engineeringUnit); el.textContent = `X ${n(w.x)}  Y ${n(w.y)} ${engineeringUnit}`; }
+    else if (dxfTool) { const w = dxfTool.toWorld(sx, sy); el.textContent = `X ${n(w.x)}  Y ${n(w.y)}`; }
     else if (scaleState !== "none") el.textContent = `X ${n((sx - imgOx) * metersPerPixel)} m  Y ${n((sy - imgOy) * metersPerPixel)} m`;
     else el.textContent = `X ${Math.round(sx - imgOx)}  Y ${Math.round(sy - imgOy)} px`;
   };
@@ -1228,7 +1284,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
     const v = liveValue(points);
-    setDraft({ type: toolMode, value: Number(v.toFixed(2)), unit: nativeUnitLabel(toolMode), points, bulges: toolMode === "area" ? activeBulges : undefined });
+    setDraft({ type: toolMode, value: engineeringUnit ? v : Number(v.toFixed(2)), unit: nativeUnitLabel(toolMode), points, bulges: toolMode === "area" ? activeBulges : undefined });
     setDraftName("");
     setDraftCat("");
   };
@@ -1449,13 +1505,15 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const addPointAt = (p: { x: number; y: number }) => {
     if (draft || pendingCalibPts) return;
     // 0..1 of the stage
-    const normX = Math.max(0, Math.min(1, p.x / STAGE_W));
-    const normY = Math.max(0, Math.min(1, p.y / STAGE_H));
+    const normX = engineeringUnit ? p.x / STAGE_W : Math.max(0, Math.min(1, p.x / STAGE_W));
+    const normY = engineeringUnit ? p.y / STAGE_H : Math.max(0, Math.min(1, p.y / STAGE_H));
 
     if (toolMode === "point") {
       const pageX = Math.max(0, Math.min(1, (p.x - imgOx) / imgW));
       const pageY = Math.max(0, Math.min(1, (p.y - imgOy) / imgH));
-      const coordinates = dxfTool
+      const coordinates = engineeringUnit
+        ? { ...stageToEngineering({ x: normX, y: normY }, engineeringUnit), unit: unitLabel(engineeringUnit) }
+        : dxfTool
         ? { ...dxfTool.toWorld(p.x, p.y), unit: UNIT_LABEL[drawingUnitCode() ?? 0] || td("وحدة الرسم") }
         : sheet.fileType === "pdf" && sheet.pdfVector
           ? { x: pageX * sheet.pdfVector.pageWidthPt, y: pageY * sheet.pdfVector.pageHeightPt, unit: "pt" }
@@ -2004,9 +2062,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     }
     const entities = drawnElements.map((el) => {
       if (!isTemporaryDrawing) return toCadEntity(el);
+      if (engineeringUnit) return toCadEntity({ ...el, points: el.points.map((point) => stageToEngineering(point, engineeringUnit)) });
       return toCadEntity({ ...el, points: el.points.map(({ x, y }) => ({ x, y: -y })) });
     });
-    const dxfText = buildDxfFromEntities(entities);
+    const dxfText = buildDxfFromEntities(entities, engineeringUnit ? drawingUnitCode() : undefined);
     const blob = new Blob([dxfText], { type: "application/dxf" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -2025,6 +2084,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
 
   const pickTool = (mode: ToolMode) => {
+    if (mode === "calibrate" && engineeringUnit) {
+      onNote?.(tr("يعتمد هذا المخطط على وحدة الرسم المحددة."));
+      return;
+    }
     if (mode === "dimsettings") { setShowDimensionSettings(true); return; }
     setToolMode(mode); setActivePoints([]); setActiveBulges([]); setDraft(null); setSelectedPinId(null); setSmart(null); setSmartMsg(""); setPicked(null);
     setHover(null); setTextDraft(null); setPreviewPt(null); setZoomWindow(null); setWindowSelect(null);
@@ -2163,9 +2226,16 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (drawingOverlay) {
       const x = dxfView || !image?.naturalWidth ? 0 : imgOx * size.w / STAGE_W;
       const y = dxfView || !image?.naturalWidth ? 0 : imgOy * size.h / STAGE_H;
-      const w = dxfView || !image?.naturalWidth ? size.w : imgW * size.w / STAGE_W;
-      const h = dxfView || !image?.naturalWidth ? size.h : imgH * size.h / STAGE_H;
-      drawingOverlay.setAttribute("viewBox", `${x} ${y} ${w} ${h}`);
+      const w = dxfView || !image?.naturalWidth ? draftWidth : imgW * draftWidth / STAGE_W;
+      const h = dxfView || !image?.naturalWidth ? draftHeight : imgH * draftHeight / STAGE_H;
+      let left = x, top = y, right = x + w, bottom = y + h;
+      if (engineeringUnit && !visiblePins.length && !markups.length) {
+        for (const element of drawnElements) for (const point of element.points) {
+          left = Math.min(left, point.x * w - 20); top = Math.min(top, point.y * h - 20);
+          right = Math.max(right, point.x * w + 20); bottom = Math.max(bottom, point.y * h + 20);
+        }
+      }
+      drawingOverlay.setAttribute("viewBox", `${left} ${top} ${right - left} ${bottom - top}`);
       drawingOverlay.setAttribute("preserveAspectRatio", "none");
     }
     const c = renderSheetForExport({
@@ -2374,11 +2444,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             )}
             <button
               onClick={() => { setRibbon("measure"); pickTool("calibrate"); }}
+              disabled={Boolean(engineeringUnit)}
               className={`flex h-7 min-w-0 items-center gap-1.5 rounded-lg border px-2 text-[11.5px] font-bold ${scaleState === "none" ? "border-amber-500 text-amber-800" : "border-border-subtle text-text-muted"}`}
-              title={tr("معايرة مقياس الرسم بنقطتين معلومتي المسافة")}
+              title={tr(engineeringUnit ? "يعتمد هذا المخطط على وحدة الرسم المحددة." : "معايرة مقياس الرسم بنقطتين معلومتي المسافة")}
             >
               <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{scaleState === "manual" ? tr("المقياس: معاير ✓") : scaleState === "auto" ? (dxfSummary ? tr("المقياس من الملف ({0})", [dxfUnitShort(dxfSummary)]) : tr("المقياس 1:{0} (من الرسم)", [Number((pdfScaleDenominator(sheet.pdfVector) || 0).toFixed(1))])) : staleScale(sheet.pdfVector) && sheet.pdfVector?.detectedDenominator ? tr("مقياس قديم: أعد رفع الملف أو عايره") : tr("المقياس غير معاير")}</span>
+              <span className="truncate">{engineeringUnit ? tr("وحدة الرسم: {0}", [unitLabel(engineeringUnit)]) : scaleState === "manual" ? tr("المقياس: معاير ✓") : scaleState === "auto" ? (dxfSummary ? tr("المقياس من الملف ({0})", [dxfUnitShort(dxfSummary)]) : tr("المقياس 1:{0} (من الرسم)", [Number((pdfScaleDenominator(sheet.pdfVector) || 0).toFixed(1))])) : staleScale(sheet.pdfVector) && sheet.pdfVector?.detectedDenominator ? tr("مقياس قديم: أعد رفع الملف أو عايره") : tr("المقياس غير معاير")}</span>
             </button>
             <button onClick={handleZoomOut} className="hidden sm:grid h-7 w-7 place-items-center rounded-lg border border-border-subtle text-text-muted hover:bg-surface-panel hover:text-accent-primary transition-colors" title={tr("تصغير")} aria-label={tr("تصغير")}><ZoomOut className="w-4 h-4" /></button>
             <button onClick={handleResetView} className="h-7 min-w-[2.75rem] px-1 rounded-lg border border-border-subtle font-mono font-bold text-text hover:bg-surface-panel hover:text-accent-primary transition-colors" title={tr("عرض الكل")}>{Math.round(renderScale * 100)}%</button>
@@ -2520,12 +2591,49 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             {tr(DRAFT_SAVE_LABELS[draftSaveStatus])}
           </span>
           <div className="flex flex-wrap gap-2">
+            <label className="inline-flex items-center gap-2">
+              {tr("وحدة الرسم الهندسي")}
+              <select className="rounded border border-border-subtle bg-surface-panel px-2 py-1 text-text"
+                value={drawingUnits} onChange={(e) => onDrawingUnitsChange(e.target.value as EngineeringUnit)}>
+                <option value="unitless" disabled>{tr("بلا وحدة هندسية")}</option>
+                {(["mm", "cm", "m"] as const).map((unit) => <option key={unit} value={unit}>{unitLabel(unit)}</option>)}
+              </select>
+            </label>
             {draftSaveStatus === "error" && <button type="button" className="btn btn-outline" onClick={onRetryDraft}>{tr("أعد محاولة الحفظ")}</button>}
             <button type="button" className="btn btn-outline" onClick={onSaveNativeFile} aria-keyshortcuts="Control+S Meta+S">
               <Download className="w-4 h-4" aria-hidden="true" /> {tr("حفظ ملف المخطط")}
             </button>
           </div>
         </div>
+      )}
+
+      {isTemporaryDrawing && toolMode === "drawLine" && (
+        <form className="flex shrink-0 flex-wrap items-end gap-2 border-b border-border-subtle bg-surface-panel px-3 py-2 text-xs"
+          aria-label={tr("رسم خط بالإحداثيات")} onSubmit={(event) => {
+            event.preventDefault();
+            if (!linePreview || !onCreateLine(linePreview.start, linePreview.end)) { setLineInputError(true); return; }
+            fitAfterLine.current = true;
+            setActivePoints([]);
+            setPreviewPt(null);
+            setLineInputError(false);
+          }}>
+          <label className="grid gap-1">{tr("البداية X,Y")}
+            <input type="text" dir="ltr" className="w-32 rounded border border-border-subtle bg-surface-panel px-2 py-1 text-text"
+              placeholder="0,0" value={lineStartInput} onChange={(e) => { setLineStartInput(e.target.value); setLineInputError(false); }} />
+          </label>
+          <label className="grid gap-1">{tr("النهاية X,Y أو @dX,dY")}
+            <input type="text" dir="ltr" className="w-36 rounded border border-border-subtle bg-surface-panel px-2 py-1 text-text"
+              placeholder="@300,400" value={lineEndInput} onChange={(e) => { setLineEndInput(e.target.value); setLineInputError(false); }} />
+          </label>
+          <button type="submit" className="btn btn-primary" disabled={!engineeringUnit}>{tr("رسم خط رقمي")}</button>
+          {!engineeringUnit && <span>{tr("حدد وحدة الرسم لاستخدام الإدخال الرقمي.")}</span>}
+          {lineInputError && <span role="alert">{tr("أدخل نقطتين مختلفتين وصالحتين بصيغة X,Y.")}</span>}
+          {engineeringUnit && lastEngineeringLength !== undefined && (
+            <output className="qto-nums" aria-label={tr("طول آخر خط")}>
+              {tr("طول آخر خط")}{" "}<bdi>{Number(lastEngineeringLength.toPrecision(12))} {unitLabel(engineeringUnit)}</bdi>
+            </output>
+          )}
+        </form>
       )}
 
       {dxfImportReport && (
@@ -2566,31 +2674,31 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       >
         {dxfView && <canvas ref={dxfCanvasRef} className="absolute inset-0 pointer-events-none" style={{ width: "100%", height: "100%" }} />}
         {drawnElements.length > 0 && (
-          <svg ref={draftSvgRef} className="absolute inset-0 pointer-events-none" style={{ width: "100%", height: "100%" }}>
+          <svg ref={draftSvgRef} className="absolute inset-0 pointer-events-none" style={{ width: "100%", height: "100%", ...engineeringOverlayStyle }}>
             {drawnElements.map((el, i) => {
               const isSelected = i === selectedDrawnIndex;
               const sw = isSelected ? 4 : 2;
               const color = isSelected ? "#f59e0b" : el.color;
               if (el.type === "line") {
-                return <line key={i} x1={el.points[0].x * size.w} y1={el.points[0].y * size.h} x2={el.points[1].x * size.w} y2={el.points[1].y * size.h} stroke={color} strokeWidth={sw} />;
+                return <line key={i} x1={el.points[0].x * draftWidth} y1={el.points[0].y * draftHeight} x2={el.points[1].x * draftWidth} y2={el.points[1].y * draftHeight} stroke={color} strokeWidth={sw} />;
               }
               if (el.type === "rect") {
-                const x = Math.min(el.points[0].x, el.points[1].x) * size.w;
-                const y = Math.min(el.points[0].y, el.points[1].y) * size.h;
-                const w = Math.abs(el.points[1].x - el.points[0].x) * size.w;
-                const h = Math.abs(el.points[1].y - el.points[0].y) * size.h;
+                const x = Math.min(el.points[0].x, el.points[1].x) * draftWidth;
+                const y = Math.min(el.points[0].y, el.points[1].y) * draftHeight;
+                const w = Math.abs(el.points[1].x - el.points[0].x) * draftWidth;
+                const h = Math.abs(el.points[1].y - el.points[0].y) * draftHeight;
                 return <rect key={i} x={x} y={y} width={w} height={h} stroke={color} fill="none" strokeWidth={sw} />;
               }
               if (el.type === "circle") {
-                const cx = el.points[0].x * size.w;
-                const cy = el.points[0].y * size.h;
-                const r = Math.hypot(el.points[1].x - el.points[0].x, el.points[1].y - el.points[0].y) * size.w;
+                const cx = el.points[0].x * draftWidth;
+                const cy = el.points[0].y * draftHeight;
+                const r = draftRadius(el.points[0], el.points[1]);
                 return <circle key={i} cx={cx} cy={cy} r={r} stroke={color} fill="none" strokeWidth={sw} />;
               }
               if (el.type === "arc") {
-                const cx = el.points[0].x * size.w;
-                const cy = el.points[0].y * size.h;
-                const r = Math.hypot(el.points[1].x - el.points[0].x, el.points[1].y - el.points[0].y) * size.w;
+                const cx = el.points[0].x * draftWidth;
+                const cy = el.points[0].y * draftHeight;
+                const r = draftRadius(el.points[0], el.points[1]);
                 const startAngle = Math.atan2(el.points[1].y - el.points[0].y, el.points[1].x - el.points[0].x);
                 const endAngle = Math.atan2(el.points[2].y - el.points[0].y, el.points[2].x - el.points[0].x);
                 const x1 = cx + r * Math.cos(startAngle);
@@ -2601,19 +2709,19 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 return <path key={i} d={`M ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 0 ${x2} ${y2}`} stroke={color} fill="none" strokeWidth={sw} />;
               }
               if (el.type === "ellipse") {
-                const cx = el.points[0].x * size.w;
-                const cy = el.points[0].y * size.h;
-                const rx = Math.abs(el.points[1].x - el.points[0].x) * size.w;
-                const ry = Math.abs(el.points[2].y - el.points[0].y) * size.h;
+                const cx = el.points[0].x * draftWidth;
+                const cy = el.points[0].y * draftHeight;
+                const rx = Math.abs(el.points[1].x - el.points[0].x) * draftWidth;
+                const ry = Math.abs(el.points[2].y - el.points[0].y) * draftHeight;
                 return <ellipse key={i} cx={cx} cy={cy} rx={rx} ry={ry} stroke={color} fill="none" strokeWidth={sw} />;
               }
               if (el.type === "polyline") {
-                const pts = el.points.map((p) => `${p.x * size.w},${p.y * size.h}`).join(" ");
+                const pts = el.points.map((p) => `${p.x * draftWidth},${p.y * draftHeight}`).join(" ");
                 return <polyline key={i} points={pts} stroke={color} fill="none" strokeWidth={sw} />;
               }
               if (el.type === "dimLinear" && el.points.length >= 2) {
-                const x0 = el.points[0].x * size.w, y0 = el.points[0].y * size.h;
-                const x1 = el.points[1].x * size.w, y1 = el.points[1].y * size.h;
+                const x0 = el.points[0].x * draftWidth, y0 = el.points[0].y * draftHeight;
+                const x1 = el.points[1].x * draftWidth, y1 = el.points[1].y * draftHeight;
                 const dx = x1 - x0, dy = y1 - y0;
                 const dist = Math.hypot(dx, dy);
                 if (dist < 2) return null;
@@ -2643,7 +2751,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 );
               }
               if (el.type === "mtext" && el.points.length >= 1) {
-                const tx = el.points[0].x * size.w, ty = el.points[0].y * size.h;
+                const tx = el.points[0].x * draftWidth, ty = el.points[0].y * draftHeight;
                 const lines = (el.text || "").split("\n");
                 return (
                   <g key={i}>
@@ -2659,8 +2767,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 );
               }
               if (el.type === "leader" && el.points.length >= 2) {
-                const sx = el.points[0].x * size.w, sy = el.points[0].y * size.h;
-                const ex = el.points[1].x * size.w, ey = el.points[1].y * size.h;
+                const sx = el.points[0].x * draftWidth, sy = el.points[0].y * draftHeight;
+                const ex = el.points[1].x * draftWidth, ey = el.points[1].y * draftHeight;
                 const dx = ex - sx, dy = ey - sy;
                 const dist = Math.hypot(dx, dy) || 1;
                 const ux = dx / dist, uy = dy / dist;
@@ -2677,8 +2785,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 );
               }
               if (el.type === "dimAligned" && el.points.length >= 2) {
-                const x0 = el.points[0].x * size.w, y0 = el.points[0].y * size.h;
-                const x1 = el.points[1].x * size.w, y1 = el.points[1].y * size.h;
+                const x0 = el.points[0].x * draftWidth, y0 = el.points[0].y * draftHeight;
+                const x1 = el.points[1].x * draftWidth, y1 = el.points[1].y * draftHeight;
                 const dx = x1 - x0, dy = y1 - y0;
                 const dist = Math.hypot(dx, dy);
                 if (dist < 2) return null;
@@ -2706,8 +2814,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 );
               }
               if (el.type === "dimDiameter" && el.points.length >= 2) {
-                const cx = el.points[0].x * size.w, cy = el.points[0].y * size.h;
-                const ex = el.points[1].x * size.w, ey = el.points[1].y * size.h;
+                const cx = el.points[0].x * draftWidth, cy = el.points[0].y * draftHeight;
+                const ex = el.points[1].x * draftWidth, ey = el.points[1].y * draftHeight;
                 const r = Math.hypot(ex - cx, ey - cy);
                 return (
                   <g key={i}>
@@ -2719,8 +2827,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 );
               }
               if (el.type === "dimRadius" && el.points.length >= 2) {
-                const cx = el.points[0].x * size.w, cy = el.points[0].y * size.h;
-                const ex = el.points[1].x * size.w, ey = el.points[1].y * size.h;
+                const cx = el.points[0].x * draftWidth, cy = el.points[0].y * draftHeight;
+                const ex = el.points[1].x * draftWidth, ey = el.points[1].y * draftHeight;
                 const r = Math.hypot(ex - cx, ey - cy);
                 return (
                   <g key={i}>
@@ -2732,10 +2840,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 );
               }
               if (el.type === "dimArc" && el.points.length >= 3) {
-                const cx = el.points[0].x * size.w, cy = el.points[0].y * size.h;
-                const r = Math.hypot(el.points[1].x * size.w - cx, el.points[1].y * size.h - cy);
-                const start = Math.atan2(el.points[1].y * size.h - cy, el.points[1].x * size.w - cx);
-                const end = Math.atan2(el.points[2].y * size.h - cy, el.points[2].x * size.w - cx);
+                const cx = el.points[0].x * draftWidth, cy = el.points[0].y * draftHeight;
+                const r = Math.hypot(el.points[1].x * draftWidth - cx, el.points[1].y * draftHeight - cy);
+                const start = Math.atan2(el.points[1].y * draftHeight - cy, el.points[1].x * draftWidth - cx);
+                const end = Math.atan2(el.points[2].y * draftHeight - cy, el.points[2].x * draftWidth - cx);
                 let sweep = end - start;
                 while (sweep < 0) sweep += 2 * Math.PI;
                 while (sweep > 2 * Math.PI) sweep -= 2 * Math.PI;
@@ -2966,7 +3074,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             return (
               <div key={`val-${pin.id}`} className="absolute z-20 pointer-events-none" style={{ left: labelPoint.x * STAGE_W, top: (labelPoint.y * STAGE_H - 22), transform: `translate(-50%, 0) rotate(${-rot * 90}deg) scale(${1 / zoom})`, whiteSpace: "nowrap" }}>
                 <div className="bg-surface/95 backdrop-blur border border-border-subtle rounded-lg px-1.5 py-0.5 shadow-sm text-[10px] font-bold text-text font-mono qto-nums">
-                  {val} <span className="text-xs text-text-muted">{nativeUnitLabel(pin.type as "length" | "area" | "count" | "angle" | "radius")}</span>
+                  {val} <span className="text-xs text-text-muted">{td(pin.unit)}</span>
                 </div>
               </div>
             );
@@ -3754,7 +3862,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         {(hover || loupe)?.kind && <span className="shrink-0 font-sans font-bold text-green-600">{SNAP_NAME[(hover || loupe)!.kind!]}</span>}
         {showCommandLine && <span className="shrink-0 font-sans font-bold text-amber-600">{tr("أمر:")} <kbd className="text-[10px] px-1 py-0.5 rounded bg-amber-100">:</kbd></span>}
         <span className="shrink-0 font-mono text-text">{Math.round(renderScale * 100)}%</span>
-        <span className="hidden sm:inline shrink-0 font-mono text-text-muted">{dxfSummary ? `${tr("الوحدة")}: ${dxfUnitShort(dxfSummary)}` : scaleState !== "none" ? tr("1 بكسل = {0} م", [metersPerPixel.toPrecision(3)]) : tr(isTemporaryDrawing ? "بلا وحدة هندسية" : "المقياس غير معاير")}</span>
+        <span className="hidden sm:inline shrink-0 font-mono text-text-muted">{engineeringUnit ? `${tr("الوحدة")}: ${unitLabel(engineeringUnit)}` : dxfSummary ? `${tr("الوحدة")}: ${dxfUnitShort(dxfSummary)}` : scaleState !== "none" ? tr("1 بكسل = {0} م", [metersPerPixel.toPrecision(3)]) : tr(isTemporaryDrawing ? "بلا وحدة هندسية" : "المقياس غير معاير")}</span>
         {sheet.dxfLayers && sheet.dxfLayers.length > 0 && <span className="hidden sm:inline shrink-0 font-mono text-text-muted">{tr("الطبقات ({0}/{1})", [sheet.dxfLayers.filter((l) => renderDxfLayerState[l.name] !== false).length, sheet.dxfLayers.length])}</span>}
         <span className="ml-auto shrink-0 font-sans font-bold text-text" dir={dir()}>{String(toolMode === "markup" ? tr("تعليق: {0}", [MARKUP_TOOLS.find((t) => t[0] === markupKind)?.[1] ?? ""]) : (({ select: tr("تصفح"), calibrate: tr("معايرة"), count: tr("عدّ"), length: tr("مسافة"), area: tr("مساحة"), angle: tr("زاوية"), radius: tr("نصف قطر"), point: tr("إحداثيات"), zoomWindow: tr("تكبير نافذة"), symbols: tr("عدّ المتشابه"), lines: tr("أطوال متشابهة"), shape: tr("مساحة شكل"), text: tr("عدّ نص") } as Record<string, string>)[toolMode] ?? ""))}</span>
       </div>

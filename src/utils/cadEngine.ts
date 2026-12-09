@@ -200,8 +200,10 @@ export const applyModifyToEntity = (
   return [ent];
 };
 
-export const buildDxfFromEntities = (entities: CadEntity[]): string => {
-  const lines: string[] = ['0', 'SECTION', '2', 'HEADER', '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES'];
+export const buildDxfFromEntities = (entities: CadEntity[], unitCode?: number): string => {
+  const lines: string[] = ['0', 'SECTION', '2', 'HEADER'];
+  if (unitCode !== undefined) lines.push('9', '$ACADVER', '1', 'AC1015', '9', '$INSUNITS', '70', String(unitCode));
+  lines.push('0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES');
   for (const ent of entities) {
     const layer = ent.layer || '0';
     if (ent.type === 'line' && ent.points.length >= 2) {

@@ -1,3 +1,5 @@
+import type { DrawingUnit } from "./engineeringCoordinates";
+
 export type DrawingPoint = Readonly<{ x: number; y: number }>;
 
 export type DrawnElement = Readonly<{
@@ -18,6 +20,7 @@ type DrawingEdit = Readonly<{
   index: number;
   removed: readonly DrawingEntity[];
   inserted: readonly DrawingEntity[];
+  units?: Readonly<{ before: DrawingUnit; after: DrawingUnit }>;
 }>;
 
 type DrawingChange = DrawingEdit & Readonly<{
@@ -29,7 +32,7 @@ type DrawingChange = DrawingEdit & Readonly<{
 export type DrawingDocument = Readonly<{
   id: string;
   revision: number;
-  units: "unitless";
+  units: DrawingUnit;
   layers: readonly [Readonly<{ id: "0"; name: string }>];
   entities: readonly DrawingEntity[];
   lastChange: DrawingChange | null;
@@ -77,13 +80,14 @@ function applyEdit(document: DrawingDocument, edit: DrawingEdit): DrawingDocumen
   return {
     ...document,
     revision,
+    units: edit.units?.after ?? document.units,
     entities,
     lastChange: { ...edit, documentId: document.id, baseRevision: document.revision, revision },
   };
 }
 
 function commit(document: DrawingDocument, baseRevision: number, edit: DrawingEdit): DrawingDocument {
-  if (baseRevision !== document.revision || (!edit.removed.length && !edit.inserted.length)) return document;
+  if (baseRevision !== document.revision || (!edit.removed.length && !edit.inserted.length && !edit.units)) return document;
   const replacedIds = new Set(edit.removed.map(({ id }) => id));
   const insertedIds = new Set(edit.inserted.map(({ id }) => id));
   if (insertedIds.size !== edit.inserted.length || !edit.inserted.every(validEntity)) return document;
@@ -109,6 +113,11 @@ export function createDrawingLine(id: string, start: DrawingPoint, end: DrawingP
 export function appendDrawingLine(document: DrawingDocument, baseRevision: number, line: DrawingEntity): DrawingDocument {
   if (line.type !== "line") return document;
   return commit(document, baseRevision, { index: document.entities.length, removed: [], inserted: [line] });
+}
+
+export function setDrawingUnits(document: DrawingDocument, units: DrawingUnit): DrawingDocument {
+  if (document.units === units) return document;
+  return commit(document, document.revision, { index: 0, removed: [], inserted: [], units: { before: document.units, after: units } });
 }
 
 // Compatibility adapter for existing drafting tools while their typed commands are migrated.
@@ -140,7 +149,8 @@ export function undoDrawing(document: DrawingDocument): DrawingDocument {
   const edit = document.undo.at(-1);
   if (!edit) return document;
   return {
-    ...applyEdit(document, { index: edit.index, removed: edit.inserted, inserted: edit.removed }),
+    ...applyEdit(document, { index: edit.index, removed: edit.inserted, inserted: edit.removed,
+      units: edit.units ? { before: edit.units.after, after: edit.units.before } : undefined }),
     undo: document.undo.slice(0, -1),
     redo: [...document.redo, edit],
   };

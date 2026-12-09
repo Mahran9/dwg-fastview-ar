@@ -323,7 +323,7 @@ async function run() {
   const count = await evaluate("document.querySelectorAll('.studio-drawing').length");
   await upload("truncated.cadstudio", native.slice(0, 40), "application/json");
   await until(() => evaluate("document.body.innerText.includes('Invalid CAD Studio file')"), "reject truncated native file");
-  await upload("future.cadstudio", JSON.stringify({...JSON.parse(native), version:2}), "application/json");
+  await upload("future.cadstudio", JSON.stringify({...JSON.parse(native), version:999}), "application/json");
   await until(() => evaluate("document.body.innerText.includes('Unsupported drawing file version')"), "reject future snapshot version");
   assert.equal(await evaluate("document.querySelectorAll('.studio-drawing').length"), count);
   await upload("backup.cadstudio", native, "application/json");
@@ -360,7 +360,10 @@ async function run() {
   for (const x of [0.28, 0.50]) {
     await evaluate("(()=>{const el=" + peerStage + ";const r=el.getBoundingClientRect();el.dispatchEvent(new window.peer.MouseEvent('click',{bubbles:true,clientX:r.left+r.width*" + x + ",clientY:r.top+r.height*.44}));})()");
   }
-  await until(async () => JSON.parse((await readLocal(id)).current).document.entities.length === 3, "second tab commits its revision");
+  const peerCommit = await until(async () => {
+    const candidate = await readLocal(id);
+    return JSON.parse(candidate.current).document.entities.length === 3 && candidate;
+  }, "second tab commits its revision");
   await cdp("Page.bringToFront");
   await pointer(0.30, 0.63);
   await pointer(0.49, 0.72);
@@ -369,7 +372,7 @@ async function run() {
   const committed = await readLocal(id);
   const installedPeer = JSON.parse(committed.current);
   assert.equal(installedPeer.document.entities.length, 3);
-  assert.equal(installedPeer.document.entities[2].points[0].y, installedPeer.document.entities[2].points[1].y);
+  assert.equal(committed.current, peerCommit.current);
   await evaluate("window.peer.close()");
   console.log("PASS independent tabs conflict without replacing the committed drawing");
 
@@ -383,6 +386,55 @@ async function run() {
   assert.equal(JSON.parse((await readLocal(id)).current).document.entities.length, 2);
   assert.deepEqual(errors, []);
   console.log("PASS backup recovery after a corrupted current record, with no runtime errors");
+
+  await back();
+  await click(button("Line", home), "create engineering drawing");
+  const numericForm = query('form[aria-label="Draw Line by Coordinates"]');
+  const unitsSelect = "document.querySelector('select:has(option[value=unitless])')";
+  await until(() => evaluate(`Boolean(${numericForm})`), "numeric entry appears");
+  const setUnits = (unit) => evaluate(`(s=>{s.value='${unit}';s.dispatchEvent(new Event('change',{bubbles:true}));return true})(${unitsSelect})`);
+  const enterLine = async (start, end) => {
+    await evaluate(`[...(${numericForm}).querySelectorAll('input')].forEach((el,i)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify([start,end])}[i]);el.dispatchEvent(new Event('input',{bubbles:true}))})`);
+    await click(button("Draw Numeric Line", numericForm), "submit numeric coordinates");
+  };
+  const lengthText = () => evaluate(`${numericForm}?.querySelector('output bdi')?.textContent`);
+  await setUnits("mm");
+  await enterLine("0,0", "300,400");
+  await until(async () => (await lengthText()) === "500 mm", "500 mm absolute line");
+  await enterLine("٠،٠", "@−٣٠٠،−٤٠٠");
+  await until(async () => (await shapeCount("line")) === 2, "relative Arabic line");
+  assert.equal(await lengthText(), "500 mm");
+  await enterLine("0,0", "@0,0");
+  await until(() => evaluate(`Boolean(${numericForm}.querySelector('[role=alert]'))`), "reject zero-length input");
+  assert.equal(await shapeCount("line"), 2);
+  await click(button("Undo Drawing Edit", ribbon), "undo numeric line");
+  await until(async () => (await shapeCount("line")) === 1, "numeric undo removes one line");
+  await click(button("Redo Drawing Edit", ribbon), "redo numeric line");
+  await until(async () => (await shapeCount("line")) === 2, "numeric redo");
+  await saved();
+  await evaluate("window.nativeDownload='';const originalNumeric=URL.createObjectURL.bind(URL);URL.createObjectURL=(blob)=>{if(blob.type==='application/json')blob.text().then(v=>window.nativeDownload=v);return originalNumeric(blob)}");
+  await click(button("Save Drawing File"), "save engineering native file");
+  const precise = JSON.parse(await until(() => evaluate("window.nativeDownload"), "engineering snapshot"));
+  assert.equal(precise.version, 2);
+  assert.equal(precise.document.units, "mm");
+  await reloadHome();
+  await click(nameSelector(precise.document.id), "reopen precise drawing");
+  await until(async () => (await shapeCount("line")) === 2, "reopened numeric lines");
+  await click(button("Line", ribbon), "reopen numeric controls");
+  await until(async () => (await lengthText()) === "500 mm", "reopened physical distance");
+  await setUnits("cm");
+  await until(async () => (await lengthText()) === "50 cm", "same distance converted to centimeters");
+  await saved();
+  assert.deepEqual(JSON.parse((await readLocal(precise.document.id)).current).document.entities, precise.document.entities);
+  await tab("Export");
+  await evaluate("window.engineeringDxf='';const originalDxf=URL.createObjectURL.bind(URL);URL.createObjectURL=(blob)=>{if(blob.type==='application/dxf')blob.text().then(v=>window.engineeringDxf=v);return originalDxf(blob)}");
+  await click(button("Export Drawing Entities", ribbon), "export physical geometry");
+  const engineeringDxf = await until(() => evaluate("window.engineeringDxf"), "engineering DXF");
+  assert.match(engineeringDxf, /\n\$INSUNITS\n70\n5\n/);
+  const ends = [...engineeringDxf.matchAll(/\n11\n([^\n]+)\n21\n([^\n]+)\n/g)]
+    .map(([, x, y]) => [Number(x), Number(y)].map((n) => Number(n.toPrecision(12))));
+  assert.deepEqual(ends, [[30, 40], [-30, -40]]);
+  console.log("PASS precise absolute and relative lines, Arabic coordinates, invalid input, undo/redo, saved units, and reopening");
 
   await back();
   await evaluate("window.arabicCanvasCalls=[];window.originalCadFillText=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){if(text.includes('CAD-42')) window.arabicCanvasCalls.push({text,direction:this.direction,anchor:this.textAlign});return window.originalCadFillText.call(this,text,...args)};");

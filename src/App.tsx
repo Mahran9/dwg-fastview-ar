@@ -22,6 +22,7 @@ import {
   createDrawingLine,
   projectDrawing,
   redoDrawing,
+  setDrawingUnits,
   undoDrawing,
   updateDrawingFromStage,
   type DrawingDocument,
@@ -1138,6 +1139,8 @@ export default function App() {
                     return true;
                   }}
                   canUndoDrawing={!!activeDrawing?.undo.length}
+                  drawingUnits={activeDrawing?.units ?? "unitless"}
+                  onDrawingUnitsChange={(units) => updateActiveDrawing((document) => setDrawingUnits(document, units))}
                   canRedoDrawing={!!activeDrawing?.redo.length}
                   onUndoDrawing={() => updateActiveDrawing(undoDrawing)}
                   onRedoDrawing={() => updateActiveDrawing(redoDrawing)}

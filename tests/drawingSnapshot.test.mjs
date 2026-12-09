@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendDrawingLine, createDrawingDocument, createDrawingLine } from "../src/cad/drawingDocument.ts";
+import { appendDrawingLine, createDrawingDocument, createDrawingLine, setDrawingUnits, undoDrawing, redoDrawing } from "../src/cad/drawingDocument.ts";
 import { decodeDrawingSnapshot, DrawingSnapshotError, encodeDrawingSnapshot } from "../src/cad/drawingSnapshot.ts";
 
 const document = appendDrawingLine(
@@ -23,6 +23,18 @@ const sheet = {
 const initial = encodeDrawingSnapshot({ document, sheet });
 const invalid = (error) => error instanceof DrawingSnapshotError && error.reason === "invalid";
 
+test("physical units survive a v2 round trip and participate in undo without moving geometry", () => {
+  const physical = setDrawingUnits(document, "cm");
+  assert.deepEqual(physical.entities, document.entities);
+  assert.equal(undoDrawing(physical).units, "unitless");
+  assert.equal(redoDrawing(undoDrawing(physical)).units, "cm");
+  const encoded = encodeDrawingSnapshot({ document: physical, sheet });
+  assert.equal(JSON.parse(encoded).version, 2);
+  assert.equal(decodeDrawingSnapshot(encoded).document.units, "cm");
+  assert.equal(JSON.stringify(decodeDrawingSnapshot(encoded).document.entities), JSON.stringify(document.entities));
+  assert.equal(decodeDrawingSnapshot(initial).document.units, "unitless");
+});
+
 test("a native file restores entities, geometry, identity, annotations and calibration", () => {
   const restored = decodeDrawingSnapshot(initial);
   assert.deepEqual(restored.sheet, sheet);
@@ -36,7 +48,7 @@ test("a native file restores entities, geometry, identity, annotations and calib
 
 test("a future version and malformed or unrelated files are rejected distinctly", () => {
   const payload = JSON.parse(initial);
-  assert.throws(() => decodeDrawingSnapshot(JSON.stringify({ ...payload, version: 2 })),
+  assert.throws(() => decodeDrawingSnapshot(JSON.stringify({ ...payload, version: 999 })),
     (error) => error instanceof DrawingSnapshotError && error.reason === "version");
   assert.throws(() => decodeDrawingSnapshot(initial.slice(0, 40)), invalid);
   assert.throws(() => decodeDrawingSnapshot("{}"), invalid);

@@ -20,6 +20,7 @@ import {
   appendDrawingLine,
   createDrawingDocument,
   createDrawingLine,
+  editDrawingLayers,
   projectDrawing,
   redoDrawing,
   setDrawingUnits,
@@ -1140,6 +1141,8 @@ export default function App() {
                   }}
                   canUndoDrawing={!!activeDrawing?.undo.length}
                   drawingUnits={activeDrawing?.units ?? "unitless"}
+                  drawingLayers={activeDrawing}
+                  onEditDrawingLayers={(action) => updateActiveDrawing((document) => editDrawingLayers(document, action))}
                   onDrawingUnitsChange={(units) => updateActiveDrawing((document) => setDrawingUnits(document, units))}
                   canRedoDrawing={!!activeDrawing?.redo.length}
                   onUndoDrawing={() => updateActiveDrawing(undoDrawing)}

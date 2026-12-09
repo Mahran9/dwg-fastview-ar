@@ -436,6 +436,108 @@ async function run() {
   assert.deepEqual(ends, [[30, 40], [-30, -40]]);
   console.log("PASS precise absolute and relative lines, Arabic coordinates, invalid input, undo/redo, saved units, and reopening");
 
+  await tab("View");
+  const svg = query("[data-draft-geometry]");
+  const svgPoint = (x, y) => evaluate(`(()=>{const p=new DOMPoint(${x},${y}).matrixTransform(${svg}.getScreenCTM());return {x:p.x,y:p.y}})()`);
+  const mouse = (type, pt, held = false) => cdp("Input.dispatchMouseEvent", {
+    type, ...pt, button: type === "mouseMoved" ? "none" : "left",
+    buttons: held ? 1 : 0, clickCount: 1,
+  });
+  const drag = async (from, to) => {
+    await mouse("mouseMoved", from);
+    await mouse("mousePressed", from, true);
+    await mouse("mouseMoved", to, true);
+    await mouse("mouseReleased", to);
+  };
+  const clickPoint = async (pt) => {
+    await mouse("mouseMoved", pt);
+    await mouse("mousePressed", pt, true);
+    await mouse("mouseReleased", pt);
+  };
+  const selected = () => evaluate(`${svg}.querySelectorAll('line[stroke="#f59e0b"]').length`);
+  await click(button("Select and Pan", ribbon), "select tool");
+  await pause(200);
+  const clickLocation = await svgPoint(650, 150);
+  assert(await evaluate(`Boolean(document.elementFromPoint(${clickLocation.x},${clickLocation.y})?.closest('[aria-label="Drawing Canvas"]'))`), `selection click outside drawing canvas: ${JSON.stringify(clickLocation)}`);
+  await clickPoint(clickLocation);
+  await until(async () => (await selected()) === 1, "single geometry selection", 18);
+  await click(button("Window selection", ribbon), "window selection tool");
+  await pause(200);
+  const topRight = await svgPoint(800, -50), bottomLeft = await svgPoint(200, 750);
+  await drag({ x: bottomLeft.x - 24, y: topRight.y - 24 }, { x: topRight.x + 24, y: bottomLeft.y + 24 });
+  await until(async () => (await selected()) === 2, "contain both lines in the selection window", 18);
+  await click(button("Layers", ribbon), "open native layers");
+  const layerPanel = query('section[aria-label="Drawing layers"]');
+  await until(() => evaluate(`Boolean(${layerPanel})`), "native layers panel");
+  await evaluate(`(el=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'Walls');el.dispatchEvent(new Event('input',{bubbles:true}))})(${layerPanel}.querySelector('input'))`);
+  await click(button("Add Layer", layerPanel), "create active Walls layer");
+  await until(() => evaluate(`Boolean(${layerPanel}.querySelector('[data-drawing-layer="Walls"] [aria-pressed="true"]'))`), "Walls is active");
+  await click(`${layerPanel}.querySelector('button[aria-label="Close"]')`, "close layers panel");
+  await click(button("Select and Pan", ribbon), "pan precise drawing");
+  const origin = await svgPoint(500, 350);
+  const spanBeforeZoom = (await svgPoint(650, 150)).x - origin.x;
+  await cdp("Input.dispatchMouseEvent", {type:"mouseWheel", ...origin, deltaX:0, deltaY:-70});
+  await until(async () => (await svgPoint(650, 150)).x - (await svgPoint(500, 350)).x > spanBeforeZoom + 2, "zoomed drawing");
+  const panFrom = await svgPoint(500, 350);
+  await drag(panFrom, {x:panFrom.x + 27, y:panFrom.y + 16});
+  await until(async () => Math.abs((await svgPoint(500, 350)).x - panFrom.x) > 20, "view actually pans");
+  await pause(340);
+  await click(button("Line", ribbon), "draw with object snaps");
+  for (const label of ["Endpoint Snap", "Midpoint Snap"]) {
+    const toggle = query(`#viewer-ribbon-tools button[aria-label="${label}"]`);
+    if (await evaluate(`${toggle}.getAttribute('aria-pressed')`) !== "true") await click(toggle, "enable " + label);
+  }
+  await pause(250);
+  const snapNear = async (x, y, kind, commit = true) => {
+    const exact = await svgPoint(x, y);
+    const pt = {x:exact.x + 5, y:exact.y + 3};
+    await mouse("mouseMoved", pt);
+    await until(() => evaluate(`Boolean(document.querySelector('[data-draft-snap="${kind}"]'))`), kind + " snap marker");
+    if (commit) await clickPoint(pt);
+  };
+  await snapNear(500, 350, "end");
+  await snapNear(650, 150, "mid");
+  await until(async () => (await shapeCount("line")) === 3, "snapped line is created");
+  await saved();
+  const withSnap = JSON.parse((await readLocal(precise.document.id)).current).document;
+  assert.notEqual(withSnap.entities[2].layerId, "0");
+  const [snapStart, snapEnd] = withSnap.entities[2].points;
+  assert.deepEqual(snapStart, withSnap.entities[0].points[0]);
+  for (const axis of ["x", "y"]) assert(Math.abs(snapEnd[axis] - (withSnap.entities[0].points[0][axis] + withSnap.entities[0].points[1][axis]) / 2) < 1e-12);
+  await click(button("Circle", ribbon), "circle for center snap");
+  await pause(250);
+  await clickPoint(await svgPoint(410, 320));
+  await clickPoint(await svgPoint(450, 320));
+  await until(() => shapeCount("circle"), "circle on active layer");
+  const centerToggle = query('#viewer-ribbon-tools button[aria-label="Center Snap"]');
+  if (await evaluate(`${centerToggle}.getAttribute('aria-pressed')`) !== "true") await click(centerToggle, "enable center snap");
+  await click(button("Line", ribbon), "test circle center");
+  await pause(250);
+  const center = await evaluate(`(()=>{const c=${svg}.querySelector('circle');return [c.cx.baseVal.value,c.cy.baseVal.value]})()`);
+  await snapNear(...center, "center", false);
+  await click(button("Layers", ribbon), "show layers for visibility");
+  await click(button("Hide 0", layerPanel), "hide default layer");
+  await until(async () => (await shapeCount("line")) === 1, "hidden layer lines disappear");
+  await saved();
+  const layered = JSON.parse((await readLocal(precise.document.id)).current);
+  assert.equal(layered.version, 3);
+  assert.equal(layered.document.layers[0].visible, false);
+  assert.equal(layered.document.activeLayerId, layered.document.entities[2].layerId);
+  await tab("Export");
+  await evaluate("window.engineeringDxf=''");
+  await click(button("Export Drawing Entities", ribbon), "export layers in a DXF");
+  const layeredDxf = await until(() => evaluate("window.engineeringDxf"), "layered DXF");
+  assert.match(layeredDxf, /\n2\nLAYER\n70\n2\n/);
+  assert.match(layeredDxf, /\n2\n0\n70\n0\n62\n-7\n/);
+  assert.match(layeredDxf, /\nLINE\n8\nWalls\n/);
+  await reloadHome();
+  await click(nameSelector(precise.document.id), "reopen layered drawing");
+  await until(async () => (await shapeCount("line")) === 1, "layer stays hidden after reload");
+  await click(button("Layers", ribbon), "reopen layers panel");
+  await click(button("Show 0", layerPanel), "show default layer after reopening");
+  await until(async () => (await shapeCount("line")) === 3, "original geometry restored to view");
+  console.log("PASS native point and window selection, endpoint/midpoint/center snaps with pan and zoom, and saved layer visibility");
+
   await back();
   await evaluate("window.arabicCanvasCalls=[];window.originalCadFillText=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){if(text.includes('CAD-42')) window.arabicCanvasCalls.push({text,direction:this.direction,anchor:this.textAlign});return window.originalCadFillText.call(this,text,...args)};");
   await upload("arabic-plot-fixture.dxf", fs.readFileSync(path.join(root, ".wrangler/arabic-plot-fixture.dxf"), "utf8"), "application/dxf");

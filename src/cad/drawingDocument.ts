@@ -4,6 +4,7 @@ export type DrawingPoint = Readonly<{ x: number; y: number }>;
 
 export type DrawnElement = Readonly<{
   id?: string;
+  layerId?: string;
   type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader";
   points: DrawingPoint[];
   color: string;
@@ -12,15 +13,19 @@ export type DrawnElement = Readonly<{
 
 type DrawingEntity = Omit<DrawnElement, "points"> & Readonly<{
   id: string;
-  layerId: "0";
+  layerId: string;
   points: readonly DrawingPoint[];
 }>;
+
+export type DrawingLayer = Readonly<{ id: string; name: string; visible?: boolean }>;
+export type DrawingLayers = Readonly<{ layers: readonly DrawingLayer[]; activeLayerId: string }>;
 
 type DrawingEdit = Readonly<{
   index: number;
   removed: readonly DrawingEntity[];
   inserted: readonly DrawingEntity[];
   units?: Readonly<{ before: DrawingUnit; after: DrawingUnit }>;
+  layerState?: Readonly<{ before: DrawingLayers; after: DrawingLayers }>;
 }>;
 
 type DrawingChange = DrawingEdit & Readonly<{
@@ -29,11 +34,10 @@ type DrawingChange = DrawingEdit & Readonly<{
   revision: number;
 }>;
 
-export type DrawingDocument = Readonly<{
+export type DrawingDocument = DrawingLayers & Readonly<{
   id: string;
   revision: number;
   units: DrawingUnit;
-  layers: readonly [Readonly<{ id: "0"; name: string }>];
   entities: readonly DrawingEntity[];
   lastChange: DrawingChange | null;
   undo: readonly DrawingEdit[];
@@ -48,6 +52,7 @@ export function createDrawingDocument(id: string): DrawingDocument {
     revision: 0,
     units: "unitless",
     layers: [{ id: "0", name: "0" }],
+    activeLayerId: "0",
     entities: [],
     lastChange: null,
     undo: [],
@@ -61,14 +66,15 @@ function reflectY({ x, y }: DrawingPoint): DrawingPoint {
 }
 
 export function projectDrawing(document: DrawingDocument): DrawnElement[] {
-  return document.entities.map(({ layerId: _layerId, ...entity }) => ({
+  return document.entities.map(({ layerId, ...entity }) => ({
     ...entity,
+    ...(layerId === "0" ? {} : { layerId }),
     points: entity.points.map(reflectY),
   }));
 }
 
 function validEntity(entity: DrawingEntity): boolean {
-  if (!entity.id || entity.layerId !== "0" || !entity.points.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))) return false;
+  if (!entity.id || !entity.points.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))) return false;
   if (entity.type !== "line") return true;
   const [start, end] = entity.points;
   return entity.points.length === 2 && (start.x !== end.x || start.y !== end.y);
@@ -76,9 +82,12 @@ function validEntity(entity: DrawingEntity): boolean {
 
 function applyEdit(document: DrawingDocument, edit: DrawingEdit): DrawingDocument {
   const revision = document.revision + 1;
-  const entities = document.entities.slice(0, edit.index).concat(edit.inserted, document.entities.slice(edit.index + edit.removed.length));
+  const entities = edit.removed.length || edit.inserted.length
+    ? document.entities.slice(0, edit.index).concat(edit.inserted, document.entities.slice(edit.index + edit.removed.length))
+    : document.entities;
   return {
     ...document,
+    ...edit.layerState?.after,
     revision,
     units: edit.units?.after ?? document.units,
     entities,
@@ -87,7 +96,7 @@ function applyEdit(document: DrawingDocument, edit: DrawingEdit): DrawingDocumen
 }
 
 function commit(document: DrawingDocument, baseRevision: number, edit: DrawingEdit): DrawingDocument {
-  if (baseRevision !== document.revision || (!edit.removed.length && !edit.inserted.length && !edit.units)) return document;
+  if (baseRevision !== document.revision || (!edit.removed.length && !edit.inserted.length && !edit.units && !edit.layerState)) return document;
   const replacedIds = new Set(edit.removed.map(({ id }) => id));
   const insertedIds = new Set(edit.inserted.map(({ id }) => id));
   if (insertedIds.size !== edit.inserted.length || !edit.inserted.every(validEntity)) return document;
@@ -112,7 +121,31 @@ export function createDrawingLine(id: string, start: DrawingPoint, end: DrawingP
 
 export function appendDrawingLine(document: DrawingDocument, baseRevision: number, line: DrawingEntity): DrawingDocument {
   if (line.type !== "line") return document;
-  return commit(document, baseRevision, { index: document.entities.length, removed: [], inserted: [line] });
+  return commit(document, baseRevision, { index: document.entities.length, removed: [], inserted: [{ ...line, layerId: document.activeLayerId }] });
+}
+
+export const MAX_DRAWING_LAYERS = 256;
+export const validDrawingLayerName = (name: string) => name.length > 0 && name.length <= 80 && !/[\x00-\x1f<>/\\":;?*|=]/.test(name);
+
+export function editDrawingLayers(document: DrawingDocument, action:
+  { type: "add"; id: string; name: string } | { type: "activate" | "toggle"; id: string },
+): DrawingDocument {
+  const { layers, activeLayerId } = document;
+  let after: DrawingLayers;
+  if (action.type === "add") {
+    const name = action.name.trim();
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(action.id) || !validDrawingLayerName(name) || layers.length >= MAX_DRAWING_LAYERS ||
+      layers.some((layer) => layer.id === action.id || layer.name.toLowerCase() === name.toLowerCase())) return document;
+    after = { layers: [...layers, { id: action.id, name }], activeLayerId: action.id };
+  } else {
+    const layer = layers.find(({ id }) => id === action.id);
+    if (!layer || (action.type === "activate" && (layer.visible === false || layer.id === activeLayerId))) return document;
+    if (action.type === "toggle" && layer.id === activeLayerId) return document;
+    after = action.type === "activate" ? { layers, activeLayerId } : {
+      activeLayerId, layers: layers.map((item) => item === layer ? { ...item, visible: layer.visible === false } : item),
+    };
+  }
+  return commit(document, document.revision, { index: 0, removed: [], inserted: [], layerState: { before: { layers, activeLayerId }, after } });
 }
 
 export function setDrawingUnits(document: DrawingDocument, units: DrawingUnit): DrawingDocument {
@@ -136,10 +169,11 @@ export function updateDrawingFromStage(
     previousEnd--;
     nextEnd--;
   }
+  const existingLayers = new Map(document.entities.slice(index, previousEnd).map(({ id, layerId }) => [id, layerId]));
   const inserted = next.slice(index, nextEnd).map((element, offset): DrawingEntity => ({
     ...element,
     id: element.id ?? `${transactionId}:${offset}`,
-    layerId: "0",
+    layerId: (element.id && existingLayers.get(element.id)) || document.activeLayerId,
     points: element.points.map(reflectY),
   }));
   return commit(document, document.revision, { index, removed: document.entities.slice(index, previousEnd), inserted });
@@ -150,6 +184,7 @@ export function undoDrawing(document: DrawingDocument): DrawingDocument {
   if (!edit) return document;
   return {
     ...applyEdit(document, { index: edit.index, removed: edit.inserted, inserted: edit.removed,
+      layerState: edit.layerState && { before: edit.layerState.after, after: edit.layerState.before },
       units: edit.units ? { before: edit.units.after, after: edit.units.before } : undefined }),
     undo: document.undo.slice(0, -1),
     redo: [...document.redo, edit],

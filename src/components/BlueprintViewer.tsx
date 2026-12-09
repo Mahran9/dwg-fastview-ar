@@ -91,7 +91,9 @@ import { MiniMap } from "./MiniMap";
 import { StatisticsPanel } from "./StatisticsPanel";
 import { computeDxfStatistics } from "../utils/dxfStatistics";
 import { t as tr, dir, td } from "../i18n";
-import type { DrawingPoint, DrawnElement } from "../cad/drawingDocument";
+import type { DrawingLayers, DrawingPoint, DrawnElement, editDrawingLayers } from "../cad/drawingDocument";
+import { MAX_DRAWING_LAYERS, validDrawingLayerName } from "../cad/drawingDocument";
+import { buildDraftPicking, pickDraft, snapDraft, windowDraft } from "../cad/draftPicking";
 import { DRAFT_SAVE_LABELS, type DraftSaveStatus } from "../cad/useDrawingDraftStorage";
 import { NumInput } from "./NumInput";
 import {
@@ -198,6 +200,8 @@ interface BlueprintViewerProps {
   initialDrawingTool?: NewDrawingTool;
   onDrawingToolActivated: () => void;
   drawnElements: DrawnElement[];
+  drawingLayers?: DrawingLayers;
+  onEditDrawingLayers: (action: Parameters<typeof editDrawingLayers>[1]) => void;
   onDrawnElementsChange: (update: (previous: DrawnElement[]) => DrawnElement[]) => void;
   onCreateLine: (start: DrawingPoint, end: DrawingPoint) => boolean;
   canUndoDrawing: boolean;
@@ -215,6 +219,7 @@ type ToolMode = "select" | "windowSelect" | "calibrate" | "count" | "length" | "
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point", "dimLinear", "dimAligned", "dimRadius", "dimDiameter", "dimArc", "mtext", "leader"];
+const DRAFT_POINT_MODES: readonly ToolMode[] = ["drawLine", "drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline", "mirror"];
 type Ribbon = "view" | "measure" | "markup" | "export";
 const getRibbons = (): [Ribbon, string][] => [["view", tr("عرض اللوحة")], ["measure", tr("قياس")], ["markup", tr("تعليق")], ["export", tr("تصدير")]];
 const getMarkupTools = (): [MarkupKind | "eraser", string, React.ComponentType<{ className?: string }>] [] => [
@@ -322,6 +327,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   initialDrawingTool,
   onDrawingToolActivated,
   drawnElements,
+  drawingLayers,
+  onEditDrawingLayers,
   onDrawnElementsChange: setDrawnElements,
   onCreateLine,
   canUndoDrawing,
@@ -345,6 +352,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const draftSvgRef = useRef<SVGSVGElement>(null);
 
   const [toolMode, setToolMode] = useState<ToolMode>("select");
+  const placesPoint = POINT_MODES.includes(toolMode) || (drawingLayers && DRAFT_POINT_MODES.includes(toolMode));
   const [zoom, setZoom] = useState<number>(1);
   const [pageDisplayMode, setPageDisplayMode] = useState<PageDisplayMode>("single");
   const isRtl = dir() === "rtl";
@@ -368,6 +376,15 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const linePreview = engineeringUnit ? parseEngineeringLine(lineStartInput, lineEndInput, engineeringUnit) : null;
   const unitLabel = (unit: EngineeringUnit) => td(({ mm: "مم", cm: "سم", m: "م" })[unit]);
   const [selectedDrawnIndex, setSelectedDrawnIndex] = useState<number | null>(null);
+  const [windowIds, setWindowIds] = useState<ReadonlySet<string>>(new Set());
+  const [layerName, setLayerName] = useState("");
+  const [layerNameError, setLayerNameError] = useState(false);
+  const changeDraftLayer = (action: Parameters<typeof editDrawingLayers>[1]) => {
+    setSelectedDrawnIndex(null);
+    setWindowIds(new Set());
+    setHover(null);
+    onEditDrawingLayers(action);
+  };
   const [showMoveDialog, setShowMoveDialog] = useState(false);
   const [moveDx, setMoveDx] = useState("0");
   const [moveDy, setMoveDy] = useState("0");
@@ -475,6 +492,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [zoomWindow, setZoomWindow] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   /** Window selection rectangle (stage pixels) while dragging. */
   const [windowSelect, setWindowSelect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const windowStart = useRef<DrawingPoint | null>(null);
   /** Selected entity indices for multi-select */
   /** Touch magnifier: finger position in the stage box (px) and the point it will place. */
   const [loupe, setLoupe] = useState<{ cx: number; cy: number; p: { x: number; y: number }; kind: string | null } | null>(null);
@@ -581,6 +599,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setSmartMsg("");
     setPicked(null);
     setSelectedDrawnIndex(null);
+    setWindowIds(new Set());
+    setShowLayersDropdown(false);
+    setLayerName("");
+    setLayerNameError(false);
     setPendingModify(null);
     setLineStartInput("");
     setLineEndInput("");
@@ -710,6 +732,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const stageOy = (size.h - STAGE_H) / 2;
   const draftWidth = engineeringUnit ? STAGE_W : size.w;
   const draftHeight = engineeringUnit ? STAGE_H : size.h;
+  const hiddenDraftLayers = useMemo(() => new Set(drawingLayers?.layers.filter(({ visible }) => visible === false).map(({ id }) => id)), [drawingLayers?.layers]);
+  const visibleDrawnElements = useMemo(() => drawnElements.filter(({ layerId }) => !hiddenDraftLayers.has(layerId ?? "0")), [drawnElements, hiddenDraftLayers]);
+  const draftPicking = useMemo(() => drawingLayers && draftWidth > 0 && draftHeight > 0
+    ? buildDraftPicking(drawnElements, hiddenDraftLayers, draftWidth, draftHeight, Boolean(engineeringUnit)) : null,
+    [Boolean(drawingLayers), drawnElements, hiddenDraftLayers, draftWidth, draftHeight, Boolean(engineeringUnit)]);
+  const windowCount = windowIds.size ? visibleDrawnElements.filter(({ id }) => id && windowIds.has(id)).length : 0;
   const draftRadius = (a: DrawingPoint, b: DrawingPoint) => Math.hypot(
     (a.x - b.x) * draftWidth, (a.y - b.y) * (engineeringUnit ? draftHeight : draftWidth),
   );
@@ -718,7 +746,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     transform: `translate(${pan.x}px, ${pan.y}px) rotate(${rot * 90}deg) scale(${zoom}) translate(${stageOx}px, ${stageOy}px)`,
   } : undefined;
   const lastEngineeringLine = engineeringUnit && toolMode === "drawLine"
-    ? drawnElements.slice().reverse().find(({ type }) => type === "line") : undefined;
+    ? visibleDrawnElements.slice().reverse().find(({ type }) => type === "line") : undefined;
   const lastEngineeringLength = lastEngineeringLine && engineeringUnit ? (() => {
     const [a, b] = lastEngineeringLine.points.map((point) => stageToEngineering(point, engineeringUnit));
     return Math.hypot(b.x - a.x, b.y - a.y);
@@ -792,7 +820,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const odd = q % 2 === 1;
     if (engineeringUnit && drawnElements.length) {
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const element of drawnElements) {
+      for (const element of visibleDrawnElements) {
         for (const { x, y } of element.points) {
           minX = Math.min(minX, x); maxX = Math.max(maxX, x);
           minY = Math.min(minY, y); maxY = Math.max(maxY, y);
@@ -866,6 +894,15 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const v = rotP({ x: stageOx + sp.x, y: stageOy + sp.y }, q);
     return { x: p.x + z * v.x, y: p.y + z * v.y };
   };
+  const draftPointAt = (clientX: number, clientY: number) => {
+    const matrix = draftSvgRef.current?.getScreenCTM();
+    if (matrix) return new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
+    return engineeringUnit ? stagePxAt(clientX, clientY) : localPoint(clientX, clientY);
+  };
+  const draftSnap = drawingLayers && !isDragging && placesPoint && (loupe ?? hover);
+  const snapMarker = draftSnap && (draftSnap.kind === "end" || draftSnap.kind === "mid" || draftSnap.kind === "center")
+    ? { kind: draftSnap.kind, at: engineeringUnit ? screenOf(draftSnap.p) : { x: draftSnap.p.x / STAGE_W * draftWidth, y: draftSnap.p.y / STAGE_H * draftHeight } }
+    : null;
   /** Centres a stage point on screen at zoom `nz`. */
   const centreOn = (sp: { x: number; y: number }, nz: number) => {
     const r = containerRef.current?.getBoundingClientRect();
@@ -892,9 +929,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       e.currentTarget.setPointerCapture?.(e.pointerId);
       return;
     }
-    if (pointersRef.current.size === 1 && e.pointerType !== "mouse" && POINT_MODES.includes(toolMode) && !draft && !pendingCalibPts) {
+    if (pointersRef.current.size === 1 && e.pointerType !== "mouse" && placesPoint && !draft && !pendingCalibPts) {
       const sp = stagePxAt(e.clientX, e.clientY);
-      const r = resolvePoint(sp);
+      const r = resolvePoint(sp, draftPointAt(e.clientX, e.clientY));
       const l = localPoint(e.clientX, e.clientY);
       loupeRef.current = { id: e.pointerId, p: r.p };
       setLoupe({ cx: l.x, cy: l.y, p: r.p, kind: r.kind });
@@ -910,9 +947,14 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       };
       setIsDragging(false);
       suppressClickRef.current = true;
-    } else if (pointersRef.current.size === 1 && (toolMode === "select" || e.button === 1 || e.altKey)) {
+    } else if (pointersRef.current.size === 1 && (toolMode === "select" || toolMode === "windowSelect" || toolMode === "zoomWindow" || e.button === 1 || e.altKey)) {
       setIsDragging(true);
-      setDragStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
+      const windowTool = toolMode === "windowSelect" || toolMode === "zoomWindow";
+      setDragStart({ x: e.clientX - (windowTool ? 0 : pan.x), y: e.clientY - (windowTool ? 0 : pan.y) });
+      if (toolMode === "windowSelect") {
+        windowStart.current = { x: e.clientX, y: e.clientY };
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      }
     }
   };
 
@@ -931,8 +973,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse") {
       showCoords(e.clientX, e.clientY);
-      if (POINT_MODES.includes(toolMode) && !draft && !pendingCalibPts && !isDragging) {
-        const r = resolvePoint(stagePxAt(e.clientX, e.clientY));
+      if (placesPoint && !draft && !pendingCalibPts && !isDragging) {
+        const r = resolvePoint(stagePxAt(e.clientX, e.clientY), draftPointAt(e.clientX, e.clientY));
         setHover(r);
         // Live preview: show where the next point would land
         if (toolMode !== "calibrate" && activePoints.length > 0) {
@@ -956,7 +998,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     }
     if (loupeRef.current?.id === e.pointerId) {
       showCoords(e.clientX, e.clientY);
-      const r = resolvePoint(stagePxAt(e.clientX, e.clientY));
+      const r = resolvePoint(stagePxAt(e.clientX, e.clientY), draftPointAt(e.clientX, e.clientY));
       const l = localPoint(e.clientX, e.clientY);
       loupeRef.current = { id: e.pointerId, p: r.p };
       setLoupe({ cx: l.x, cy: l.y, p: r.p, kind: r.kind });
@@ -1038,14 +1080,23 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       setToolMode("select");
       suppressClickRef.current = true;
     }
-    if (toolMode === "windowSelect" && windowSelect) {
+    if (toolMode === "windowSelect" && windowStart.current) {
+      const start = windowStart.current;
+      windowStart.current = null;
+      const window = { x: Math.min(start.x, e.clientX), y: Math.min(start.y, e.clientY),
+        w: Math.abs(start.x - e.clientX), h: Math.abs(start.y - e.clientY) };
       const r = containerRef.current?.getBoundingClientRect();
-      if (r && windowSelect.w > 8 && windowSelect.h > 8 && dxfTool) {
+      if (e.type === "pointerup" && draftPicking && window.w > 8 && window.h > 8) {
+        const { x, y, w, h } = window;
+        const indices = windowDraft(draftPicking, draftPointAt(x, y), draftPointAt(x + w, y + h));
+        setSelectedDrawnIndex(indices.length === 1 ? indices[0] : null);
+        setWindowIds(new Set(indices.flatMap((i) => drawnElements[i].id ?? [])));
+      } else if (e.type === "pointerup" && r && window.w > 8 && window.h > 8 && dxfTool) {
         // Convert screen rect to stage fractions
-        const stageX1 = (windowSelect.x - pan.x) / zoom;
-        const stageY1 = (windowSelect.y - pan.y) / zoom;
-        const stageX2 = (windowSelect.x + windowSelect.w - pan.x) / zoom;
-        const stageY2 = (windowSelect.y + windowSelect.h - pan.y) / zoom;
+        const stageX1 = (window.x - pan.x) / zoom;
+        const stageY1 = (window.y - pan.y) / zoom;
+        const stageX2 = (window.x + window.w - pan.x) / zoom;
+        const stageY2 = (window.y + window.h - pan.y) / zoom;
         const minX = Math.min(stageX1, stageX2) / STAGE_W;
         const maxX = Math.max(stageX1, stageX2) / STAGE_W;
         const minY = Math.min(stageY1, stageY2) / STAGE_H;
@@ -1412,7 +1463,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     return { x: ix, y: iy };
   };
 
-  const resolvePoint = (sp: { x: number; y: number }): { p: { x: number; y: number }; kind: string | null } => {
+  const resolvePoint = (sp: DrawingPoint, draftPoint?: DrawingPoint): { p: DrawingPoint; kind: string | null } => {
+    if (draftPicking && draftPoint && snapOn) {
+      const hit = snapDraft(draftPicking, draftPoint, 12 / (engineeringUnit ? viewRef.current.zoom : 1), snapModes);
+      if (hit) return { p: { x: hit.p.x / draftWidth * STAGE_W, y: hit.p.y / draftHeight * STAGE_H }, kind: hit.kind };
+    }
     if (snapOn && snapIdx && toolGeom) {
       const z = viewRef.current.zoom;
       const pt = { x: ((sp.x - imgOx) / imgW) * toolGeom.vpW, y: ((sp.y - imgOy) / imgH) * toolGeom.vpH };
@@ -1474,7 +1529,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
 
   const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (isDragging || suppressClickRef.current) return;
+    if (suppressClickRef.current) return;
     if (toolMode === "zoomWindow" || toolMode === "windowSelect") return;
     const sp = stagePxAt(e.clientX, e.clientY);
     if (toolMode === "markup") {
@@ -1487,8 +1542,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
     if (toolMode === "select") {
+      setWindowIds(new Set());
       if (dxfTool) {
         pickAt({ x: sp.x / STAGE_W, y: sp.y / STAGE_H });
+      } else if (draftPicking) {
+        addPointAt(sp, pickDraft(draftPicking, draftPointAt(e.clientX, e.clientY), 8 / (engineeringUnit ? zoom : 1)));
       }
       return;
     }
@@ -1498,11 +1556,17 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       runSmart(toolMode as SmartMode, { x: Math.max(0, Math.min(1, sp.x / STAGE_W)), y: Math.max(0, Math.min(1, sp.y / STAGE_H)) });
       return;
     }
-    addPointAt(resolvePoint(sp).p);
+    const draftPoint = draftPointAt(e.clientX, e.clientY);
+    if (draftPicking && toolMode === "erase") {
+      const index = pickDraft(draftPicking, draftPoint, 8 / (engineeringUnit ? zoom : 1));
+      if (index >= 0) applyErase(index);
+      return;
+    }
+    addPointAt(resolvePoint(sp, draftPoint).p);
   };
 
   /** Adds a measuring point (stage px, already snapped). */
-  const addPointAt = (p: { x: number; y: number }) => {
+  const addPointAt = (p: DrawingPoint, hitIndex?: number) => {
     if (draft || pendingCalibPts) return;
     // 0..1 of the stage
     const normX = engineeringUnit ? p.x / STAGE_W : Math.max(0, Math.min(1, p.x / STAGE_W));
@@ -1550,8 +1614,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
     // Click-to-select drawn elements
     if (toolMode === "select" && drawnElements.length > 0) {
-      let found = -1;
-      for (let i = drawnElements.length - 1; i >= 0; i--) {
+      let found = hitIndex ?? -1;
+      for (let i = hitIndex === undefined ? drawnElements.length - 1 : -1; i >= 0; i--) {
         const el = drawnElements[i];
         if (el.type === "line") {
           const ax = el.points[0].x, ay = el.points[0].y;
@@ -1872,6 +1936,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       let found = -1;
       for (let i = drawnElements.length - 1; i >= 0; i--) {
         const el = drawnElements[i];
+        if (hiddenDraftLayers.has(el.layerId ?? "0")) continue;
         let hit = false;
         if (el.type === "line" || el.type === "dimLinear" || el.type === "dimAligned" || el.type === "dimDiameter") {
           const ax = el.points[0].x, ay = el.points[0].y;
@@ -1950,6 +2015,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (!canUndoDrawing) return;
     onUndoDrawing();
     setSelectedDrawnIndex(null);
+    setWindowIds(new Set());
   };
 
   const moveDrawnBy = (dx: number, dy: number) => {
@@ -2060,12 +2126,16 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       onNote?.(tr("تصدير المسودة يدعم الخطوط والمستطيلات والدوائر والخطوط المتعددة فقط."));
       return;
     }
+    const layers = drawingLayers && drawingLayers.layers.length > 1 ? drawingLayers.layers : undefined;
+    const layerNames = new Map(layers?.map(({ id, name }) => [id, name]));
     const entities = drawnElements.map((el) => {
       if (!isTemporaryDrawing) return toCadEntity(el);
-      if (engineeringUnit) return toCadEntity({ ...el, points: el.points.map((point) => stageToEngineering(point, engineeringUnit)) });
-      return toCadEntity({ ...el, points: el.points.map(({ x, y }) => ({ x, y: -y })) });
+      const points = engineeringUnit ? el.points.map((point) => stageToEngineering(point, engineeringUnit))
+        : el.points.map(({ x, y }) => ({ x, y: -y }));
+      const entity = toCadEntity({ ...el, points });
+      return { ...entity, layer: layerNames.get(el.layerId ?? "0") ?? entity.layer };
     });
-    const dxfText = buildDxfFromEntities(entities, engineeringUnit ? drawingUnitCode() : undefined);
+    const dxfText = buildDxfFromEntities(entities, engineeringUnit ? drawingUnitCode() : undefined, layers);
     const blob = new Blob([dxfText], { type: "application/dxf" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -2081,6 +2151,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (!canRedoDrawing) return;
     onRedoDrawing();
     setSelectedDrawnIndex(null);
+    setWindowIds(new Set());
   };
 
   const pickTool = (mode: ToolMode) => {
@@ -2089,6 +2160,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
     if (mode === "dimsettings") { setShowDimensionSettings(true); return; }
+    windowStart.current = null;
+    setWindowIds(new Set());
+    if (mode === "windowSelect") setSelectedDrawnIndex(null);
     setToolMode(mode); setActivePoints([]); setActiveBulges([]); setDraft(null); setSelectedPinId(null); setSmart(null); setSmartMsg(""); setPicked(null);
     setHover(null); setTextDraft(null); setPreviewPt(null); setZoomWindow(null); setWindowSelect(null);
     if (mode !== "select") setPendingModify(null);
@@ -2160,7 +2234,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       else if (draft) setDraft(null);
       else if (showCommandLine) { setShowCommandLine(false); setCommandInput(""); }
       else if (activePoints.length || smart || picked || pendingCalibPts) { setActivePoints([]); setActiveBulges([]); setSmart(null); setPicked(null); setPendingCalibPts(null); setPreviewPt(null); }
-      else pickTool("select");
+      else { setSelectedDrawnIndex(null); pickTool("select"); }
     }
     else if (e.key === "Enter" && !draft) {
       if (toolMode === "drawPolyline" && activePoints.length >= 2) {
@@ -2181,7 +2255,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     else if ((e.ctrlKey || e.metaKey) && e.shiftKey && k === "z") { stop(); redoDraw(); }
       else if (e.key === "Delete") {
         if (selectedPinId) { stop(); onRemoveMeasurementPin(selectedPinId); setSelectedPinId(null); }
-        else if (selectedDrawnIndex !== null) { stop(); applyErase(); }
+        else if (windowCount > 1) {
+          stop();
+          setDrawnElements((prev) => prev.filter(({ id, layerId }) => !id || !windowIds.has(id) || hiddenDraftLayers.has(layerId ?? "0")));
+          setWindowIds(new Set());
+        } else if (selectedDrawnIndex !== null) { stop(); applyErase(); }
       }
   };
   useEffect(() => {
@@ -2459,7 +2537,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         <div id="viewer-ribbon-tools" data-ribbon={ribbon} dir={dir()} className="flex flex-nowrap items-start gap-1 min-w-0 px-4 py-1 rib-toolbar overflow-x-auto scroll-smooth" role="toolbar" aria-label={RIBBONS.find((r) => r[0] === ribbon)?.[1]} style={{ scrollPadding: "0 2rem" }}>
           {ribbon === "view" && [
             rbGroup(tr("تنقل"), <>
-              <button onClick={() => pickTool("select")} className={rbBtn(toolMode === "select")} aria-pressed={toolMode === "select"}><Hand className="w-4 h-4" />{tr("تحريك")}</button>
+              <button onClick={() => pickTool("select")} className={rbBtn(toolMode === "select")} aria-pressed={toolMode === "select"}><Hand className="w-4 h-4" />{tr(drawingLayers ? "تحديد وتحريك" : "تحريك")}</button>
               <button onClick={() => pickTool("windowSelect")} className={rbBtn(toolMode === "windowSelect")} aria-pressed={toolMode === "windowSelect"}><BoxSelect className="w-4 h-4" />{tr("تحديد نافذة")}</button>
               <button onClick={() => pickTool("zoomWindow")} className={rbBtn(toolMode === "zoomWindow")} aria-pressed={toolMode === "zoomWindow"}><BoxSelect className="w-4 h-4" />{tr("تكبير نافذة")}</button>
               <button onClick={() => fitView()} className={rbBtn(false)}><Expand className="w-4 h-4" />{tr("عرض الكل")}</button>
@@ -2500,10 +2578,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={toggleFull} className={rbBtn(isFull)}>{isFull ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}{isFull ? tr("خروج") : tr("ملء الشاشة")}</button>
               <button onClick={() => setShowGrid((v) => !v)} className={rbBtn(showGrid)} title={tr("شبكة رسم")} aria-pressed={showGrid}><LayoutGrid className="w-4 h-4" />{tr("شبكة")}</button>
               <div className="flex items-center gap-1" title={tr("وضع الالتقاط")} aria-label={tr("وضع الالتقاط")}>
-                <button onClick={() => setSnapModes((s) => ({ ...s, end: !s.end }))} className={rbBtn(snapModes.end)} title="F3" aria-pressed={snapModes.end}><MapPin className="w-3 h-3" /></button>
-                <button onClick={() => setSnapModes((s) => ({ ...s, mid: !s.mid }))} className={rbBtn(snapModes.mid)} aria-pressed={snapModes.mid}><Minus className="w-3 h-3" /></button>
-                <button onClick={() => setSnapModes((s) => ({ ...s, center: !s.center }))} aria-pressed={snapModes.center}><Circle className="w-3 h-3" /></button>
-                <button onClick={() => setSnapModes((s) => ({ ...s, intersection: !s.intersection }))} aria-pressed={snapModes.intersection}><Crosshair className="w-3 h-3" /></button>
+                <button onClick={() => setSnapModes((s) => ({ ...s, end: !s.end }))} className={rbBtn(snapModes.end)} title={tr("التقاط النهاية")} aria-label={tr("التقاط النهاية")} aria-pressed={snapModes.end}><MapPin className="w-3 h-3" /></button>
+                <button onClick={() => setSnapModes((s) => ({ ...s, mid: !s.mid }))} className={rbBtn(snapModes.mid)} title={tr("التقاط المنتصف")} aria-label={tr("التقاط المنتصف")} aria-pressed={snapModes.mid}><Minus className="w-3 h-3" /></button>
+                <button onClick={() => setSnapModes((s) => ({ ...s, center: !s.center }))} className={rbBtn(snapModes.center)} title={tr("التقاط المركز")} aria-label={tr("التقاط المركز")} aria-pressed={snapModes.center}><Circle className="w-3 h-3" /></button>
+                {!drawingLayers && <button onClick={() => setSnapModes((s) => ({ ...s, intersection: !s.intersection }))} aria-pressed={snapModes.intersection}><Crosshair className="w-3 h-3" /></button>}
               </div>
               <button onClick={() => setOrthoOn((v) => !v)} className={rbBtn(orthoOn)} title="F8" aria-pressed={orthoOn}><CornerDownLeft className="w-4 h-4" />{tr("متعامد")}</button>
             </>, "display"),
@@ -2636,6 +2714,51 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         </form>
       )}
 
+      {showLayersDropdown && drawingLayers && (
+        <section aria-label={tr("طبقات المخطط")} className="shrink-0 border-b border-border-subtle bg-surface-panel p-3 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-bold">{tr("طبقات المخطط")}</h2>
+            <button type="button" onClick={() => setShowLayersDropdown(false)} aria-label={tr("إغلاق")} className="btn btn-outline"><X className="h-4 w-4" /></button>
+          </div>
+          <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
+            event.preventDefault();
+            const name = layerName.trim();
+            if (!validDrawingLayerName(name) || drawingLayers.layers.some((layer) => layer.name.toLowerCase() === name.toLowerCase())) {
+              setLayerNameError(true);
+              return;
+            }
+            changeDraftLayer({ type: "add", id: crypto.randomUUID(), name });
+            setLayerName("");
+            setLayerNameError(false);
+          }}>
+            <input aria-label={tr("اسم الطبقة")} value={layerName} maxLength={80} placeholder={tr("اسم الطبقة")}
+              onChange={(event) => { setLayerName(event.target.value); setLayerNameError(false); }}
+              className="rounded border border-border-subtle bg-surface-panel px-2 py-1 text-text" />
+            <button type="submit" disabled={drawingLayers.layers.length >= MAX_DRAWING_LAYERS} className="btn btn-primary">{tr("إضافة طبقة")}</button>
+            {layerNameError && <span role="alert">{tr("أدخل اسم طبقة صالحًا وغير مستخدم.")}</span>}
+          </form>
+          <ul className="mt-2 grid max-h-32 gap-1 overflow-y-auto">
+            {drawingLayers.layers.map((layer) => {
+              const active = layer.id === drawingLayers.activeLayerId;
+              const visible = layer.visible !== false;
+              return <li key={layer.id} data-drawing-layer={layer.name} className="flex flex-wrap items-center justify-between gap-2 rounded border border-border-subtle px-2 py-1">
+                <bdi className="break-all font-medium">{layer.name}</bdi>
+                <div className="flex gap-2">
+                  <button type="button" aria-pressed={active} disabled={active || !visible} onClick={() => changeDraftLayer({ type: "activate", id: layer.id })} className="btn btn-outline">
+                    {tr(active ? "طبقة نشطة" : "تعيين كطبقة نشطة")}
+                  </button>
+                  <button type="button" disabled={active} aria-label={tr(visible ? "إخفاء {0}" : "إظهار {0}", [layer.name])}
+                    title={active ? tr("عيّن طبقة أخرى قبل إخفاء الطبقة النشطة.") : undefined}
+                    onClick={() => changeDraftLayer({ type: "toggle", id: layer.id })} className="btn btn-outline">
+                    {tr(visible ? "إخفاء {0}" : "إظهار {0}", [layer.name])}
+                  </button>
+                </div>
+              </li>;
+            })}
+          </ul>
+        </section>
+      )}
+
       {dxfImportReport && (
         <details className="shrink-0 border-b border-border-subtle bg-surface-panel px-3 py-1 text-xs" data-dxf-import-report>
           <summary className="cursor-pointer text-text-muted">
@@ -2673,10 +2796,27 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         }`}
       >
         {dxfView && <canvas ref={dxfCanvasRef} className="absolute inset-0 pointer-events-none" style={{ width: "100%", height: "100%" }} />}
+        {windowCount > 0 && <output className="pointer-events-none absolute end-3 top-3 z-20 rounded border border-border-subtle bg-surface-panel px-2 py-1 text-xs">
+          {tr("عدد العناصر المحددة {0}", [windowCount])}
+        </output>}
+        {windowSelect && drawingLayers && (() => {
+          const { x, y } = localPoint(windowSelect.x, windowSelect.y);
+          return <div className="pointer-events-none absolute z-20 border border-sky-500 bg-sky-500/15" data-selection-window
+            style={{ left: x, top: y, width: windowSelect.w, height: windowSelect.h }} />;
+        })()}
+        {snapMarker && <svg data-draft-snap={snapMarker.kind} className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2"
+          width={20} height={20} viewBox="0 0 20 20" style={{ left: snapMarker.at.x, top: snapMarker.at.y }} aria-hidden="true">
+          <g fill="none" stroke="#16a34a" strokeWidth={2.5}>
+            {snapMarker.kind === "end" && <rect x={4} y={4} width={12} height={12} />}
+            {snapMarker.kind === "mid" && <path d="M10 3 17 16H3Z" />}
+            {snapMarker.kind === "center" && <circle cx={10} cy={10} r={6} />}
+          </g>
+        </svg>}
         {drawnElements.length > 0 && (
-          <svg ref={draftSvgRef} className="absolute inset-0 pointer-events-none" style={{ width: "100%", height: "100%", ...engineeringOverlayStyle }}>
+          <svg ref={draftSvgRef} data-draft-geometry className="absolute inset-0 pointer-events-none" style={{ width: "100%", height: "100%", ...engineeringOverlayStyle }}>
             {drawnElements.map((el, i) => {
-              const isSelected = i === selectedDrawnIndex;
+              if (hiddenDraftLayers.has(el.layerId ?? "0")) return null;
+              const isSelected = i === selectedDrawnIndex || (el.id && windowIds.has(el.id));
               const sw = isSelected ? 4 : 2;
               const color = isSelected ? "#f59e0b" : el.color;
               if (el.type === "line") {
@@ -3011,8 +3151,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                     </g>
                   )}
                   {first && toolMode === "area" && activePoints.length >= 2 && <line x1={first.x * STAGE_W} y1={first.y * STAGE_H} x2={x} y2={y} stroke="#14b8a6" strokeOpacity={0.5} strokeWidth={1.5 / zoom} strokeDasharray={`${6 / zoom} ${4 / zoom}`} />}
-                  {h.kind === "end" && <rect x={x - r} y={y - r} width={2 * r} height={2 * r} fill="none" stroke="#22c55e" strokeWidth={2 * w} />}
-                  {h.kind === "mid" && <path d={`M${x} ${y - r * 1.2}L${x + r * 1.1} ${y + r * 0.8}L${x - r * 1.1} ${y + r * 0.8}Z`} fill="none" stroke="#22c55e" strokeWidth={2 * w} />}
+                  {!drawingLayers && h.kind === "end" && <rect x={x - r} y={y - r} width={2 * r} height={2 * r} fill="none" stroke="#22c55e" strokeWidth={2 * w} />}
+                  {!drawingLayers && h.kind === "mid" && <path d={`M${x} ${y - r * 1.2}L${x + r * 1.1} ${y + r * 0.8}L${x - r * 1.1} ${y + r * 0.8}Z`} fill="none" stroke="#22c55e" strokeWidth={2 * w} />}
                   {h.kind === "near" && <path d={`M${x - r} ${y - r}L${x + r} ${y + r}L${x - r} ${y + r}L${x + r} ${y - r}Z`} fill="none" stroke="#22c55e" strokeWidth={2 * w} />}
                   {!h.kind || h.kind === "ortho" ? <circle cx={x} cy={y} r={3 / zoom} fill="#f59e0b" /> : null}
                 </g>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendDrawingLine, createDrawingDocument, createDrawingLine, setDrawingUnits, undoDrawing, redoDrawing } from "../src/cad/drawingDocument.ts";
+import { appendDrawingLine, createDrawingDocument, createDrawingLine, editDrawingLayers, setDrawingUnits, undoDrawing, redoDrawing, updateDrawingFromStage } from "../src/cad/drawingDocument.ts";
 import { decodeDrawingSnapshot, DrawingSnapshotError, encodeDrawingSnapshot } from "../src/cad/drawingSnapshot.ts";
 
 const document = appendDrawingLine(
@@ -22,6 +22,26 @@ const sheet = {
 };
 const initial = encodeDrawingSnapshot({ document, sheet });
 const invalid = (error) => error instanceof DrawingSnapshotError && error.reason === "invalid";
+
+test("v3 stores active layer, entity membership and visibility with reversible layer edits", () => {
+  const layered = editDrawingLayers(document, { type: "add", id: "walls", name: "الجدران" });
+  assert.equal(layered.activeLayerId, "walls");
+  assert.equal(editDrawingLayers(layered, { type: "toggle", id: "walls" }), layered);
+  assert.equal(editDrawingLayers(layered, { type: "add", id: "duplicate", name: " الجدران " }), layered);
+  const withLine = appendDrawingLine(layered, layered.revision, createDrawingLine("wall", { x: 0, y: 0 }, { x: 1, y: 1 }));
+  assert.equal(withLine.entities[1].layerId, "walls");
+  const hidden = editDrawingLayers(withLine, { type: "toggle", id: "0" });
+  const changed = updateDrawingFromStage(hidden, "edit", (items) => items.map((item) => ({ ...item, color: "#123" })));
+  assert.deepEqual(changed.entities.map(({ layerId }) => layerId), ["0", "walls"]);
+  assert.equal(undoDrawing(hidden).layers[0].visible, undefined);
+  assert.equal(redoDrawing(undoDrawing(hidden)).layers[0].visible, false);
+  const encoded = encodeDrawingSnapshot({ document: hidden, sheet });
+  const saved = JSON.parse(encoded);
+  assert.equal(saved.version, 3);
+  assert.equal(encodeDrawingSnapshot(decodeDrawingSnapshot(encoded)), encoded);
+  saved.document.activeLayerId = "0";
+  assert.throws(() => decodeDrawingSnapshot(JSON.stringify(saved)), invalid);
+});
 
 test("physical units survive a v2 round trip and participate in undo without moving geometry", () => {
   const physical = setDrawingUnits(document, "cm");

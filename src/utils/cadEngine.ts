@@ -200,10 +200,19 @@ export const applyModifyToEntity = (
   return [ent];
 };
 
-export const buildDxfFromEntities = (entities: CadEntity[], unitCode?: number): string => {
+export const buildDxfFromEntities = (entities: CadEntity[], unitCode?: number, layers?: readonly { name: string; visible?: boolean }[]): string => {
   const lines: string[] = ['0', 'SECTION', '2', 'HEADER'];
-  if (unitCode !== undefined) lines.push('9', '$ACADVER', '1', 'AC1015', '9', '$INSUNITS', '70', String(unitCode));
-  lines.push('0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES');
+  if (unitCode !== undefined || layers) lines.push('9', '$ACADVER', '1', 'AC1015');
+  if (unitCode !== undefined) lines.push('9', '$INSUNITS', '70', String(unitCode));
+  lines.push('0', 'ENDSEC');
+  if (layers) {
+    lines.push('0', 'SECTION', '2', 'TABLES', '0', 'TABLE', '2', 'LAYER', '70', String(layers.length));
+    for (const { name, visible } of layers) {
+      lines.push('0', 'LAYER', '100', 'AcDbSymbolTableRecord', '100', 'AcDbLayerTableRecord', '2', name, '70', '0', '62', visible === false ? '-7' : '7', '6', 'CONTINUOUS');
+    }
+    lines.push('0', 'ENDTAB', '0', 'ENDSEC');
+  }
+  lines.push('0', 'SECTION', '2', 'ENTITIES');
   for (const ent of entities) {
     const layer = ent.layer || '0';
     if (ent.type === 'line' && ent.points.length >= 2) {

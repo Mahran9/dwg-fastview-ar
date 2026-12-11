@@ -1,13 +1,13 @@
 {
   "name": "dwg-fastview-ar",
   "private": true,
-  "version": "1.9.0",
+  "version": "1.10.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host",
     "build": "vite build",
     "preview": "npm run build && wrangler dev",
-    "test:all": "node --test tests/*.test.mjs && node scripts/prove-arabic-pdf.mjs && node scripts/cad-acceptance.cjs --ribbon-proof && node scripts/cad-acceptance.cjs --plot-proof && node scripts/verify-plot.mjs && node scripts/cad-acceptance.cjs --layout-proof && node scripts/verify-layout.mjs && node scripts/cad-acceptance.cjs",
+    "test:all": "node --test tests/*.test.mjs && node scripts/prove-arabic-pdf.mjs && node scripts/cad-acceptance.cjs --ribbon-proof && node scripts/cad-acceptance.cjs --plot-proof && node scripts/verify-plot.mjs && node scripts/cad-acceptance.cjs --layout-proof && node scripts/verify-layout.mjs && node scripts/verify-delivery.mjs && node scripts/cad-acceptance.cjs",
     "lint": "tsc --noEmit",
     "deploy": "npm run build && wrangler deploy"
   },

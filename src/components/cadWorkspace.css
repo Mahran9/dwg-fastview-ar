@@ -47,6 +47,7 @@
 #viewer-ribbon-tools :is([data-panel=draw],[data-panel=dimensions],[data-panel=deliverables]) {--icon:#59ddcf}
 #viewer-ribbon-tools [data-panel=modify] {--icon:#ffbe78}
 #viewer-ribbon-tools [data-panel=blocks] {--icon:#c2a8ff}
+#viewer-ribbon-tools [data-panel=snap] {--icon:#7ee0ca}
 .cad-panel-tools {display:flex;align-items:center;gap:2px;flex:1;justify-content:center}
 #viewer-ribbon-tools[data-ribbon=view] .cad-panel-tools {
   display:grid;grid-auto-flow:column;grid-template-rows:repeat(3,25px);gap:1px 4px;
@@ -127,10 +128,20 @@
 [data-model-space=light] .cad-model-grid {--minor:#26486912;--major:#26486924}
 .cad-ucs {bottom:0;left:0;width:84px;color:#c9d7e9;z-index:4}
 [data-model-space=light] .cad-ucs {color:#23374b}
-@media(min-width:761px){.viewer-area:has([data-command-dock]) .cad-ucs {bottom:180px}}
-[data-command-dock] {background:#101b29!important;color:#cce0f3;border-color:#31455b}
-[data-command-dock] :is(.text-slate-900,.text-slate-700) {color:#cce0f3}
-[data-command-dock] > div {border-color:#31455b}
+.cad-command-panel {
+  position:absolute;inset-inline-end:12px;bottom:42px;z-index:40;
+  width:min(350px,calc(100% - 24px));height:min(455px,60%);
+  display:flex;flex-direction:column;overflow:hidden;
+  border:1px solid #3e5874;border-radius:12px;background:#101b29;color:#e2ebf5;
+}
+.cad-command-panel > div {border-color:#31455b}
+.cad-command-panel :is(.text-slate-700,.text-slate-600,.text-slate-500) {color:#bed0e2}
+.cad-command-panel input {min-width:0;background:#182637;color:#e2ebf5;border-color:#49617c}
+.cad-command-panel input::placeholder {color:#b0c2d5}
+.cad-command-panel button:focus-visible,.cad-command-panel input:focus-visible {outline:2px solid #70eddf;outline-offset:-2px}
+@media(prefers-reduced-motion:no-preference){
+  .cad-command-panel {animation:cadReveal 140ms ease-out}
+}
 .cad-library {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px}
 .cad-library h2 {font-size:23px;font-weight:750}
 .cad-library .studio-hero__actions {margin:0}
@@ -139,15 +150,5 @@
   #viewer-ribbon-tools[data-ribbon=view] .cad-panel-tools button {height:32px;font-size:11px;padding-inline:4px}
   #viewer-ribbon-tools .cad-panel {padding:3px 5px 0;gap:1px}
   .cad-panel-name {line-height:16px}
-  [data-command-dock] {height:135px;position:relative;flex-shrink:0;bottom:auto}
-  [data-command-dock] > div:first-child {padding-block:1px}
-  [data-command-dock] > div:last-child {padding-block:4px}
-  [data-command-dock=idle] {height:44px;flex-direction:row;align-items:center}
-  [data-command-dock=idle] > div:first-child {order:2;padding:0}
-  [data-command-dock=idle] > div:first-child :is(span,button:first-child),[data-command-dock=idle] > div:nth-child(2) {display:none}
-  [data-command-dock=idle] > div:first-child button {min-width:36px;min-height:36px}
-  [data-command-dock=idle] > div:last-child {flex:1;min-width:0;border:0}
-  [data-command-dock] input {min-width:0;color:#e2ebf5;background:#182637}
-  [data-command-dock] input::placeholder {color:#b0c2d5}
-  [data-command-dock] button {color:#c0d1e0}
+  .cad-command-panel {width:min(310px,calc(100% - 24px));height:min(365px,50%)}
 }

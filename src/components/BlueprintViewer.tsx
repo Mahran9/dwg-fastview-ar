@@ -3288,7 +3288,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             ))}
           </div>
           <div className="cad-utilities ms-auto flex shrink-0 items-center gap-1 py-1 text-xs">
-            <button className="cad-command" aria-keyshortcuts="Control+K Meta+K" title={tr("سطر الأوامر")+" · Ctrl+K"} aria-label={tr("سطر الأوامر")} aria-pressed={showCommandLine} onClick={()=>setShowCommandLine(v=>!v)}><Terminal/><span>{tr("سطر الأوامر")}</span></button>
+            <button className="cad-command" aria-keyshortcuts="Control+K Meta+K" title={tr("سطر الأوامر")+" · Ctrl+K"} aria-label={tr("سطر الأوامر")} aria-pressed={showCommandLine} aria-expanded={showCommandLine} aria-controls={showCommandLine?"cad-command-panel":undefined} onClick={()=>setShowCommandLine(v=>!v)}><Terminal/><span>{tr("سطر الأوامر")}</span></button>
             <button title={tr("الطبقات")} aria-label={tr("الطبقات")} aria-pressed={showLayersDropdown} onClick={()=>setShowLayersDropdown(v=>!v)}><LayersIcon/></button>
             <button title={tr("عرض الكل")} aria-label={tr("عرض الكل")} onClick={handleResetView}><Expand/></button>
             <button data-fold-ribbon aria-controls="viewer-ribbon-tools" aria-expanded={!folded} aria-label={tr(folded?"توسيع الشريط":"طي الشريط")} title={tr(folded?"توسيع الشريط":"طي الشريط")} onClick={()=>setFolded(v=>!v)}>{folded?<ChevronDown/>:<ChevronUp/>}</button>
@@ -3394,16 +3394,21 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={() => { const el = picked || (selectedDrawnIndex !== null ? drawnElements[selectedDrawnIndex] : null); setEntityData(el ? [JSON.stringify(el, null, 2)] : [tr("لا يوجد عنصر محدد")]); setShowEntityInspector(true); }} className={rbBtn(false)}><Info className="w-4 h-4" />{tr("فحص العنصر")}</button>
               <button onClick={toggleFull} className={rbBtn(isFull)}>{isFull ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}{isFull ? tr("خروج") : tr("ملء الشاشة")}</button>
               <button onClick={() => setShowGrid((v) => !v)} className={rbBtn(showGrid)} title={tr("شبكة رسم")} aria-pressed={showGrid}><LayoutGrid className="w-4 h-4" />{tr("شبكة")}</button>
-              <div className="flex items-center gap-1" title={tr("وضع الالتقاط")} aria-label={tr("وضع الالتقاط")}>
-                <button onClick={() => setSnapModes((s) => ({ ...s, end: !s.end }))} className={rbBtn(snapModes.end)} title={tr("التقاط النهاية")} aria-label={tr("التقاط النهاية")} aria-pressed={snapModes.end}><MapPin className="w-3 h-3" /></button>
-                <button onClick={() => setSnapModes((s) => ({ ...s, mid: !s.mid }))} className={rbBtn(snapModes.mid)} title={tr("التقاط المنتصف")} aria-label={tr("التقاط المنتصف")} aria-pressed={snapModes.mid}><Minus className="w-3 h-3" /></button>
-                <button onClick={() => setSnapModes((s) => ({ ...s, center: !s.center }))} className={rbBtn(snapModes.center)} title={tr("التقاط المركز")} aria-label={tr("التقاط المركز")} aria-pressed={snapModes.center}><Circle className="w-3 h-3" /></button>
-                <button onClick={() => setSnapModes((s) => ({ ...s, intersection: !s.intersection }))} className={rbBtn(snapModes.intersection)} aria-label={tr("التقاط التقاطع")} title={tr("التقاط التقاطع")} aria-pressed={snapModes.intersection}><Crosshair className="w-3 h-3" /></button>
-                {isTemporaryDrawing && <button onClick={() => setSnapModes((s) => ({ ...s, quadrant: !s.quadrant }))} className={rbBtn(snapModes.quadrant)}
-                  aria-label={tr("التقاط ربع المنحنى")} title={tr("التقاط ربع المنحنى")} aria-pressed={snapModes.quadrant}>◇</button>}
-              </div>
-              <button onClick={toggleOrtho} className={rbBtn(orthoOn)} title="F8" aria-pressed={orthoOn}><CornerDownLeft className="w-4 h-4" />{tr("متعامد")}</button>
             </>, "display"),
+            rbGroup(tr("وضع الالتقاط"), <>
+              {([
+                ["end","التقاط النهاية",Square],["mid","التقاط المنتصف",Triangle],
+                ["center","التقاط المركز",Circle],["intersection","التقاط التقاطع",Crosshair],
+              ] as const).map(([mode,label,Icon])=>
+                <button key={mode} onClick={()=>setSnapModes(s=>({...s,[mode]:!s[mode]}))} className={rbBtn(snapModes[mode])}
+                  title={tr(label)} aria-label={tr(label)} aria-pressed={snapModes[mode]}><Icon/>{tr(label)}</button>)}
+              {isTemporaryDrawing && <button onClick={()=>setSnapModes(s=>({...s,quadrant:!s.quadrant}))}
+                className={rbBtn(snapModes.quadrant)} aria-label={tr("التقاط ربع المنحنى")} aria-pressed={snapModes.quadrant}>
+                <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"><path d="M12 3l9 9-9 9-9-9z"/></svg>{tr("التقاط ربع المنحنى")}
+              </button>}
+              <button onClick={toggleOrtho} className={rbBtn(orthoOn)} title="F8" aria-pressed={orthoOn}><CornerDownLeft className="w-4 h-4" />{tr("متعامد")}</button>
+              {isTemporaryDrawing && <button onClick={togglePolar} className={rbBtn(polarOn)} aria-pressed={polarOn}><Crosshair/>{tr("تتبع قطبي")}</button>}
+            </>, "snap"),
           ]}
           {ribbon === "measure" && [
             rbGroup(tr("الخطي والمساحة"), <>
@@ -4773,9 +4778,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         </div>
       )}
       {showCommandLine && (
-        <div data-command-dock={commandInput.trim()?"search":"idle"} className="absolute bottom-0 start-0 end-0 z-40 h-[180px] flex flex-col border-t border-slate-200 shadow-xl" style={{ background: "var(--surface)" }} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+        <aside id="cad-command-panel" data-command-panel aria-labelledby="cad-command-heading" className="cad-command-panel shadow-xl" onKeyDown={e=>{
+          if(e.key==="Escape"){e.stopPropagation();setShowCommandLine(false);setCommandInput("");rootRef.current?.querySelector<HTMLButtonElement>(".cad-command")?.focus();}
+        }}>
           <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
-            <span className="text-[12px] font-bold text-slate-900">{tr("سطر الأوامر")}</span>
+            <h2 id="cad-command-heading" className="text-sm font-bold">{tr("سطر الأوامر")}</h2>
             <div className="flex items-center gap-1">
               <button onClick={() => setCommandOutput([])} className="h-7 w-7 grid place-items-center rounded-lg text-slate-500 hover:bg-slate-100" title={tr("مسح")}><Trash2 className="w-3.5 h-3.5" /></button>
               <button aria-label={tr("إغلاق")} onClick={() => { setShowCommandLine(false); setCommandInput(""); }} className="h-7 w-7 grid place-items-center rounded-lg text-slate-600 hover:bg-slate-100"><PanelClose className="w-3.5 h-3.5" /></button>
@@ -4785,7 +4792,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             {(!isTemporaryDrawing || !commandInput.trim()) && [...commandOutput].reverse().map((line, i) => (
               <div key={i} className="text-slate-700">{line}</div>
             ))}
-            {isTemporaryDrawing && <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
+            {isTemporaryDrawing && <div className="grid gap-1">
               {commandMatches(commandInput).map(([name, alias, label, scope]) => (
                 <button key={name} data-cad-command={name} onClick={() => executeCommand(name)}
                   className="flex items-center gap-2 rounded border border-slate-600 bg-slate-800 px-2 py-1 text-start text-slate-100 hover:bg-slate-700 focus-visible:ring-2 focus-visible:ring-teal-400">
@@ -4808,14 +4815,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 if (e.key === "ArrowUp") { const h = commandHistory; if (h.length) setCommandInput(h[h.length - 1]); }
                 else if (e.key === "ArrowDown") setCommandInput("");
                 else if (e.key === "Enter" && commandInput.trim()) { e.preventDefault(); executeCommand(commandInput.trim()); setCommandInput(""); }
-                else if (e.key === "Escape") { setShowCommandLine(false); setCommandInput(""); }
               }}
               placeholder={tr("اكتب أمراً (HELP للمساعدة)...")}
               className="flex-1 h-8 rounded-lg border border-slate-300 px-2 text-sm outline-none qto-input-surface"
               autoFocus={window.innerWidth>760}
             />
           </div>
-        </div>
+        </aside>
       )}
 
       {/* Status bar (as in CAD programs): the model tab, pointer coordinates in the drawing's units, snap and ortho

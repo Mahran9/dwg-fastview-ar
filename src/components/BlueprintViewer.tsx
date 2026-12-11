@@ -83,6 +83,8 @@ import { MARKUP_COLOURS, markupPath, markupAt, thinStroke } from "../utils/marku
 import { renderSheetForExport, canvasToBlob, downloadBlob, printSheet, shareBlob } from "../utils/viewerExport";
 import { cadTextDirection } from "../utils/cad/cadTextDirection";
 import { DrawingTextEditor } from "./SingleTextEditor";
+import { DrawingDimension } from "./DrawingDimension";
+import { placeDimension, type DimensionPoint, type DimensionSpec } from "../cad/linkedDimension";
 import { paragraphRows, paragraphFont } from "../cad/paragraphLayout";
 import type { CanvasTextRun } from "../utils/cad/canvasText";
 import { orthogonalPoint, parseDrawingNumber, parseEngineeringLine, stageToEngineering, type DrawingUnit, type EngineeringUnit } from "../cad/engineeringCoordinates";
@@ -234,9 +236,11 @@ type ToolMode = "singleText" | "select" | "windowSelect" | BoundaryOperation | C
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point", "dimLinear", "dimAligned", "dimRadius", "dimDiameter", "dimArc", "mtext", "leader"];
-const DRAFT_POINT_MODES: readonly ToolMode[] = ["singleText", "mtext", "drawLine", "drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline", "mirror"];
+const DRAFT_POINT_MODES: readonly ToolMode[] = ["dimLinear","dimAligned","singleText", "mtext", "drawLine", "drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline", "mirror"];
 const connectionLabel = { fillet: "تدوير الزاوية", chamfer: "شطف الزاوية", break: "تقسيم خط", join: "ضم الخطوط" } as const;
 const cadCommands = [
+  ["dimlinear","DLI","البعد الخطي","نقطتان ثم موضع البعد","dimLinear"],
+  ["dimaligned","DAL","البعد المائل","نقطتان ثم موضع البعد","dimAligned"],
   ["text","DT","نص مفرد","إنشاء عنصر","singleText"],
   ["mtext","MT","نص متعدد الأسطر","إنشاء عنصر","mtext"],
   ["line","L","خط","إنشاء عنصر","drawLine"],
@@ -406,7 +410,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [dragStart, setDragStart] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  const [activePoints, setActivePoints] = useState<{ x: number; y: number }[]>([]);
+  const [activePoints, setActivePoints] = useState<DimensionPoint[]>([]);
   /** Bulge per segment (activeBulges[i] = bulge for segment activePoints[i] -> activePoints[i+1]); 0 = straight. */
   const [activeBulges, setActiveBulges] = useState<number[]>([]);
   const [size, setSize] = useState({ w: STAGE_W, h: STAGE_H });
@@ -461,6 +465,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [entityData, setEntityData] = useState<string[]>([]);
   const [showDimensionSettings, setShowDimensionSettings] = useState(false);
   const [dimPrecision, setDimPrecision] = useState(2);
+  const [dimAxis,setDimAxis]=useState<"x"|"y">("x");
+  const [dimStyle,setDimStyle]=useState<DimensionSpec["style"]>("arrows");
+  const dimensionTool=isTemporaryDrawing && (toolMode==="dimLinear" || toolMode==="dimAligned") ? toolMode : null;
   const [dimUnit, setDimUnit] = useState("m");
   const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle" | "radius"; value: number; unit: string; points: { x: number; y: number }[]; bulges?: number[] } | null>(null);
   const [dimText, setDimText] = useState("");
@@ -1558,10 +1565,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     return { x: ix, y: iy };
   };
 
-  const resolvePoint = (sp: DrawingPoint, draftPoint?: DrawingPoint): { p: DrawingPoint; kind: string | null } => {
+  const resolvePoint = (sp: DrawingPoint, draftPoint?: DrawingPoint): { p: DimensionPoint; kind: string | null } => {
     if (draftPicking && draftPoint && snapOn) {
       const hit = snapDraft(draftPicking, draftPoint, 12 / (engineeringUnit ? viewRef.current.zoom : 1), snapModes);
-      if (hit) return { p: { x: hit.p.x / draftWidth * STAGE_W, y: hit.p.y / draftHeight * STAGE_H }, kind: hit.kind };
+      if (hit) return { p: { x: hit.p.x / draftWidth * STAGE_W, y: hit.p.y / draftHeight * STAGE_H, endpoint:hit.endpoint }, kind: hit.kind };
     }
     if (snapOn && snapIdx && toolGeom) {
       const z = viewRef.current.zoom;
@@ -1622,8 +1629,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         const point = trackPolar(model, { x: last.x * STAGE_W, y: last.y * STAGE_H }, polarIncrement);
         if (point) return { p: point, kind: "polar" };
       }
-      const kind = orthoOn && last ? "ortho" : null;
-      const at = orthoOn && last ? orthogonalPoint(draftPoint, { x: last.x * draftWidth, y: last.y * draftHeight }) : draftPoint;
+      const kind = !dimensionTool && orthoOn && last ? "ortho" : null;
+      const at = kind && last ? orthogonalPoint(draftPoint, { x: last.x * draftWidth, y: last.y * draftHeight }) : draftPoint;
       return { p: { x: at.x / draftWidth * STAGE_W, y: at.y / draftHeight * STAGE_H }, kind };
     }
     if (orthoOn && last && toolMode !== "count") {
@@ -1747,11 +1754,25 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
 
   /** Adds a measuring point (stage px, already snapped). */
-  const addPointAt = (p: DrawingPoint, hitIndex?: number) => {
+  const addPointAt = (p: DimensionPoint, hitIndex?: number) => {
     if (draft || pendingCalibPts) return;
     // 0..1 of the stage
     const normX = engineeringUnit ? p.x / STAGE_W : Math.max(0, Math.min(1, p.x / STAGE_W));
     const normY = engineeringUnit ? p.y / STAGE_H : Math.max(0, Math.min(1, p.y / STAGE_H));
+    if (dimensionTool) {
+      if (!engineeringUnit) { setNote(tr("حدد وحدة الرسم لاستخدام الإدخال الرقمي.")); return; }
+      const at={x:normX,y:normY,endpoint:p.endpoint};
+      if (activePoints.length<2) {
+        if (activePoints.length && Math.hypot(normX-activePoints[0].x,normY-activePoints[0].y)<1e-12) {
+          setNote(tr("اختر نقطتين مختلفتين")); return;
+        }
+        setActivePoints([...activePoints,at]); setPreviewPt(null); return;
+      }
+      const item=placeDimension(dimensionTool,activePoints,at,dimPrecision,dimStyle,dimAxis);
+      if (!item) { setNote(tr("إسقاط صفري")); return; }
+      setDrawnElements(prev=>[...prev,item]);
+      setActivePoints([]); setPreviewPt(null); setHover(null); return;
+    }
 
     if (toolMode === "point") {
       const pageX = Math.max(0, Math.min(1, (p.x - imgOx) / imgW));
@@ -2549,6 +2570,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       else { setSelectedDrawnIndex(null); pickTool("select"); }
     }
     else if (e.key === "Enter" && !draft) {
+      if (dimensionTool) { stop(); return; }
       if (toolMode === "drawPolyline" && activePoints.length >= 2) {
         stop();
         const newEl = { type: "polyline" as const, points: [...activePoints], color: "#0d9488" };
@@ -2754,12 +2776,15 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       <div className="pt-0.5 pb-0.5 text-center text-[9px] font-bold text-slate-400">{caption}</div>
     </div>
   );
+  const dimensionPreview=dimensionTool && activePoints.length===2 && (loupe ?? hover)
+    ? placeDimension(dimensionTool,activePoints,{x:(loupe ?? hover)!.p.x/STAGE_W,y:(loupe ?? hover)!.p.y/STAGE_H},dimPrecision,dimStyle,dimAxis) : null;
   // Camera and cursor updates reuse the same SVG entities until geometry or rendering inputs change.
   const draftGeometry = useMemo(() => drawnElements.map((el, i) => {
     if (hiddenDraftLayers.has(el.layerId ?? "0")) return null;
     const isSelected = i === selectedDrawnIndex || (el.id && windowIds.has(el.id));
     const sw = isSelected ? 4 : 2;
     const color = isSelected ? "#f59e0b" : el.color;
+    if (el.dimension && engineeringUnit) return <DrawingDimension key={i} element={el} unit={engineeringUnit} color={color}/>;
     if (el.type === "line") {
       return <line key={i} x1={el.points[0].x * draftWidth} y1={el.points[0].y * draftHeight} x2={el.points[1].x * draftWidth} y2={el.points[1].y * draftHeight} stroke={color} strokeWidth={sw} />;
     }
@@ -3223,6 +3248,22 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       )}
 
       {(toolMode === "singleText" || (isTemporaryDrawing && toolMode==="mtext")) && <div role="status" className="bg-slate-800 px-4 py-2 text-xs text-teal-100">{tr("اضغط مكان وضع النص على اللوحة")}</div>}
+      {dimensionTool && <div data-dimension-controls className="flex flex-wrap items-center gap-3 bg-slate-800 px-4 py-2 text-xs text-slate-100">
+        <b className="text-teal-300">{dimensionTool==="dimLinear"?"DLI":"DAL"}</b>
+        <span role="status">{tr(!engineeringUnit?"اختر وحدة الرسم أولاً":activePoints.length===0?"حدد نقطة القياس الأولى":activePoints.length===1?"حدد نقطة القياس الثانية":"حدد موضع خط البعد")}</span>
+        <button type="button" aria-pressed={snapModes.end} className="rounded bg-slate-700 px-2 py-1 aria-pressed:bg-teal-700"
+          onClick={()=>setSnapModes(s=>({...s,end:!s.end}))}>{tr("التقاط النهاية")}</button>
+        <span>{tr("نقاط مرتبطة")} {activePoints.filter(p=>p.endpoint).length}/2</span>
+        {dimensionTool==="dimLinear" && <select aria-label={tr("محور البعد")} className="rounded bg-slate-700 p-1" value={dimAxis} onChange={e=>setDimAxis(e.target.value==="x"?"x":"y")}>
+          <option value="x">{tr("أفقي")}</option><option value="y">{tr("رأسي")}</option>
+        </select>}
+        <label>{tr("منازل عشرية")} <select data-dim-precision className="rounded bg-slate-700 p-1" value={dimPrecision} onChange={e=>setDimPrecision(Number(e.target.value))}>
+          {[0,1,2,3,4].map(n=><option key={n}>{n}</option>)}</select></label>
+        <select data-dim-style aria-label={tr("نمط البعد")} className="rounded bg-slate-700 p-1" value={dimStyle} onChange={e=>setDimStyle(e.target.value==="ticks"?"ticks":"arrows")}>
+          <option value="arrows">{tr("أسهم")}</option><option value="ticks">{tr("شرطات مائلة")}</option>
+        </select>
+        <button onClick={()=>pickTool("select")}>{tr("إلغاء")}</button>
+      </div>}
       {gripEntity?.type==="mtext" && !hiddenDraftLayers.has(gripEntity.layerId ?? "0") && <div className="flex items-center gap-3 bg-slate-800 px-4 py-1 text-sm text-white">
         <button className="rounded bg-teal-700 px-3 py-1" onClick={() => setEditingText(gripEntity)}>{tr("خصائص النص")}</button>
         {gripEntity.textStyle && <bdi>{gripEntity.textStyle.height} · {gripEntity.textStyle.angle}°</bdi>}
@@ -3402,6 +3443,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             {draftGeometry}
           </svg>
         )}
+        {dimensionTool && engineeringUnit && activePoints.length>0 &&
+          <svg className="absolute inset-0 pointer-events-none" style={{width:"100%",height:"100%",...engineeringOverlayStyle}}>
+            {activePoints.map((p,i)=><circle key={i} cx={p.x*STAGE_W} cy={p.y*STAGE_H} r={4/zoom} fill={p.endpoint?"#0d9488":"#f59e0b"}/>)}
+            {dimensionPreview && <DrawingDimension element={dimensionPreview} unit={engineeringUnit} color="#0284c7"/>}
+          </svg>}
         {gripEntity?.id && gripPoints.map((point, index) => {
           if (index > 2 && index === gripPoints.length - 1 && point.x === gripPoints[0].x && point.y === gripPoints[0].y) return null;
           let position = point;
@@ -3501,7 +3547,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                     </React.Fragment>
                   : <polyline key={pin.id} points={pts} fill="none" stroke={pin.color} strokeWidth={(on ? 5 : 3.5) / zoom} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />;
             })}
-            {activePoints.length >= 2 && (toolMode === "area"
+            {!dimensionTool && activePoints.length >= 2 && (toolMode === "area"
               ? <path d={areaPath(activePoints, activeBulges)} fill="#14b8a6" fillOpacity={0.18} stroke="#0d9488" strokeWidth={(3) / zoom} strokeDasharray={`${8 / zoom} ${5 / zoom}`} vectorEffect="non-scaling-stroke" />
               : toolMode === "length"
                 ? <polyline points={activePoints.map((q) => `${q.x * STAGE_W},${q.y * STAGE_H}`).join(" ")} fill="none" stroke="#0d9488" strokeWidth={(3.5) / zoom} strokeDasharray={`${8 / zoom} ${5 / zoom}`} vectorEffect="non-scaling-stroke" />
@@ -3587,12 +3633,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             )}
           </svg>
 
-          {activePoints.map((pt, idx) => (
+          {!dimensionTool && activePoints.map((pt, idx) => (
             <div key={`a${idx}`} className="absolute z-20 w-3.5 h-3.5 rounded-full bg-teal-500 ring-2 ring-white pointer-events-none" style={{ left: pt.x * STAGE_W, top: pt.y * STAGE_H, transform: `translate(-50%, -50%) rotate(${-rot * 90}deg) scale(${1 / zoom})` }} />
           ))}
 
           {/* Live preview rubber-band line (from last point to hovered/snapped position) */}
-          {previewPt && toolMode !== "count" && activePoints.length > 0 && (
+          {!dimensionTool && previewPt && toolMode !== "count" && activePoints.length > 0 && (
             <div className="absolute z-10 pointer-events-none" style={{ left: previewPt.x * STAGE_W, top: previewPt.y * STAGE_H, transform: `translate(-50%, -50%) rotate(${-rot * 90}deg) scale(${1 / zoom})` }}>
               <svg width={STAGE_W} height={STAGE_H} viewBox={`0 0 ${STAGE_W} ${STAGE_H}`} className="absolute inset-0 pointer-events-none">
                 {toolMode === "radius" && activePoints.length === 2
@@ -4075,7 +4121,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 </div>
               );
             }
-            if (isTemporaryDrawing && toolMode==="mtext") return null;
+            if (isTemporaryDrawing && (toolMode==="mtext" || dimensionTool)) return null;
             const n = activePoints.length;
             return (
               <div className={`${card} flex flex-col items-stretch gap-2 sm:flex-row sm:items-center`} style={{ background: "var(--surface)" }}>
@@ -4366,13 +4412,16 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             <h3 className="text-sm font-bold mb-3">{tr("إعدادات الأبعاد")}</h3>
             <div className="flex gap-2 mb-3 flex-col">
               <label className="text-xs">{tr("وحدة القياس")}</label>
-              <select value={dimUnit} onChange={(e) => setDimUnit(e.target.value)} className="w-full h-8 rounded border px-2 text-sm">
+              {isTemporaryDrawing ? <select value={drawingUnits} onChange={e=>onDrawingUnitsChange(e.target.value as EngineeringUnit)} className="w-full h-8 rounded border px-2 text-sm">
+                <option value="unitless" disabled>{tr("بلا وحدة هندسية")}</option>
+                {(["mm","cm","m"] as const).map(u=><option key={u} value={u}>{unitLabel(u)}</option>)}
+              </select> : <select value={dimUnit} onChange={(e) => setDimUnit(e.target.value)} className="w-full h-8 rounded border px-2 text-sm">
                 <option value="m">{tr("متر")}</option>
                 <option value="mm">{tr("مليمتر")}</option>
                 <option value="cm">{tr("سنتيمتر")}</option>
                 <option value="ft">{tr("قدم")}</option>
                 <option value="in">{tr("بوصة")}</option>
-              </select>
+              </select>}
             </div>
             <div className="flex gap-2 mb-3 flex-col">
               <label className="text-xs">{tr("الدقة (الأرقام العشرية)")}</label>
@@ -4382,7 +4431,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             </div>
             <div className="flex gap-2 justify-end">
               <button onClick={() => setShowDimensionSettings(false)} className="px-3 py-1 rounded border text-xs">{tr("إغلاق")}</button>
-              <button onClick={() => { setShowDimensionSettings(false); setCommandOutput((o) => [...o.slice(-99), tr("تم تحديث إعدادات الأبعاد: الوحدة {0}، الدقة {1} رقم عشري", [dimUnit, dimPrecision])]); }} className="px-3 py-1 rounded bg-accent text-white text-xs">{tr("تطبيق")}</button>
+              <button onClick={() => { setShowDimensionSettings(false); setCommandOutput((o) => [...o.slice(-99), tr("تم تحديث إعدادات الأبعاد: الوحدة {0}، الدقة {1} رقم عشري", [isTemporaryDrawing ? drawingUnits : dimUnit, dimPrecision])]); }} className="px-3 py-1 rounded bg-accent text-white text-xs">{tr("تطبيق")}</button>
             </div>
           </div>
         </div>

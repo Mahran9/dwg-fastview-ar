@@ -3,6 +3,7 @@ import { isCalibration, isMarkup, isMeasurementPin, isRecord } from "../utils/sh
 import { createDrawingDocument, MAX_DRAWING_LAYERS, validDrawingLayerName, validTextStyle, type DrawingDocument, type DrawingLayer } from "./drawingDocument.ts";
 import { isEngineeringUnit } from "./engineeringCoordinates.ts";
 import { validOrientedEllipse } from "./ellipseGeometry.ts";
+import { validDimension } from "./linkedDimension.ts";
 
 export const DRAWING_EXTENSION = ".cadstudio";
 export const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
@@ -79,8 +80,12 @@ function validateEntities(value: unknown, layerIds: ReadonlySet<string>, version
     const style = entity.textStyle;
     if (style !== undefined && (version < 5 || !validTextStyle(style, type, entity.text))) invalid();
     const paragraph = style?.paragraph;
+    const dim=entity.dimension;
+    if (dim!==undefined && (version<7 || !validDimension(dim,type,points.length))) invalid();
     if (paragraph && version < 6) invalid();
     return { id: entity.id, layerId: entity.layerId, type, points, color: entity.color, text: entity.text,
+      ...(dim ? {dimension:{axis:dim.axis,offset:dim.offset,precision:dim.precision,style:dim.style,
+        refs:dim.refs.map(ref=>ref && {id:ref.id,end:ref.end})}} : {}),
       ...(style ? {textStyle: {height: style.height, angle: style.angle, align: style.align,
         ...(paragraph ? {paragraph:{width:paragraph.width, spacing:paragraph.spacing}} : {})}} : {}),
       ...(entity.oriented ? { oriented: true } : {}) };
@@ -89,7 +94,7 @@ function validateEntities(value: unknown, layerIds: ReadonlySet<string>, version
 
 export function encodeDrawingSnapshot({ document, sheet }: DrawingDraft): string {
   const { id, revision, units, layers, activeLayerId, entities } = document;
-  const version = entities.some(e => e.textStyle?.paragraph) ? 6 : entities.some(e => e.textStyle) ? 5 : entities.some(({ oriented }) => oriented) ? 4 : layers.length > 1 ? 3 : units === "unitless" ? 1 : 2;
+  const version = entities.some(e=>e.dimension) ? 7 : entities.some(e => e.textStyle?.paragraph) ? 6 : entities.some(e => e.textStyle) ? 5 : entities.some(({ oriented }) => oriented) ? 4 : layers.length > 1 ? 3 : units === "unitless" ? 1 : 2;
   const { createdAt, measurementPins, markups, calibration } = sheet;
   const text = JSON.stringify({
     format: FORMAT, version,
@@ -108,7 +113,7 @@ export function decodeDrawingSnapshot(text: string): DrawingDraft {
   try { input = JSON.parse(text); } catch { invalid(); }
   if (!isRecord(input) || input.format !== FORMAT) invalid();
   const version = input.version;
-  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6) throw new DrawingSnapshotError("version");
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7) throw new DrawingSnapshotError("version");
   if (!isRecord(input.document) || !isRecord(input.sheet)) invalid();
   const { id, revision, units, layers, entities } = input.document;
   if (typeof id !== "string" || !documentId.test(id) || !finite(revision) || !Number.isSafeInteger(revision) || revision < 0

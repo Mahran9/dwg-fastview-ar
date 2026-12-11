@@ -4,6 +4,7 @@ import { validOrientedEllipse } from "./ellipseGeometry.ts";
 import { editLineAtBoundary, offsetGeometry, type ConnectionEdit, type PrecisionEdit } from "./precisionEdit.ts";
 import { breakLine, connectCorner, joinPaths } from "./lineConnections.ts";
 import { moveGrip } from "./gripEditing.ts";
+import { resolveDimensions, validDimension, type DimensionSpec } from "./linkedDimension.ts";
 
 export type DrawingPoint = Readonly<{ x: number; y: number }>;
 
@@ -14,6 +15,8 @@ export type DrawnElement = Readonly<{
   points: DrawingPoint[];
   color: string;
   text?: string;
+  dimension?: DimensionSpec;
+  missing?: boolean;
   textStyle?: Readonly<{ height: number; angle: number; align: "left" | "center" | "right";
     paragraph?: Readonly<{width:number; spacing:number}> }>;
   oriented?: true;
@@ -74,7 +77,8 @@ function reflectY({ x, y }: DrawingPoint): DrawingPoint {
 }
 
 export function projectDrawing(document: DrawingDocument): DrawnElement[] {
-  return document.entities.map(({ layerId, ...entity }) => ({
+  const entities = resolveDimensions(document.entities);
+  return entities.map(({ layerId, ...entity }) => ({
     ...entity,
     ...(layerId === "0" ? {} : { layerId }),
     points: entity.points.map(reflectY),
@@ -99,6 +103,7 @@ export function validTextStyle(style: unknown, type: unknown, text: unknown): st
 }
 
 function validEntity(entity: DrawingEntity): boolean {
+  if (entity.dimension!==undefined && !validDimension(entity.dimension,entity.type,entity.points.length)) return false;
   if (entity.textStyle !== undefined && !validTextStyle(entity.textStyle, entity.type, entity.text)) return false;
   if (!entity.id || !entity.points.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))) return false;
   if (entity.oriented && (entity.type !== "ellipse" || !validOrientedEllipse(entity.points))) return false;
@@ -117,7 +122,7 @@ function applyEdit(document: DrawingDocument, edit: DrawingEdit): DrawingDocumen
     ...edit.layerState?.after,
     revision,
     units: edit.units?.after ?? document.units,
-    entities,
+    entities: resolveDimensions(entities),
     lastChange: { ...edit, documentId: document.id, baseRevision: document.revision, revision },
   };
 }
@@ -274,6 +279,10 @@ export function modifyDrawing(
   const unit = document.units === "unitless" ? "mm" : document.units;
   const axial = (Math.abs(b) < 1e-14 && Math.abs(c) < 1e-14) || (Math.abs(a) < 1e-14 && Math.abs(d) < 1e-14);
   const inserted: DrawingEntity[] = [];
+  const copyIds=new Map<string,string>();
+  if (command.type==="copy") for (const item of source) {
+    if (selected(item)) copyIds.set(item.id,`${transactionId}:${copyIds.size}`);
+  }
   for (const entity of source) {
     if (!selected(entity)) {
       if (command.type !== "copy") inserted.push(entity);
@@ -306,8 +315,19 @@ export function modifyDrawing(
         angle: Math.atan2(b*x + d*y, a*x + c*y) * 180 / Math.PI };
       if (!validTextStyle(textStyle, type, entity.text)) return document;
     }
+    let dimension=entity.dimension;
+    if (dimension) {
+      if (command.type==="copy") {
+        dimension={...dimension,refs:dimension.refs.map(ref=>{
+          const id=ref && copyIds.get(ref.id);
+          return ref && id ? {...ref,id} : null;
+        })};
+      } else if (command.type==="scale") dimension={...dimension,offset:dimension.offset*command.amount};
+      else if (command.type==="mirror" && dimension.axis==="aligned") dimension={...dimension,offset:-dimension.offset};
+    }
     inserted.push({
-      ...entity, type, id: command.type === "copy" ? `${transactionId}:${inserted.length}` : entity.id,
+      ...entity, type, id: copyIds.get(entity.id) ?? entity.id,
+      ...(dimension ? {dimension,missing:false} : {}),
       ...(textStyle ? {textStyle} : {}),
       ...(type === "ellipse" ? { oriented: true } : {}),
       points: transformed.map((point) => reflectY(engineeringToStage(point, unit))),

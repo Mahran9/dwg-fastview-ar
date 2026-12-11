@@ -1,9 +1,11 @@
 import type { DrawingPoint, DrawnElement } from "./drawingDocument";
+import {dimensionGeometry,type Endpoint} from "./linkedDimension.ts";
 import { ellipseAxes, ellipsePrincipalAxes } from "./ellipseGeometry.ts";
 
 type SnapKind = "end" | "mid" | "center" | "intersection" | "quadrant";
-type Snap = { p: DrawingPoint; kind: SnapKind };
+type Snap = { p: DrawingPoint; kind: SnapKind; endpoint?:Endpoint };
 type Shape = {
+  annotation?: boolean;
   index: number;
   vertices: DrawingPoint[];
   segments: [DrawingPoint, DrawingPoint][];
@@ -79,7 +81,16 @@ export function buildDraftPicking(elements: readonly DrawnElement[], hidden: Rea
           segments.push([first, second]);
           snaps.push({ p: { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 }, kind: "mid" });
         }
-        vertices.forEach((p) => snaps.push({ p, kind: "end" }));
+        vertices.forEach((p,i) => {
+          const last=vertices.at(-1)!;
+          const linked=element.id && (element.type==="line" || element.type==="polyline") &&
+            (i===0 || i===vertices.length-1) && (a.x!==last.x || a.y!==last.y);
+          snaps.push({p,kind:"end",...(linked ? {endpoint:{id:element.id!,end:i===0?0:1}} : {})});
+        });
+      } else if (element.dimension) {
+        const {start,end}=dimensionGeometry(element.points,element.dimension,"mm");
+        vertices.push(start,end);
+        segments.push([start,end]);
       }
     }
     const bounds = { minX: vertices[0].x, minY: vertices[0].y, maxX: vertices[0].x, maxY: vertices[0].y };
@@ -89,7 +100,7 @@ export function buildDraftPicking(elements: readonly DrawnElement[], hidden: Rea
     }
     if (circle) Object.assign(bounds, { minX: a.x - circle.radius, maxX: a.x + circle.radius, minY: a.y - circle.radius, maxY: a.y + circle.radius });
     if (ellipse) Object.assign(bounds, { minX: a.x - ellipse.extentX, maxX: a.x + ellipse.extentX, minY: a.y - ellipse.extentY, maxY: a.y + ellipse.extentY });
-    shapes.push({ index, vertices, segments, circle, arc, ellipse, bounds });
+    shapes.push({ index, vertices, segments, circle, arc, ellipse, bounds, annotation:!!element.dimension });
   });
   return { snaps, shapes };
 }
@@ -159,7 +170,8 @@ export function snapDraft({ snaps, shapes }: ReturnType<typeof buildDraftPicking
   if (modes.intersection && distance > 0) {
     const segments: Segment[] = [];
     const curves: RoundCurve[] = [];
-    for (const { segments: edges, bounds, circle, arc } of shapes) {
+    for (const { segments: edges, bounds, circle, arc, annotation } of shapes) {
+      if (annotation) continue;
       if (at.x < bounds.minX - tolerance || at.x > bounds.maxX + tolerance || at.y < bounds.minY - tolerance || at.y > bounds.maxY + tolerance) continue;
       for (const edge of edges) if (distanceSquared(edge, at) < distance) segments.push(edge);
       const curve = circle ?? arc;

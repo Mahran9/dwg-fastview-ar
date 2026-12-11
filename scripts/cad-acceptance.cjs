@@ -924,7 +924,7 @@ async function run() {
     await click(button("Command line", ribbon), "open command palette");
     await until(() => evaluate("document.activeElement.matches('input[aria-label=\"Command line\"]')"), "command input focused");
     const aliases = await evaluate("[...document.querySelectorAll('[data-cad-command] kbd')].map(k=>k.textContent)");
-    assert.equal(new Set(aliases).size,21);
+    assert.equal(new Set(aliases).size,23);
     await cdp("Input.insertText",{text});
   };
   await openCommands("tR");
@@ -950,7 +950,7 @@ async function run() {
   assert.equal(await evaluate("document.activeElement.value.includes('TR')"),true);
   assert.equal(await evaluate(button("Trim Line",ribbon)+".getAttribute('aria-pressed')"),"false");
   assert.deepEqual(await readGrip(),gripResult);
-  console.log("PASS 21 distinct aliases, English and Arabic commands, cancellation, suggestions and field isolation");
+  console.log("PASS 23 distinct aliases, English and Arabic commands, cancellation, suggestions and field isolation");
 
   await back();
   await evaluate("window.arabicCanvasCalls=[];window.originalCadFillText=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){if(text.includes('CAD-42')) window.arabicCanvasCalls.push({text,direction:this.direction,anchor:this.textAlign});return window.originalCadFillText.call(this,text,...args)};");
@@ -1040,10 +1040,12 @@ async function run() {
     fs.writeFileSync(path.join(scratch,"direct-"+output),Buffer.from(await evaluate("window.directFile"),"base64"));
     const result=await searchPrinted("direct");
     console.log("Direct PDF",output,JSON.stringify(result));
-    assert(result.arabic && result.marked && result.latin);
+    if (!output.includes("dimensions")) assert(result.arabic && result.marked && result.latin);
     const copied=result.text.join("");
     assert.equal(result.selection.replace(/[\r\n]/g,""),copied);
-    if (output.includes("native")) {
+    if (output.includes("dimensions")) {
+      assert(copied.includes("30.00 cm") && copied.includes("50.0 cm"));
+    } else if (output.includes("native")) {
       assert(result.selection.includes("مِقْطَعٌ عَرَبِيّ (CAD-57) ١٢"));
       assert(copied.includes(paragraphText.replace(/\n/g,"")));
       assert(result.selection.includes("مِقْطَعٌ عَرَبِيّ (CAD-42)"));
@@ -1094,6 +1096,58 @@ async function run() {
     { text:"مَسَافَةُ", direction:"rtl", anchor:"start" },
   ]);
   console.log("PASS actual DXF print command produces a PDF with RTL Arabic and LTR mixed labels");
+  await cdp("Page.navigate",{url});
+  await until(()=>evaluate("Boolean("+home+")"),"dimension home");
+  await click(button("Line",home),"new linked dimensions");
+  await until(()=>evaluate(`Boolean(${numericForm})`),"dimension line input");
+  await setUnits("cm");
+  await enterLine("-15,-20","15,20");
+  await enterLine("5,20","5,25");
+  await saved();
+  await setToggle(query('#viewer-ribbon-tools button[aria-label="Endpoint Snap"]'),true);
+  const dims="[...document.querySelectorAll('[data-draft-geometry] [data-dimension]')]";
+  for (const command of ["DLI","DAL"]) {
+    await openCommands(command);
+    await key("Enter",13);
+    await until(()=>evaluate("Boolean(document.querySelector('[data-dimension-controls]'))"),command);
+    if(command==="DAL") await evaluate(`for(const [key,value] of [["precision","1"],["style","ticks"]]){const field=document.querySelector("[data-dim-"+key+"]");field.value=value;field.dispatchEvent(new Event("change",{bubbles:true}))}`);
+    await pause(350);
+    await snapNear(350,550,"end");
+    await snapNear(650,150,"end");
+    const location=await svgPoint(...(command==="DLI"?[500,610]:[360,260]));
+    await mouse("mouseMoved",location);
+    await until(()=>evaluate("Boolean(document.querySelector('svg:not([data-draft-geometry]) [data-dimension]'))"),"dimension preview");
+    await clickPoint(location);
+    await saved();
+  }
+  const labels=()=>evaluate(dims+".map(n=>n.textContent)");
+  assert.deepEqual(await labels(),["30.00 cm","50.0 cm"]);
+  assert(await evaluate(dims+".every(n=>n.dataset.linked==='2')"));
+  await evaluate("window.dimensionFile='';const origDim=URL.createObjectURL.bind(URL);URL.createObjectURL=blob=>{if(blob.type==='application/json')blob.text().then(v=>window.dimensionFile=v);return origDim(blob)}");
+  await click(button("Save Drawing File"),"save dimensions");
+  const dimFile=JSON.parse(await until(()=>evaluate("window.dimensionFile"),"dimension archive"));
+  assert.equal(dimFile.version,7);
+  assert.equal(dimFile.document.entities.at(-1).dimension.style,"ticks");
+  await reloadHome();
+  await click(nameSelector(dimFile.document.id),"reopen linked dimensions");
+  await until(()=>evaluate(dims+".length===2"),"reopened dimensions");
+  assert.deepEqual(await labels(),["30.00 cm","50.0 cm"]);
+  await pause(350);
+  await clickPoint(await svgPoint(500,350));
+  await click(query('[data-grip="1"]'),"change measured length");
+  await snapNear(550,150,"end");
+  await saved();
+  assert.deepEqual(await labels(),["20.00 cm","44.7 cm"]);
+  await click(button("Undo Drawing Edit",ribbon),"undo length change");
+  await saved();
+  await clickPoint(await svgPoint(500,350));
+  await key("Delete",46);
+  await until(()=>evaluate(dims+".filter(n=>n.dataset.missing==='true').length===2"),"warn about deleted reference");
+  await click(button("Undo Drawing Edit",ribbon),"restore measured source");
+  await saved();
+  assert.deepEqual(await labels(),["30.00 cm","50.0 cm"]);
+  await printPdf("cad-dimensions.pdf",["30.00 cm","50.0 cm"].map(text=>({text,direction:"ltr",anchor:"middle"})));
+  console.log("PASS linked dimensions, length update, v7, missing references, undo and PDF");
   await cdp("Page.navigate", {url});
   await until(() => evaluate("Boolean(" + home + ")"), "reload for native print");
   await click(button("New Drawing", home), "create native drawing for PDF");

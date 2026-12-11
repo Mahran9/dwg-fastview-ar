@@ -117,3 +117,37 @@
 @media (max-width:760px) { .cad-utilities > button.hidden { display:none } }
 
 [data-cad-export]::after{content:'DXF';font:700 10px system-ui;color:#50dfcf}
+
+.cad-model-grid,.cad-ucs {position:absolute;pointer-events:none}
+.cad-model-grid {
+  inset:0;
+  --minor:#95b8dc13;--major:#9dbddd22;
+  background-image:linear-gradient(to right,var(--minor) 1px,transparent 1px),linear-gradient(var(--minor) 1px,transparent 1px),linear-gradient(to right,var(--major) 1px,transparent 1px),linear-gradient(var(--major) 1px,transparent 1px);
+}
+[data-model-space=light] .cad-model-grid {--minor:#26486912;--major:#26486924}
+.cad-ucs {bottom:0;left:0;width:84px;color:#c9d7e9;z-index:4}
+[data-model-space=light] .cad-ucs {color:#23374b}
+@media(min-width:761px){.viewer-area:has([data-command-dock]) .cad-ucs {bottom:180px}}
+[data-command-dock] {background:#101b29!important;color:#cce0f3;border-color:#31455b}
+[data-command-dock] :is(.text-slate-900,.text-slate-700) {color:#cce0f3}
+[data-command-dock] > div {border-color:#31455b}
+.cad-library {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px}
+.cad-library h2 {font-size:23px;font-weight:750}
+.cad-library .studio-hero__actions {margin:0}
+@media(max-width:760px){
+  #viewer-ribbon-tools[data-ribbon=view] .cad-panel-tools {grid-template-rows:repeat(2,32px);gap:2px}
+  #viewer-ribbon-tools[data-ribbon=view] .cad-panel-tools button {height:32px;font-size:11px;padding-inline:4px}
+  #viewer-ribbon-tools .cad-panel {padding:3px 5px 0;gap:1px}
+  .cad-panel-name {line-height:16px}
+  [data-command-dock] {height:135px;position:relative;flex-shrink:0;bottom:auto}
+  [data-command-dock] > div:first-child {padding-block:1px}
+  [data-command-dock] > div:last-child {padding-block:4px}
+  [data-command-dock=idle] {height:44px;flex-direction:row;align-items:center}
+  [data-command-dock=idle] > div:first-child {order:2;padding:0}
+  [data-command-dock=idle] > div:first-child :is(span,button:first-child),[data-command-dock=idle] > div:nth-child(2) {display:none}
+  [data-command-dock=idle] > div:first-child button {min-width:36px;min-height:36px}
+  [data-command-dock=idle] > div:last-child {flex:1;min-width:0;border:0}
+  [data-command-dock] input {min-width:0;color:#e2ebf5;background:#182637}
+  [data-command-dock] input::placeholder {color:#b0c2d5}
+  [data-command-dock] button {color:#c0d1e0}
+}

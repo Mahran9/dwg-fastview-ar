@@ -7,6 +7,7 @@ import { DRAFT_SAVE_LABELS, type DraftSaveStatus } from "../cad/useDrawingDraftS
 import "./studioHome.css";
 
 interface Props {
+  library?:boolean;
   sheets: BlueprintSheet[];
   recentFiles: BlueprintSheet[];
   draftStatuses: Record<string, DraftSaveStatus>;
@@ -26,7 +27,7 @@ const tools = [
   { mode: "drawPolyline", label: "متعدد", Icon: PenTool },
 ] as const;
 
-export function StudioHome({ sheets, recentFiles, draftStatuses, draftNotice, onNewDrawing, onOpenFile, onOpenFormat, onOpenDrawing }: Props) {
+export function StudioHome({ library, sheets, recentFiles, draftStatuses, draftNotice, onNewDrawing, onOpenFile, onOpenFormat, onOpenDrawing }: Props) {
   const listedSheets = sheets.length > 0 ? sheets : recentFiles;
   const [search,find]=useState("");
   const matches=listedSheets.filter(s=>[s.title,s.code,s.fileName,s.fileType].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
@@ -39,6 +40,14 @@ export function StudioHome({ sheets, recentFiles, draftStatuses, draftNotice, on
   return (
     <section className="studio-home" aria-labelledby="studio-home-title">
       <div className="studio-home__inner">
+        {library ? <header className="cad-library">
+          <h2 id="studio-home-title">{t("جميع المخططات")}</h2>
+          <div className="studio-hero__actions">
+            <button className="studio-action studio-action--primary" onClick={()=>onNewDrawing()}><Plus size={18}/>{t("إنشاء مخطط جديد")}</button>
+            <button className="studio-action" onClick={onOpenFile}><FolderOpen size={18}/>{t("فتح ملف")}</button>
+          </div>
+          {!listedSheets.length && <p>{t("أنشئ رسماً أو افتح ملفاً لعرضه وقياسه.")}</p>}
+        </header> : <>
         <div className="studio-hero">
           <div className="studio-hero__content">
             <h2 id="studio-home-title">{t("مساحة الرسم الهندسي")}</h2>
@@ -83,6 +92,7 @@ export function StudioHome({ sheets, recentFiles, draftStatuses, draftNotice, on
           </div>
         </section>
 
+        </>}
         {(draftNotice.recovered > 0 || draftNotice.unreadable > 0 || draftNotice.unavailable) && (
           <div className="studio-section" role="status">
             {draftNotice.recovered > 0 && <p>{t("تم استرجاع {0} من النسخ الاحتياطية للمخططات.", [draftNotice.recovered])}</p>}

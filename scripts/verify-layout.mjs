@@ -55,7 +55,7 @@ for(const name of ["weight-6b","edited-page-6b"]){
 import {PDFiumLibrary} from "@hyzyla/pdfium";
 const mixed=fs.readFileSync(".wrangler/mixed-6d.pdf");
 assert(mixed.length<250000,"cropped layers must stay compact on the reference drawing");
-const reference=["مخطط","مَدْخَل CAD-42"];
+const reference=["مخطط","مَدْخَل CAD-42","مدخل A-12","Level 02"];
 const fallback=fs.readFileSync(".wrangler/fallback-6e.pdf");
 assert(!fallback.includes("/NotoCAD") && mixed.includes("/NotoCAD"));
 const old=getDocument({data:new Uint8Array(fallback)});
@@ -77,11 +77,16 @@ try{
   const doc=await task.promise,page=await doc.getPage(1);
   const text=await page.getTextContent();
   const labels=text.items.filter(t=>t.str);
-  assert.deepEqual(labels.map(t=>t.str),reference);
+  assert.equal(labels.map(t=>t.str).join(""),reference.join(""));
+  assert(mixed.includes("/NotoCAD3") && !mixed.includes("/NotoCAD4"),"clipped paragraph stays raster");
+  const rows=labels.filter(t=>Math.abs(t.height-24*194/700*72/25.4)<.01);
+  const a=rows[0].transform,b=rows.at(-1).transform,angle=8*Math.PI/180;
+  assert(Math.abs(Math.atan2(a[1],a[0])-angle)<.001);
+  assert(Math.abs(((b[4]-a[4])*Math.sin(angle)-(b[5]-a[5])*Math.cos(angle))/rows[0].height-3)<.01,"blank row and line spacing");
   assert(Math.abs(labels[0].height*25.4/72-54*194/700)<.01);
   assert(Math.abs(Math.atan2(labels[1].transform[1],labels[1].transform[0])*180/Math.PI-12)<.01);
   const ops=await page.getOperatorList();
-  assert.equal(ops.fnArray.filter(op=>op===OPS.paintImageXObject).length,2);
+  assert.equal(ops.fnArray.filter(op=>op===OPS.paintImageXObject).length,3);
   assert(ops.fnArray.includes(OPS.clip));
   const viewport=page.getViewport({scale:4});
   const target=doc.canvasFactory.create(Math.ceil(viewport.width),Math.ceil(viewport.height));

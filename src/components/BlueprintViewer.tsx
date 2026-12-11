@@ -601,7 +601,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [polarIncrement, setPolarIncrement] = useState(45);
   const togglePolar = () => { if (!polarOn) setOrthoOn(false); setPolarOn(!polarOn); };
   const toggleOrtho = () => { if (!orthoOn) setPolarOn(false); setOrthoOn(!orthoOn); };
-  const [showGrid, setShowGrid] = useState(false);
+  const [showGrid, setShowGrid] = useState(isTemporaryDrawing);
   useEffect(() => { try { localStorage.setItem("qto-snap-modes", JSON.stringify(snapModes)); } catch { /* private mode */ } }, [snapModes]);
   /** Where the next point would land (stage px), shown as a snap marker and a rubber band. */
   const [hover, setHover] = useState<{ p: { x: number; y: number }; kind: string | null } | null>(null);
@@ -3703,6 +3703,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       {/* Main Interactive Stage */}
       <div
         ref={containerRef}
+        data-model-space={isTemporaryDrawing ? (cadDark?"dark":"light"):undefined}
         role="region"
         aria-label={tr("لوحة الرسم")}
         onPointerDown={handlePointerDown}
@@ -3713,13 +3714,28 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         onClick={handleContainerClick}
         // The zoomed drawing overflows this box; focusing a field inside it (layer search) must not scroll it sideways.
         onScroll={(e) => { e.currentTarget.scrollLeft = 0; e.currentTarget.scrollTop = 0; }}
-        style={{ touchAction: "none", background: cadDark ? DXF_DARK_BG : dxfView ? "#ffffff" : undefined }}
+        style={{ touchAction: "none", backgroundColor: cadDark ? DXF_DARK_BG : dxfView || isTemporaryDrawing ? "#ffffff" : undefined }}
         className={`flex-1 relative w-full h-full overflow-hidden select-none ${
           toolMode === "select" ? (isDragging ? "cursor-grabbing" : "cursor-grab")
           : toolMode === "zoomWindow" ? "cursor-crosshair"
           : POINT_MODES.includes(toolMode) && hover ? "cursor-none" : "cursor-crosshair"
         }`}
       >
+        {isTemporaryDrawing && <>
+          {showGrid && <div className="cad-model-grid" aria-hidden="true" style={(()=>{
+            const origin=rotP({x:size.w/2,y:size.h/2},rot);
+            const spacing=engineeringUnit?zoom*10**Math.ceil(Math.log10(12/zoom)):20;
+            return {backgroundPosition:(engineeringUnit?pan.x+origin.x*zoom:size.w/2)+"px "+(engineeringUnit?pan.y+origin.y*zoom:size.h/2)+"px",backgroundSize:[spacing,spacing,5*spacing,5*spacing].map(n=>n+"px "+n+"px").join(",")};
+          })()}/>}
+          <svg aria-hidden="true" className="cad-ucs" viewBox="0 0 86 86" direction="ltr">
+            <g transform={`rotate(${engineeringUnit?rot*90:0} 43 43)`} strokeWidth="1.6" fill="none">
+              <path stroke="#e96660" d="M43 43H74m-6-4 6 4-6 4"/>
+              <path stroke="#37be8c" d="M43 43V12m-4 6 4-6 4 6"/>
+              <rect x="40" y="40" width="6" height="6" stroke="currentColor"/>
+              <g fill="currentColor" fontSize="10"><text x="77" y="47">X</text><text x="40" y="10">Y</text></g>
+            </g>
+          </svg>
+        </>}
         {dxfView && <canvas ref={dxfCanvasRef} className="absolute inset-0 pointer-events-none" style={{ width: "100%", height: "100%" }} />}
               {windowCount > 0 && <output className="pointer-events-none absolute end-3 top-3 z-20 rounded border border-border-subtle bg-surface-panel px-2 py-1 text-xs">
           {tr("عدد العناصر المحددة {0}", [windowCount])}
@@ -3790,7 +3806,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rot * 90}deg)`,
           }}
         >
-          {showGrid && (
+          {showGrid && !isTemporaryDrawing && (
             <svg className="absolute inset-0 z-5 pointer-events-none" width={STAGE_W} height={STAGE_H} viewBox={`0 0 ${STAGE_W} ${STAGE_H}`} style={{ filter: cadDark ? "invert(0.9) hue-rotate(180deg)" : undefined }}>
               <defs>
                 <pattern id="grid" x="0" y="0" width={Math.max(20, 40 / zoom)} height={Math.max(20, 40 / zoom)} patternUnits="userSpaceOnUse">
@@ -4751,7 +4767,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         </div>
       )}
       {showCommandLine && (
-        <div className="absolute bottom-0 start-0 end-0 z-40 h-[180px] flex flex-col border-t border-slate-200 shadow-xl" style={{ background: "var(--surface)" }} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+        <div data-command-dock={commandInput.trim()?"search":"idle"} className="absolute bottom-0 start-0 end-0 z-40 h-[180px] flex flex-col border-t border-slate-200 shadow-xl" style={{ background: "var(--surface)" }} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
             <span className="text-[12px] font-bold text-slate-900">{tr("سطر الأوامر")}</span>
             <div className="flex items-center gap-1">
@@ -4790,7 +4806,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               }}
               placeholder={tr("اكتب أمراً (HELP للمساعدة)...")}
               className="flex-1 h-8 rounded-lg border border-slate-300 px-2 text-sm outline-none qto-input-surface"
-              autoFocus
+              autoFocus={window.innerWidth>760}
             />
           </div>
         </div>

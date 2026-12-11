@@ -872,7 +872,7 @@ export default function App() {
 
   const navItems: { id: NavSection; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: "home", label: tr("الرئيسية"), icon: <Home className="w-5 h-5" /> },
-    { id: "viewer", label: tr("العارض"), icon: <LayoutDashboard className="w-5 h-5" />, badge: sheetCount },
+    { id: "viewer", label: tr("العارض"), icon: <LayoutDashboard className="w-5 h-5" /> },
     { id: "sheets", label: tr("المخططات"), icon: <FileText className="w-5 h-5" />, badge: sheetCount },
   ];
 
@@ -1055,7 +1055,7 @@ export default function App() {
             {navItems.map((item) => (
               <button
                 key={item.id}
-                onClick={() => setActiveNav(item.id)}
+                onClick={() => item.id==="viewer" && !activeSheet ? handleNewFile() : setActiveNav(item.id)}
                 className={`nav-item ${activeNav === item.id ? "active" : ""}`}
                 aria-current={activeNav === item.id ? "page" : undefined}
                 title={item.label}
@@ -1147,8 +1147,8 @@ export default function App() {
         {/* Main Content */}
         <main className="main-content">
           <div className="viewer-area">
-            {(activeNav === "home" || !activeSheet) && (
-              <StudioHome
+            {(activeNav !== "viewer" || !activeSheet) && (
+              <StudioHome key={activeNav} library={activeNav==="sheets"}
                 sheets={sheets}
                 recentFiles={recentFiles}
                 draftStatuses={draftStatuses}
@@ -1166,7 +1166,7 @@ export default function App() {
               />
             )}
 
-            {(activeNav === "viewer" || activeNav === "sheets") && sheets.length > 0 && activeSheet && (
+            {activeNav === "viewer" && sheets.length > 0 && activeSheet && (
               <div className="qto-viewer-enter absolute inset-0">
                 <BlueprintViewer
                   key={drawingKey}

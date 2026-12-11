@@ -20,7 +20,7 @@
 8. حصر العمل في `C:\Users\mhraa\myagent\projects\dwg-fastview-ar`.
 9. اعتماد [المستودع الرسمي](https://github.com/Mahran9/dwg-fastview-ar).
 10. اعتماد فرع الإنتاج `main`.
-11. اعتماد [العامل الرسمي](https://dwg-fastview-ar.steelflow.workers.dev/).
+11. اعتماد [CAD Studio](https://cad-studio.steelflow.workers.dev/) للإنتاج، وإبقاء [الرابط السابق](https://dwg-fastview-ar.steelflow.workers.dev/) متاحاً للمسودات المحلية دون تحويل تلقائي.
 12. منع تعديل أي مشروع أو مجلد آخر.
 13. فصل تطبيق حصر الكميات تماماً عن CAD Studio.
 14. حماية ملفات المستخدم من الحذف أو التعديل دون ضرورة وإذن مناسب.

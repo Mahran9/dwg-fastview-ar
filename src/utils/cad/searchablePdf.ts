@@ -79,7 +79,8 @@ endbfchar endcmap CMapName currentdict /CMap defineresource pop end end`);
 /Encoding << /Type /Encoding /Differences [1 ${widths.map((_,i)=>"/v"+i).join(" ")}] >>
 /FirstChar 1 /LastChar ${widths.length} /Widths [${widths.join(" ")}] /ToUnicode ${map} 0 R >>`);
     visibleFonts.push("/NotoCAD"+index+" "+ref+" 0 R");
-    foreground=foreground.replace(token,`q ${row.transform} /Span << /ActualText <feff${utf16(row.text)}> >> BDC BT /NotoCAD${index} 1 Tf <${widths.map((_,i)=>hex(i+1)).join("")}> Tj ET EMC Q`);
+    // Separate bidi runs without nesting glyphs inside another ActualText scope.
+    foreground=foreground.replace(token,`q ${row.transform} /Span << /ActualText <feff${utf16(row.text)}> >> BDC BT /NotoCAD${index} 1 Tf ${widths.map((_,i)=>"<"+hex(i+1)+"> Tj").join(" /Span BMC EMC ")} ET EMC Q`);
   }
   const glyphs = new Map<number,number>();
   const content = [`q ${width*scale} 0 0 ${imageHeight} ${left} ${top-imageHeight} cm /Plot Do Q`];
@@ -196,7 +197,7 @@ export async function renderSearchableSheet(sheet:HTMLElement,layout:import("../
       labels.push({text:node.textContent,spans,x:(base.x-frame.left)*ratio,y:(base.y-frame.top)*ratio,
         width:box.width*Math.hypot(matrix.a,matrix.b)*ratio,height:box.height*Math.hypot(matrix.c,matrix.d)*ratio,
         angle:Math.atan2(matrix.b,matrix.a)});
-      if(node.hasAttribute("data-single-text") && /[ء-ي]/u.test(node.textContent))candidates.set(node,labels[labels.length-1]);
+      if(node.hasAttribute("data-paragraph") || (node.hasAttribute("data-single-text") && /[ء-ي]/u.test(node.textContent)))candidates.set(node,labels[labels.length-1]);
     }
     const svg=plane.cloneNode(true) as SVGSVGElement;
     // Rasterize only the visible viewport, even for large fixed-scale drawings.
@@ -209,27 +210,40 @@ export async function renderSearchableSheet(sheet:HTMLElement,layout:import("../
     svg.setAttribute("height",String(height));
     if(plane===sheet.lastElementChild){
       const commands=new Map<Element,string>();
-      const pairs=new Map<Element,PdfLabel>();
+      const pairs=new Map<Element,PdfLabel[]>();
       if(candidates.size && svg.hasAttribute("data-native-plot")){
         try{
           const {loadFace,shapeLabel}=await import("./arabicInk.ts");
           const font=await loadFace();
-          const copies=svg.querySelectorAll(":scope > text");
+          const copies=Array.from(svg.children);
           let remaining=4096;
-          for(const [i,node] of plane.querySelectorAll<SVGTextElement>(":scope > text").entries()){
-            const label=candidates.get(node);
-            if(!label || label.text.length>remaining || vectors.length>=128)continue;
-            const row=shapeLabel(node,font,selectionRuns(label.text),!!sheet.style.filter);
-            if(!row)continue;
-            commands.set(copies[i],"@CAD"+vectors.length+"@");
-            pairs.set(copies[i],label);
-            vectors.push(row);
-            remaining-=label.text.length;
+          for(const [i,element] of Array.from(plane.children).entries()){
+            if(!remaining || vectors.length>=128)break;
+            const nodes=element.localName==="text"?[element]:element.localName==="g" &&
+              element.firstElementChild?.hasAttribute("data-paragraph")?Array.from(element.children):[];
+            const lines=nodes.filter(n=>n.textContent?.trim());
+            if(!lines.length || lines.length+vectors.length>128)continue;
+            const rows:VectorLabel[]=[],sources:PdfLabel[]=[];
+            let cost=0;
+            for(const line of lines){
+              const node=line as SVGTextElement;
+              const label=candidates.get(node);
+              if(!label || cost+label.text.length>remaining)break;
+              const row=shapeLabel(node,font,selectionRuns(label.text),!!sheet.style.filter);
+              if(!row)break;
+              rows.push(row);sources.push(label);cost+=label.text.length;
+            }
+            // Keep an entire clipped or unsupported paragraph in the original SVG.
+            if(rows.length!==lines.length)continue;
+            commands.set(copies[i],rows.map((_,j)=>"@CAD"+(vectors.length+j)+"@").join("\n"));
+            pairs.set(copies[i],sources);
+            vectors.push(...rows);
+            remaining-=cost;
           }
         }catch{commands.clear();pairs.clear()} // Preserve SVG ink and Unicode on unavailable fonts.
       }
       const runs=splitInk(svg,!!sheet.style.filter,commands);
-      for(const [node,label] of pairs)if(!node.parentNode)converted.add(label);
+      for(const [node,group] of pairs)if(!node.parentNode)group.forEach(label=>converted.add(label));
       if(runs.length){
         const expanded=v.classList.contains("expanded-drawing");
         const sx=(expanded?layout.fullW:w*layout.width/(frame.width*ratio))/box.width;

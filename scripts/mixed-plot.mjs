@@ -10,6 +10,8 @@ const document=updateDrawingFromStage(defineBlock(doc,def),"sample",()=>[
   line(p(0,350),p(1000,350),"#dc2626"),
   {type:"mtext",points:[p(280,275)],text:"مخطط",color:"#101a29",textStyle:{height:54,angle:0,align:"left"}},
   {type:"mtext",points:[p(190,190)],text:"مَدْخَل CAD-42",color:"#101a29",textStyle:{height:36,angle:12,align:"left"}},
+  {type:"mtext",points:[p(175,525)],text:"مدخل A-12\n\nLevel 02",color:"#101a29",textStyle:{height:24,angle:8,align:"center",paragraph:{width:300,spacing:1.5}}},
+  {type:"mtext",points:[p(790,560)],text:"خارج النافذة",color:"#101a29",textStyle:{height:24,angle:0,align:"left",paragraph:{width:240,spacing:1.5}}},
   line(p(200,400),p(860,400),"#9333ea"),
   blockInstance("frame",p(550,200),1,0),
   line(p(100,450),p(970,450),"#f97316")

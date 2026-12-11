@@ -40,11 +40,13 @@ export type VectorLabel={text:string;transform:string;parts:{unicode:string;widt
 export function shapeLabel(node:SVGTextElement,font:Face,runs:string[],mono:boolean):VectorLabel|null{
   const text=node.textContent??"",fill=node.getAttribute("fill")??"";
   const size=Number(node.getAttribute("font-size")),y=Number(node.getAttribute("y"));
-  if(!/[ء-ي]/u.test(text) || !/^[ء-يً-ٰٟ A-Za-z0-9٠-٩-]+$/u.test(text) ||
+  const paragraph=node.hasAttribute("data-paragraph");
+  if((!paragraph && !/[ء-ي]/u.test(text)) || !/^[ء-يً-ٰٟ A-Za-z0-9٠-٩-]+$/u.test(text) ||
      text.length>96 || node.getNumberOfChars()!==text.length || !/^#[a-f\d]{6}$/i.test(fill) ||
-     !(size>0) || !Number.isFinite(y) || !node.hasAttribute("data-single-text"))return null;
+     !(size>0) || !Number.isFinite(y) || !(paragraph || node.hasAttribute("data-single-text")))return null;
   const box=node.getBBox(),unit=1000/size;
-  const m=node.transform.baseVal.numberOfItems===1?node.transform.baseVal.getItem(0).matrix:null;
+  const transformList=(paragraph?(node.parentElement as unknown as SVGGElement):node).transform.baseVal;
+  const m=transformList.numberOfItems===1?transformList.getItem(0).matrix:null;
   if(!m || !box.width)return null;
   const [r,g,b]=[1,3,5].map(i=>parseInt(fill.slice(i,i+2),16)/255);
   const color=mono?decimal(.2126*r+.7152*g+.0722*b)+" g":numbers(r,g,b)+" rg";

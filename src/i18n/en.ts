@@ -123,6 +123,8 @@ export const EN: Record<string, string> = {
   "حدّد بلوكاً ظاهراً أو أكثر أولاً": "Select one or more visible blocks first",
   "تعذر التفكيك ضمن حدود الرسم والحفظ، لم يتغير المخطط": "Cannot explode within drawing and save limits. Drawing unchanged.",
   "تم تفكيك {0} من البلوكات": "Blocks exploded: {0}",
+  "توقف تصدير DXF. عناصر غير مدعومة ({0})، الأنواع {1}": "DXF export stopped. Unsupported entities ({0}) of types {1}",
+  "تعذر تصدير البلوكات. تحقق من المراجع والهندسة وحدود حجم DXF.": "Block export failed. Check references, geometry and DXF limits.",
   "تعريف بلوك": "Define Block",
   "إدراج بلوك": "Insert Block",
   "تحديد ثم نقطة أساس": "Selection, then base point",

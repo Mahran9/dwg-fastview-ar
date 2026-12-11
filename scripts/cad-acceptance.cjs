@@ -1329,6 +1329,10 @@ async function run() {
   await click(nameSelector(angleFile.document.id),"open DXF test drawing");
   await until(async()=>await shapeCount("line")===3,"three lines for DXF");
   await pause(350);
+  await tab("Export");
+  await click(button("Export Drawing Entities",ribbon),"reject mixed annotation export");
+  await until(()=>evaluate("document.body.innerText.includes('dimAngular')"),"identify unsupported annotation");
+  await tab("View");
   // Remove annotations from this test drawing. Engineering DXF accepts geometry only.
   for(const [x,y] of [[380,295],[780,270]]){
     await clickPoint(await svgPoint(x,y));
@@ -1336,14 +1340,26 @@ async function run() {
     await saved();
   }
   assert.deepEqual(await labels(),[]);
+  await openCommands("INSERT");
+  await key("Enter",13);
+  await until(()=>evaluate("Boolean(document.querySelector('[data-block-controls] select'))"),"choose nested reference");
+  await evaluate("(()=>{const s=document.querySelector('[data-block-controls] select');s.value='إطار';s.dispatchEvent(new Event('change',{bubbles:true}))})()");
+  await blockField("scale","1.5");
+  await blockField("angle","-90");
+  await pause(350);
+  await clickPoint(await svgPoint(600,550));
+  await until(()=>evaluate("Boolean("+nestedShape+")"),"native nested instance before DXF export");
+  await saved();
   await evaluate("window.explodedDXF='';const createDXF=URL.createObjectURL.bind(URL);URL.createObjectURL=b=>{if(b.type==='application/dxf')b.text().then(t=>window.explodedDXF=t);return createDXF(b)}");
   await tab("Export");
   await click(button("Export Drawing Entities",ribbon),"export exploded geometry");
   const explodedDXF=await until(()=>evaluate("window.explodedDXF"),"exploded DXF");
-  assert.equal(explodedDXF.split("\n0\nLINE\n").length-1,3);
+  assert.equal(("\n"+explodedDXF.split("\n2\nENTITIES\n").at(-1)).split("\n0\nLINE\n").length-1,3);
+  assert.equal(explodedDXF.split("\n0\nINSERT\n").length-1,2);
+  assert(explodedDXF.includes("عارضة") && explodedDXF.includes("إطار"));
   await back();
   await upload("exploded.dxf",explodedDXF,"application/dxf");
-  await until(()=>evaluate("document.querySelector('[data-dxf-import-report] summary')?.textContent.includes('4 entities')"),"DXF reader counts three lines and one arc");
+  await until(()=>evaluate("document.querySelector('[data-dxf-import-report] summary')?.textContent.includes('5 entities')"),"DXF reader counts three lines, one arc and one nested insert");
   console.log("PASS exploded DXF round trip");
   await reloadHome();
   await until(() => evaluate("Boolean(" + home + ")"), "reload for native print");

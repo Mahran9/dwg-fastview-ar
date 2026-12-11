@@ -1,0 +1,61 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {buildSync} from "esbuild";
+import DxfParser from "dxf-parser";
+import {blockDxf} from "../src/cad/blockDxf.ts";
+import {blockGeometry,blockInstance,makeBlock} from "../src/cad/blocks.ts";
+import {stageToEngineering} from "../src/cad/engineeringCoordinates.ts";
+const bundle=buildSync({stdin:{contents:`
+  export {readDxfText} from "./src/utils/cad/dxfReader.ts";
+  export {buildDisplayList} from "./src/utils/cad/displayList.ts";
+  export {decodeDxfBuffer} from "./src/claude_merged/utils/dxfDecode.ts";
+`,resolveDir:process.cwd()},platform:"node",bundle:true,format:"esm",write:false});
+const {readDxfText,buildDisplayList,decodeDxfBuffer}=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const p=(x,y)=>({x:x/1000,y:y/700});
+const line={type:"line",points:[p(80,20),p(145,64)],color:"#123456"};
+const child=makeBlock("عارضة",[line],p(62,12));
+const parent=makeBlock("إطار",[blockInstance(child.name,p(200,100),.75,38)],p(123,55));
+const defs=[child,parent],library=new Map(defs.map(d=>[d.name,d]));
+const layers=[{id:"0",name:"0"},{id:"a",name:"الأبواب",visible:false}];
+const ref={...blockInstance(parent.name,p(510,240),1.5,-24),layerId:"a"};
+const mirror={...blockInstance(parent.name,p(410,400),2,0),layerId:"a"};
+mirror.points[1]=p(408,400);
+const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,JSON.stringify({a,b}));
+for(const [unit,code] of [["mm",4],["cm",5],["m",6]]) test("nested Arabic DXF round trip in "+unit,()=>{
+  const refs=[ref,mirror];
+  const text=blockDxf(refs,defs,layers,unit);
+  const decoded=decodeDxfBuffer(new TextEncoder().encode(text));
+  const {parsed}=readDxfText(decoded.text);
+  assert.equal(parsed.header.$INSUNITS,code);
+  assert.equal(parsed.blocks["إطار"].entities[0].name,"عارضة");
+  assert.equal(parsed.entities[1].yScale<0,true);
+  const external=new DxfParser().parseSync(text);
+  assert.equal(external.blocks["إطار"].entities[0].name,"عارضة");
+  assert.equal(external.entities.length,2);
+  assert.equal(external.tables.layer.layers["الأبواب"].visible,false);
+  const list=buildDisplayList(parsed);
+  assert.equal(list.prims.length,2);
+  assert.equal(buildDisplayList(parsed,new Set(["الأبواب"])).prims.length,0);
+  refs.forEach((r,i)=>{
+    assert.equal(list.prims[i].layer,"الأبواب");
+    const expected=blockGeometry(library,r)[0].points.map(pt=>stageToEngineering(pt,unit));
+    expected.forEach(({x,y},j)=>{near(list.prims[i].pts[j*2],x);near(list.prims[i].pts[j*2+1],y);});
+  });
+});
+test("circle, arc, closed rectangle and free geometry remain separate records",()=>{
+  const shapes=makeBlock("باب",[{...line,type:"circle"},{...line,type:"arc",points:[p(0,0),p(10,0),p(0,-10)]},{...line,type:"rect"}],p(0,0));
+  const {parsed}=readDxfText(blockDxf([line,blockInstance(shapes.name,p(500,350),1,0)],[shapes],layers,"cm"));
+  const entities=parsed.blocks[shapes.name].entities;
+  assert.deepEqual(entities.map(e=>e.type),["CIRCLE","ARC","LWPOLYLINE"]);
+  near(entities[1].radius,1);
+  near(entities[1].endAngle,Math.PI/2);
+  assert.equal(entities[2].shape,true);
+  assert.equal(buildDisplayList(parsed).prims.length,4);
+});
+test("reject unsupported records, broken links and excessive expansion before download",()=>{
+  assert.throws(()=>blockDxf([ref],[parent],layers,"cm"));
+  assert.throws(()=>blockDxf([ref,{...line,type:"mtext"}],defs,layers,"cm"));
+  assert.throws(()=>blockDxf(Array(50001).fill(ref),defs,layers,"cm"));
+  const round=makeBlock("ring",[{...line,type:"circle"}],p(0,0));
+  assert.throws(()=>blockDxf(Array(9000).fill(blockInstance("ring",p(200,200),1,0)),[round],layers,"mm"));
+});

@@ -2509,12 +2509,23 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setToolMode("select");
   };
 
-  const exportCadEntitiesDxf = () => {
-    if (isTemporaryDrawing && drawnElements.some(({ type }) => !["line", "rect", "circle", "polyline", "arc", "ellipse"].includes(type))) {
-      onNote?.(tr("يتضمن المخطط عناصر لا يدعمها تصدير DXF الهندسي."));
+  const exportCadEntitiesDxf = async () => {
+    const unsupported=drawnElements.filter(({type})=>!["line","rect","circle","polyline","arc","ellipse","insert"].includes(type));
+    if (isTemporaryDrawing && unsupported.length) {
+      onNote?.(tr("توقف تصدير DXF. عناصر غير مدعومة ({0})، الأنواع {1}",[unsupported.length,[...new Set(unsupported.map(e=>e.type))].join(", ")]));
       return;
     }
     const layers = drawingLayers && drawingLayers.layers.length > 1 ? drawingLayers.layers : undefined;
+    if(isTemporaryDrawing && (definitions?.length || drawnElements.some(e=>e.type==="insert"))){
+      if(!engineeringUnit || !drawingLayers){onNote?.(tr("اختر وحدة الرسم أولاً"));return;}
+      try {
+        const {blockDxf}=await import("../cad/blockDxf");
+        downloadDrawingDxf(blockDxf(drawnElements,definitions??[],drawingLayers.layers,engineeringUnit));
+      } catch {
+        onNote?.(tr("تعذر تصدير البلوكات. تحقق من المراجع والهندسة وحدود حجم DXF."));
+      }
+      return;
+    }
     const layerNames = new Map(layers?.map(({ id, name }) => [id, name]));
     const entities = drawnElements.map((el) => {
       if (!isTemporaryDrawing) return toCadEntity(el);
@@ -2530,6 +2541,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
     const dxfText = buildDxfFromEntities(entities, engineeringUnit ? drawingUnitCode() : undefined, layers);
+    downloadDrawingDxf(dxfText);
+  };
+  const downloadDrawingDxf=(dxfText:string)=>{
     const blob = new Blob([dxfText], { type: "application/dxf" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");

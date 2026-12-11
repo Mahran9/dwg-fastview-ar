@@ -1,5 +1,6 @@
 import type { DrawingPoint, DrawnElement } from "./drawingDocument";
 import {dimensionGeometry,type Endpoint} from "./linkedDimension.ts";
+import {hatchGeometry} from "./solidHatch.ts";
 import {angularGeometry} from "./angularDimension.ts";
 import {radialGeometry} from "./radialDimension.ts";
 import { ellipseAxes, ellipsePrincipalAxes } from "./ellipseGeometry.ts";
@@ -7,6 +8,7 @@ import { ellipseAxes, ellipsePrincipalAxes } from "./ellipseGeometry.ts";
 type SnapKind = "end" | "mid" | "center" | "intersection" | "quadrant";
 type Snap = { p: DrawingPoint; kind: SnapKind; endpoint?:Endpoint };
 type Shape = {
+  fill?:(p:DrawingPoint)=>boolean;
   annotation?: boolean;
   index: number;
   vertices: DrawingPoint[];
@@ -41,6 +43,13 @@ export function buildDraftPicking(elements: readonly DrawnElement[], hidden: Rea
   const shapes: Shape[] = [];
   elements.forEach((element, index) => {
     if (hidden.has(element.layerId ?? "0")) return;
+    if(element.hatch){
+      const {vertices,inside}=hatchGeometry(element.points,element.hatch,"mm");
+      const xs=vertices.map(p=>p.x),ys=vertices.map(p=>p.y);
+      shapes.push({index,vertices,fill:inside,segments:[],annotation:true,
+        bounds:{minX:Math.min(...xs),maxX:Math.max(...xs),minY:Math.min(...ys),maxY:Math.max(...ys)}});
+      return;
+    }
     if(element.type==="insert"){
       const parts=buildDraftPicking(blocks?.get(index)??[],hidden,width,height,physical);
       const bounds={minX:Infinity,minY:Infinity,maxX:-Infinity,maxY:-Infinity};
@@ -223,12 +232,17 @@ export function snapDraft({ snaps, shapes }: ReturnType<typeof buildDraftPicking
 }
 
 export function pickDraft({ shapes }: ReturnType<typeof buildDraftPicking>, at: DrawingPoint, tolerance: number,roundOnly=false, accept?:(index:number)=>boolean): number {
+  let fillIndex=-1;
   for (let i = shapes.length - 1; i >= 0; i--) {
     const { index, segments, circle, arc, ellipse, vertices, bounds } = shapes[i];
     if (accept && !accept(index)) continue;
     if (roundOnly && (shapes[i].annotation || !circle && !arc)) continue;
 
     if (at.x < bounds.minX - tolerance || at.x > bounds.maxX + tolerance || at.y < bounds.minY - tolerance || at.y > bounds.maxY + tolerance) continue;
+    if(shapes[i].fill){
+      if(fillIndex<0 && shapes[i].fill!(at)) fillIndex=index;
+      continue;
+    }
     if (circle) {
       if (Math.abs(Math.hypot(at.x - circle.center.x, at.y - circle.center.y) - circle.radius) <= tolerance) return index;
       continue;
@@ -249,7 +263,7 @@ export function pickDraft({ shapes }: ReturnType<typeof buildDraftPicking>, at: 
     if (segments.some((segment) => distanceSquared(segment, at) <= tolerance ** 2)) return index;
     if (!segments.length && vertices.some(({ x, y }) => (at.x - x) ** 2 + (at.y - y) ** 2 <= tolerance ** 2)) return index;
   }
-  return -1;
+  return fillIndex;
 }
 
 export function windowDraft({ shapes }: ReturnType<typeof buildDraftPicking>, a: DrawingPoint, b: DrawingPoint): number[] {

@@ -5,6 +5,7 @@ import { editLineAtBoundary, offsetGeometry, type ConnectionEdit, type Precision
 import { breakLine, connectCorner, joinPaths } from "./lineConnections.ts";
 import { moveGrip } from "./gripEditing.ts";
 import {expandBlock,validBlocks,type BlockDefinition} from "./blocks.ts";
+import {validHatch,type HatchSpec} from "./solidHatch.ts";
 import {validAngular,type AngularSpec} from "./angularDimension.ts";
 import {validRadial,type RadialSpec} from "./radialDimension.ts";
 import { resolveDimensions, validDimension, type DimensionSpec } from "./linkedDimension.ts";
@@ -14,8 +15,9 @@ export type DrawingPoint = Readonly<{ x: number; y: number }>;
 export type DrawnElement = Readonly<{
   id?: string;
   layerId?: string;
+  hatch?:HatchSpec;
   block?:string;
-  type: "insert" | "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimAngular" | "dimDiameter" | "dimArc" | "mtext" | "leader";
+  type: "hatch" | "insert" | "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimAngular" | "dimDiameter" | "dimArc" | "mtext" | "leader";
   points: DrawingPoint[];
   color: string;
   text?: string;
@@ -111,6 +113,7 @@ export function validTextStyle(style: unknown, type: unknown, text: unknown): st
 }
 
 function validEntity(entity: DrawingEntity): boolean {
+  if(entity.type==="hatch" ? !validHatch(entity.hatch,entity.points) : entity.hatch!==undefined) return false;
   if ((entity.angular!==undefined || entity.type==="dimAngular") && !validAngular(entity.angular,entity.type,entity.points)) return false;
   if (entity.radial!==undefined && !validRadial(entity.radial,entity.type,entity.points)) return false;
   if (entity.dimension!==undefined && !validDimension(entity.dimension,entity.type,entity.points.length)) return false;

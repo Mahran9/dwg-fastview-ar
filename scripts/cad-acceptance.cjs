@@ -924,7 +924,7 @@ async function run() {
     await click(button("Command line", ribbon), "open command palette");
     await until(() => evaluate("document.activeElement.matches('input[aria-label=\"Command line\"]')"), "command input focused");
     const aliases = await evaluate("[...document.querySelectorAll('[data-cad-command] kbd')].map(k=>k.textContent)");
-    assert.equal(new Set(aliases).size,29);
+    assert.equal(new Set(aliases).size,30);
     await cdp("Input.insertText",{text});
   };
   await openCommands("tR");
@@ -950,7 +950,7 @@ async function run() {
   assert.equal(await evaluate("document.activeElement.value.includes('TR')"),true);
   assert.equal(await evaluate(button("Trim Line",ribbon)+".getAttribute('aria-pressed')"),"false");
   assert.deepEqual(await readGrip(),gripResult);
-  console.log("PASS 29 distinct aliases, English and Arabic commands, cancellation, suggestions and field isolation");
+  console.log("PASS 30 distinct aliases, English and Arabic commands, cancellation, suggestions and field isolation");
 
   await back();
   await evaluate("window.arabicCanvasCalls=[];window.originalCadFillText=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){if(text.includes('CAD-42')) window.arabicCanvasCalls.push({text,direction:this.direction,anchor:this.textAlign});return window.originalCadFillText.call(this,text,...args)};");
@@ -1040,10 +1040,12 @@ async function run() {
     fs.writeFileSync(path.join(scratch,"direct-"+output),Buffer.from(await evaluate("window.directFile"),"base64"));
     const result=await searchPrinted("direct");
     console.log("Direct PDF",output,JSON.stringify(result));
-    if (!output.includes("dimensions")) assert(result.arabic && result.marked && result.latin);
+    if (!output.includes("hatch") && !output.includes("dimensions")) assert(result.arabic && result.marked && result.latin);
     const copied=result.text.join("");
     assert.equal(result.selection.replace(/[\r\n]/g,""),copied);
-    if (output.includes("angular")) {
+    if (output.includes("hatch")) {
+      assert.equal(copied,"");
+    } else if (output.includes("angular")) {
       assert(copied.includes("45.00°") && copied.includes("90.00°"));
     } else if (output.includes("radial")) {
       assert(copied.includes("R5.00 cm") && copied.includes("Ø12.0 cm"));
@@ -1362,6 +1364,47 @@ async function run() {
   await until(()=>evaluate("document.querySelector('[data-dxf-import-report] summary')?.textContent.includes('5 entities')"),"DXF reader counts three lines, one arc and one nested insert");
   console.log("PASS exploded DXF round trip");
   await reloadHome();
+  await until(()=>evaluate("Boolean("+home+")"),"hatch home");
+  await click(button("Rectangle",home),"new fill drawing");
+  await until(()=>evaluate("Boolean("+shapeForm("Rectangle")+")"),"rectangle form");
+  await setUnits("cm");
+  await enterShape("Rectangle",["-24,-15","24,15"]);
+  await click(button("Circle",ribbon),"opening");
+  await enterShape("Circle",["0,0","8"]);
+  await saved();
+  await openCommands("H");
+  await key("Enter",13);
+  await until(()=>evaluate("Boolean(document.querySelector('[data-hatch-controls]'))"),"hatch tool");
+  await pause(350);
+  await clickPoint(await svgPoint(260,350));
+  await clickPoint(await svgPoint(580,350));
+  await until(()=>evaluate("Boolean(document.querySelector('[data-hatch-area]'))"),"net area");
+  const hatchArea=await evaluate("document.querySelector('[data-hatch-area]').textContent");
+  assert(Math.abs(parseFloat(hatchArea)-(1440-64*Math.PI))<.00001,hatchArea);
+  await evaluate("for(const [type,v] of [['color','#2563eb'],['range','35']]){const el=document.querySelector('[data-hatch-controls] input[type='+type+']');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,v);el.dispatchEvent(new Event('input',{bubbles:true}))}");
+  await click(query("[data-apply-hatch]"),"apply solid hatch");
+  const hatchNode="document.querySelector('[data-draft-geometry] [data-hatch]')";
+  await until(()=>evaluate("Boolean("+hatchNode+")"),"committed hatch");
+  await saved();
+  await click(button("Undo Drawing Edit",ribbon),"undo fill");
+  await until(()=>evaluate("!"+hatchNode),"removed fill");
+  await click(button("Redo Drawing Edit",ribbon),"redo fill");
+  await saved();
+  await evaluate("window.fillFile='';const originalFill=URL.createObjectURL.bind(URL);URL.createObjectURL=b=>{if(b.type==='application/json')b.text().then(t=>window.fillFile=t);return originalFill(b)}");
+  await click(button("Save Drawing File"),"save hatch");
+  const hatchFile=JSON.parse(await until(()=>evaluate("window.fillFile"),"fill archive"));
+  assert.equal(hatchFile.version,12);
+  await reloadHome();
+  await click(nameSelector(hatchFile.document.id),"reopen fill");
+  await until(()=>evaluate("Boolean("+hatchNode+")"),"restored hatch");
+  assert.equal(await evaluate(hatchNode+".getAttribute('fill')"),"#2563eb");
+  assert.equal(await evaluate(hatchNode+".getAttribute('fill-opacity')"),"0.65");
+  await tab("Export");
+  await click(button("Export Drawing Entities",ribbon),"warn about hatch DXF");
+  await until(()=>evaluate("document.body.innerText.includes('hatch')"),"hatch DXF warning");
+  await printPdf("cad-solid-hatch.pdf",[]);
+  console.log("PASS SOLID fill, circular hole, area, appearance, undo/redo, reload, DXF warning and print");
+  await cdp("Page.navigate",{url});
   await until(() => evaluate("Boolean(" + home + ")"), "reload for native print");
   await click(button("New Drawing", home), "create native drawing for PDF");
   await until(() => evaluate("Boolean(" + stage + ")"), "native drawing canvas ready");

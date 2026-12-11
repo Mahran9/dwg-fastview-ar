@@ -84,6 +84,7 @@ import { renderSheetForExport, canvasToBlob, downloadBlob, printSheet, shareBlob
 import { cadTextDirection } from "../utils/cad/cadTextDirection";
 import { DrawingTextEditor } from "./SingleTextEditor";
 import { DrawingDimension } from "./DrawingDimension";
+import {makeHatch,hatchGeometry} from "../cad/solidHatch";
 import {blockInstance,blockGeometry,makeBlock,validBlocks,type BlockDefinition} from "../cad/blocks";
 import {BlockGraphics} from "./BlockGraphics";
 import {placeAngular} from "../cad/angularDimension";
@@ -238,13 +239,14 @@ interface BlueprintViewerProps {
   onSaveNativeFile?: () => void;
 }
 
-type ToolMode = "block" | "insert" | "singleText" | "select" | "windowSelect" | BoundaryOperation | ConnectionOperation | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular" | "dimArc" | "mtext" | "leader" | "info" | "move" | "copy" | "offset" | SmartMode;
+type ToolMode = "hatch" | "block" | "insert" | "singleText" | "select" | "windowSelect" | BoundaryOperation | ConnectionOperation | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular" | "dimArc" | "mtext" | "leader" | "info" | "move" | "copy" | "offset" | SmartMode;
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point", "dimLinear", "dimAligned", "dimRadius", "dimDiameter", "dimAngular", "dimArc", "mtext", "leader"];
-const DRAFT_POINT_MODES: readonly ToolMode[] = ["block","insert","dimLinear","dimAligned","singleText", "mtext", "drawLine", "drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline", "mirror"];
+const DRAFT_POINT_MODES: readonly ToolMode[] = ["hatch","block","insert","dimLinear","dimAligned","singleText", "mtext", "drawLine", "drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline", "mirror"];
 const connectionLabel = { fillet: "تدوير الزاوية", chamfer: "شطف الزاوية", break: "تقسيم خط", join: "ضم الخطوط" } as const;
 const cadCommands = [
+  ["hatch","H","تعبئة مصمتة","حدود مغلقة وجزر","hatch"],
   ["explode","X","تفكيك البلوكات","نسخ بلوكات محددة"],
   ["block","B","تعريف بلوك","تحديد ثم نقطة أساس","block"],
   ["insert","I","إدراج بلوك","موضع ودوران ومقياس","insert"],
@@ -447,6 +449,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [blockChoice,setBlockChoice]=useState("");
   const [blockScale,setBlockScale]=useState("1");
   const [blockRotation,setBlockRotation]=useState("0");
+  const hatchTool=isTemporaryDrawing && toolMode==="hatch";
+  const [hatchIds,setHatchIds]=useState<ReadonlySet<string>>(new Set());
+  const [hatchColor,setHatchColor]=useState("#0891b2");
+  const [transparency,setTransparency]=useState(55);
   const blockTool=isTemporaryDrawing && (toolMode==="block" || toolMode==="insert");
   const definitions=drawingLayers?.blocks;
   const chosenBlock=definitions?.find(d=>d.name===blockChoice)??definitions?.[0];
@@ -849,6 +855,18 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const angleReady=angleSources.length===2 || angleSources[0]?.type==="arc";
   const radialSource=useMemo(()=>radialTool && activePoints[0]?.curveId
     ? visibleDrawnElements.find(el=>el.id===activePoints[0].curveId) : undefined,[radialTool,visibleDrawnElements,activePoints]);
+  const hatchPreview=useMemo(()=>{
+    if(!hatchTool || !engineeringUnit) return null;
+    const boundaries=visibleDrawnElements.filter(el=>el.id && hatchIds.has(el.id));
+    if(boundaries.length!==hatchIds.size) return null;
+    return makeHatch(boundaries,hatchColor,100-transparency);
+  },[hatchTool,engineeringUnit,hatchIds,hatchColor,transparency,visibleDrawnElements]);
+  const hatchInfo=hatchPreview?.hatch && engineeringUnit ? hatchGeometry(hatchPreview.points,hatchPreview.hatch,engineeringUnit):null;
+  const applyHatch=()=>{
+    if(!hatchPreview) return;
+    setDrawnElements(prev=>[...prev,hatchPreview]);
+    setSelectedDrawnIndex(null);pickTool("select");
+  };
   const blockLibrary=useMemo(()=>new Map(definitions?.map(d=>[d.name,d])),[definitions]);
   const blockParts=useMemo(()=>{
     const parts=new Map<number,DrawnElement[]>();
@@ -1608,7 +1626,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
 
   const resolvePoint = (sp: DrawingPoint, draftPoint?: DrawingPoint): { p: DimensionPoint; kind: string | null } => {
-    if ((angularTool || radialTool) && draftPoint) return {p:draftPoint,kind:null};
+    if ((hatchTool || angularTool || radialTool) && draftPoint) return {p:draftPoint,kind:null};
     if (draftPicking && draftPoint && snapOn) {
       const hit = snapDraft(draftPicking, draftPoint, 12 / (engineeringUnit ? viewRef.current.zoom : 1), snapModes);
       if (hit) return { p: { x: hit.p.x / draftWidth * STAGE_W, y: hit.p.y / draftHeight * STAGE_H, endpoint:hit.endpoint }, kind: hit.kind };
@@ -1802,6 +1820,19 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     // 0..1 of the stage
     const normX = engineeringUnit ? p.x / STAGE_W : Math.max(0, Math.min(1, p.x / STAGE_W));
     const normY = engineeringUnit ? p.y / STAGE_H : Math.max(0, Math.min(1, p.y / STAGE_H));
+    if(hatchTool){
+      if(!engineeringUnit){setNote(tr("اختر وحدة الرسم أولاً"));return;}
+      const index=draftPicking?pickDraft(draftPicking,p,8/viewRef.current.zoom,false,
+        i=>["circle","rect","polyline"].includes(drawnElements[i].type)):-1;
+      const id=drawnElements[index]?.id;
+      if(!id){setNote(tr("انقر محيط دائرة أو مستطيل أو مسار مغلق"));return;}
+      setHatchIds(prev=>{
+        const next=new Set(prev);
+        if(next.has(id)) next.delete(id);else next.add(id);
+        return next;
+      });
+      return;
+    }
     if(blockTool){
       if(!engineeringUnit){setNote(tr("اختر وحدة الرسم أولاً"));return;}
       const base={x:normX,y:normY};
@@ -2580,6 +2611,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (isConnectionTool(mode)) setSelectedDrawnIndex(null);
     setBoundaryId(undefined);
     setBoundaryError(false);
+    if(mode==="hatch"){
+      const single=selectedDrawnIndex===null?undefined:drawnElements[selectedDrawnIndex]?.id;
+      setHatchIds(new Set(windowIds.size?windowIds:single?[single]:[]));
+      setSelectedDrawnIndex(null);
+    }
     if(mode!=="block") setWindowIds(new Set());
     if (mode === "windowSelect") setSelectedDrawnIndex(null);
     setToolMode(mode); setActivePoints([]); setActiveBulges([]); setDraft(null); setSelectedPinId(null); setSmart(null); setSmartMsg(""); setPicked(null);
@@ -2694,6 +2730,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       else { setSelectedDrawnIndex(null); pickTool("select"); }
     }
     else if (e.key === "Enter" && !draft) {
+      if(hatchTool){stop();applyHatch();return;}
       if (dimensionTool) { stop(); return; }
       if (toolMode === "drawPolyline" && activePoints.length >= 2) {
         stop();
@@ -2913,6 +2950,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const draftGeometry = useMemo(() => drawnElements.map((el, i) => {
     if (hiddenDraftLayers.has(el.layerId ?? "0")) return null;
     const isSelected = i === selectedDrawnIndex || (el.id && windowIds.has(el.id));
+    if(el.hatch) return <path key={i} data-hatch="solid" d={hatchGeometry(el.points,el.hatch,"mm").path}
+      fillRule="evenodd" fill={el.color} fillOpacity={el.hatch.opacity/100}
+      stroke={isSelected?"#f59e0b":"none"} strokeWidth={2}/>;
     if(el.type==="insert") return <g key={i} data-block={el.block}><BlockGraphics members={blockParts.get(i)??[]} width={draftWidth} height={draftHeight} highlight={isSelected?"#f59e0b":undefined}/></g>;
     const sw = isSelected ? 4 : 2;
     const color = isSelected ? "#f59e0b" : el.color;
@@ -3119,6 +3159,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     }
     return null;
   }), [blockParts,drawnElements, hiddenDraftLayers, selectedDrawnIndex, windowIds, draftWidth, draftHeight, engineeringUnit, zoom]);
+  const paintOrder=useMemo(()=>drawnElements.some(el=>el.hatch)
+    ? [...draftGeometry.filter((_,i)=>drawnElements[i].hatch),...draftGeometry.filter((_,i)=>!drawnElements[i].hatch)]
+    : draftGeometry,[draftGeometry,drawnElements]);
   const svgContent = "";
 
   return (
@@ -3230,6 +3273,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             rbGroup(tr("رسم"), <>
               {isTemporaryDrawing && <button onClick={() => pickTool("mtext")} className={rbBtn(toolMode==="mtext")} aria-pressed={toolMode==="mtext"} title="MTEXT · MT"><ListTodo className="w-4 h-4"/>{tr("نص متعدد الأسطر")}</button>}
               {isTemporaryDrawing && <>
+                <button onClick={()=>pickTool("hatch")} className={rbBtn(hatchTool)} aria-pressed={hatchTool} title="HATCH · H"><Square className="w-4 h-4 fill-current"/>{tr("تعبئة مصمتة")}</button>
                 <button onClick={()=>pickTool("block")} className={rbBtn(toolMode==="block")} title="BLOCK · B"><Copy className="w-4 h-4"/>{tr("تعريف بلوك")}</button>
                 <button onClick={explodeSelection} className={rbBtn(false)} title="EXPLODE · X"><Expand className="w-4 h-4"/>{tr("تفكيك البلوكات")}</button>
                 <button onClick={()=>pickTool("insert")} className={rbBtn(toolMode==="insert")} title="INSERT · I"><Square className="w-4 h-4"/>{tr("إدراج بلوك")}</button>
@@ -3386,6 +3430,15 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       )}
 
       {(toolMode === "singleText" || (isTemporaryDrawing && toolMode==="mtext")) && <div role="status" className="bg-slate-800 px-4 py-2 text-xs text-teal-100">{tr("اضغط مكان وضع النص على اللوحة")}</div>}
+      {hatchTool && <div data-hatch-controls className="flex flex-wrap items-center gap-3 bg-slate-800 px-4 py-2 text-xs text-slate-100">
+        <b className="text-teal-300">HATCH · SOLID</b>
+        <label className="flex items-center gap-2">{tr("لون التعبئة")}<input type="color" className="h-7 w-9 cursor-pointer" value={hatchColor} onChange={e=>setHatchColor(e.target.value)}/></label>
+        <label className="flex items-center gap-2">{tr("شفافية التعبئة")}<input type="range" min={0} max={99} value={transparency} className="w-24 accent-teal-400" onChange={e=>setTransparency(Number(e.target.value))}/>{transparency}%</label>
+        <span role="status">{!engineeringUnit?tr("اختر وحدة الرسم أولاً"):!hatchIds.size?tr("انقر محيط دائرة أو مستطيل أو مسار مغلق"):!hatchInfo?tr("تحقق من الإغلاق والتقاطعات وحدود الحجم"):tr("المساحة الصافية")} {hatchInfo && <b data-hatch-area dir="ltr">{Number(hatchInfo.area.toPrecision(9))} {engineeringUnit}²</b>}</span>
+        <button className="rounded bg-teal-700 px-3 py-1.5 disabled:opacity-40" data-apply-hatch disabled={!hatchPreview} onClick={applyHatch}>{tr("تطبيق التعبئة")}</button>
+        <button onClick={()=>setHatchIds(new Set())}>{tr("مسح التحديد")}</button>
+        <button onClick={()=>pickTool("select")}>{tr("إلغاء")}</button>
+      </div>}
       {blockTool && <div data-block-controls className="flex flex-wrap items-center gap-3 bg-slate-800 px-4 py-2 text-xs text-slate-100 [&_input]:rounded [&_input]:bg-slate-700 [&_input]:p-1">
         <b className="text-teal-300">{toolMode==="block"?"BLOCK":"INSERT"}</b>
         {!engineeringUnit ? tr("اختر وحدة الرسم أولاً") : toolMode==="block"?<>
@@ -3596,9 +3649,16 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         </svg>}
         {drawnElements.length > 0 && (
           <svg ref={draftSvgRef} data-draft-geometry className="absolute inset-0 pointer-events-none" style={{ width: "100%", height: "100%", ...engineeringOverlayStyle }}>
-            {draftGeometry}
+            {paintOrder}
           </svg>
         )}
+        {hatchTool && engineeringUnit && <svg data-hatch-preview className="absolute inset-0 pointer-events-none" style={{width:"100%",height:"100%",...engineeringOverlayStyle}}>
+          {hatchInfo && <path d={hatchInfo.path} fillRule="evenodd" fill={hatchColor} fillOpacity={1-transparency/100}/>}
+          {visibleDrawnElements.filter(el=>el.id && hatchIds.has(el.id)).map(el=>{
+            const ring=makeHatch([el],hatchColor,100);
+            return ring?.hatch?<path key={el.id} d={hatchGeometry(ring.points,ring.hatch,"mm").path} fill="none" stroke="#f59e0b" strokeDasharray="5 3" strokeWidth={2/zoom}/>:null;
+          })}
+        </svg>}
         {insertPreview && chosenBlock && <svg data-block-preview className="absolute inset-0 pointer-events-none" style={{width:"100%",height:"100%",...engineeringOverlayStyle}}>
           <BlockGraphics members={blockGeometry(blockLibrary,insertPreview)} width={draftWidth} height={draftHeight} highlight="#0284c7"/>
         </svg>}
@@ -4280,7 +4340,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 </div>
               );
             }
-            if (isTemporaryDrawing && (toolMode==="mtext" || dimensionTool || blockTool)) return null;
+            if (isTemporaryDrawing && (toolMode==="mtext" || dimensionTool || blockTool || hatchTool)) return null;
             const n = activePoints.length;
             return (
               <div className={`${card} flex flex-col items-stretch gap-2 sm:flex-row sm:items-center`} style={{ background: "var(--surface)" }}>

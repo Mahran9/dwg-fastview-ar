@@ -82,7 +82,8 @@ import { buildSnapIndex, snapAt } from "../utils/snap";
 import { MARKUP_COLOURS, markupPath, markupAt, thinStroke } from "../utils/markups";
 import { renderSheetForExport, canvasToBlob, downloadBlob, printSheet, shareBlob } from "../utils/viewerExport";
 import { cadTextDirection } from "../utils/cad/cadTextDirection";
-import { SingleTextEditor } from "./SingleTextEditor";
+import { DrawingTextEditor } from "./SingleTextEditor";
+import { paragraphRows, paragraphFont } from "../cad/paragraphLayout";
 import type { CanvasTextRun } from "../utils/cad/canvasText";
 import { orthogonalPoint, parseDrawingNumber, parseEngineeringLine, stageToEngineering, type DrawingUnit, type EngineeringUnit } from "../cad/engineeringCoordinates";
 import type { BoundaryOperation, ConnectionOperation, PrecisionEdit } from "../cad/precisionEdit";
@@ -233,10 +234,11 @@ type ToolMode = "singleText" | "select" | "windowSelect" | BoundaryOperation | C
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point", "dimLinear", "dimAligned", "dimRadius", "dimDiameter", "dimArc", "mtext", "leader"];
-const DRAFT_POINT_MODES: readonly ToolMode[] = ["singleText", "drawLine", "drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline", "mirror"];
+const DRAFT_POINT_MODES: readonly ToolMode[] = ["singleText", "mtext", "drawLine", "drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline", "mirror"];
 const connectionLabel = { fillet: "تدوير الزاوية", chamfer: "شطف الزاوية", break: "تقسيم خط", join: "ضم الخطوط" } as const;
 const cadCommands = [
   ["text","DT","نص مفرد","إنشاء عنصر","singleText"],
+  ["mtext","MT","نص متعدد الأسطر","إنشاء عنصر","mtext"],
   ["line","L","خط","إنشاء عنصر","drawLine"],
   ["rectang","REC","مستطيل","إنشاء عنصر","drawRect"],
   ["circle","C","دائرة","إنشاء عنصر","drawCircle"],
@@ -1651,7 +1653,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       }
       setWindowIds(new Set());
       if (isTemporaryDrawing && !pendingModify && draftSvgRef.current) {
-        const labels = draftSvgRef.current.querySelectorAll<SVGTextElement>("text[data-single-text]");
+        const labels = draftSvgRef.current.querySelectorAll<SVGTextElement>("text[data-single-text],text[data-mtext]");
         for (let i = labels.length - 1; i >= 0; --i) {
           const label = labels[i];
           const matrix = label.getScreenCTM();
@@ -1659,7 +1661,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse());
           const box = label.getBBox();
           if (p.x >= box.x && p.x <= box.x + box.width && p.y >= box.y && p.y <= box.y + box.height) {
-            setSelectedDrawnIndex(Number(label.dataset.singleText));
+            setSelectedDrawnIndex(Number(label.dataset.singleText ?? label.dataset.mtext));
             return;
           }
         }
@@ -2005,6 +2007,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     }
     if (toolMode === "mtext") {
       setSelectedPinId(null);
+      if (isTemporaryDrawing) {
+        setEditingText({type:"mtext",points:[{x:normX,y:normY}],color:"#0d9488",
+          textStyle:{height:16,angle:0,align:"left",paragraph:{width:240,spacing:1.5}}});
+        return;
+      }
       const newEl = { type: "mtext" as const, points: [{ x: normX, y: normY }], color: "#0d9488", text: dimText.trim() || tr("نص") };
       setDrawnElements((prev) => [...prev, newEl]);
       setDimText("");
@@ -2820,6 +2827,19 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       const lines = (el.text || "").split("\n");
       if (el.textStyle) {
         const {height, angle, align} = el.textStyle;
+        const paragraph=el.textStyle.paragraph;
+        if (paragraph) {
+          const fontSize=height*draftHeight/STAGE_H;
+          const width=paragraph.width*draftHeight/STAGE_H;
+          const x=tx+(align==="center" ? width/2 : align==="right" ? width : 0);
+          return <g key={i} transform={`rotate(${-angle} ${tx} ${ty})`}>
+            {paragraphRows(el.text ?? "",paragraph.width/height).map(({value,direction,paragraph:idx},row)=>
+              <text key={row} data-mtext={i} data-paragraph={idx} x={x} y={ty+row*fontSize*paragraph.spacing}
+                fill={color} direction={direction} fontFamily={paragraphFont} fontSize={fontSize}
+                textAnchor={align==="center" ? "middle" : (align==="right")===(direction==="rtl") ? "start" : "end"}
+                style={{unicodeBidi:"isolate",whiteSpace:"pre"}}>{value}</text>)}
+          </g>;
+        }
         const direction = cadTextDirection(el.text || "");
         const anchor = align === "center" ? "middle" : (align === "right") === (direction === "rtl") ? "start" : "end";
         return <text key={i} data-single-text={i} x={tx} y={ty} fill={color} direction={direction}
@@ -2831,7 +2851,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           {lines.map((ln, li) => {
             const direction = cadTextDirection(ln);
             return (
-              <text key={li} x={tx} y={ty + li * (14 / zoom)} fill={color} fontSize={12 / zoom}
+              <text key={li} data-mtext={i} x={tx} y={ty + li * (14 / zoom)} fill={color} fontSize={12 / zoom}
                 fontFamily="Segoe UI, Tahoma, Arial, sans-serif" dominantBaseline="alphabetic" direction={direction}
                 textAnchor={direction === "rtl" ? "end" : "start"} style={{ unicodeBidi: "isolate" }} pointerEvents="none">{ln}</text>
             );
@@ -3043,6 +3063,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={rotateView} className={rbBtn(rot !== 0)}><RotateCw className="w-4 h-4" />{tr("تدوير {0}", [rot ? `${rot * 90}°` : ""])}</button>
             </>, "nav"),
             rbGroup(tr("رسم"), <>
+              {isTemporaryDrawing && <button onClick={() => pickTool("mtext")} className={rbBtn(toolMode==="mtext")} aria-pressed={toolMode==="mtext"} title="MTEXT · MT"><ListTodo className="w-4 h-4"/>{tr("نص متعدد الأسطر")}</button>}
               {isTemporaryDrawing && <button onClick={() => pickTool("singleText")} className={rbBtn(toolMode === "singleText")} aria-pressed={toolMode === "singleText"} title="TEXT · DT"><b aria-hidden="true" className="text-base">T</b><span>{tr("نص مفرد")}</span></button>}
               <button disabled={!canUndoDrawing} onClick={undoDraw} className={`${rbBtn(false)} disabled:opacity-40`}><Undo2 className="w-4 h-4" />{tr("تراجع عن الرسم")}</button>
               <button disabled={!canRedoDrawing} onClick={redoDraw} className={`${rbBtn(false)} disabled:opacity-40`}><Redo2 className="w-4 h-4" />{tr("إعادة الرسم")}</button>
@@ -3193,13 +3214,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         </div>
       )}
 
-      {toolMode === "singleText" && <div role="status" className="bg-slate-800 px-4 py-2 text-xs text-teal-100">{tr("اضغط مكان وضع النص على اللوحة")}</div>}
-      {gripEntity?.textStyle && !hiddenDraftLayers.has(gripEntity.layerId ?? "0") && <div className="flex items-center gap-3 bg-slate-800 px-4 py-1 text-sm text-white">
+      {(toolMode === "singleText" || (isTemporaryDrawing && toolMode==="mtext")) && <div role="status" className="bg-slate-800 px-4 py-2 text-xs text-teal-100">{tr("اضغط مكان وضع النص على اللوحة")}</div>}
+      {gripEntity?.type==="mtext" && !hiddenDraftLayers.has(gripEntity.layerId ?? "0") && <div className="flex items-center gap-3 bg-slate-800 px-4 py-1 text-sm text-white">
         <button className="rounded bg-teal-700 px-3 py-1" onClick={() => setEditingText(gripEntity)}>{tr("خصائص النص")}</button>
-        <bdi>{gripEntity.textStyle.height} · {gripEntity.textStyle.angle}°</bdi>
+        {gripEntity.textStyle && <bdi>{gripEntity.textStyle.height} · {gripEntity.textStyle.angle}°</bdi>}
         <bdi className="truncate">{gripEntity.text}</bdi>
       </div>}
-      {editingText && <SingleTextEditor element={editingText} engineering={!!engineeringUnit} close={() => setEditingText(undefined)}
+      {editingText && <DrawingTextEditor element={editingText} engineering={!!engineeringUnit} close={() => setEditingText(undefined)}
         save={next => {
           setDrawnElements(prev => next.id ? prev.map(el => el.id === next.id ? next : el) : [...prev, next]);
           setEditingText(undefined);
@@ -4046,6 +4067,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 </div>
               );
             }
+            if (isTemporaryDrawing && toolMode==="mtext") return null;
             const n = activePoints.length;
             return (
               <div className={`${card} flex flex-col items-stretch gap-2 sm:flex-row sm:items-center`} style={{ background: "var(--surface)" }}>

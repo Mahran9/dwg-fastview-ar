@@ -78,15 +78,18 @@ function validateEntities(value: unknown, layerIds: ReadonlySet<string>, version
     if (entity.oriented && !validOrientedEllipse(points)) invalid();
     const style = entity.textStyle;
     if (style !== undefined && (version < 5 || !validTextStyle(style, type, entity.text))) invalid();
+    const paragraph = style?.paragraph;
+    if (paragraph && version < 6) invalid();
     return { id: entity.id, layerId: entity.layerId, type, points, color: entity.color, text: entity.text,
-      ...(style ? {textStyle: {height: style.height, angle: style.angle, align: style.align}} : {}),
+      ...(style ? {textStyle: {height: style.height, angle: style.angle, align: style.align,
+        ...(paragraph ? {paragraph:{width:paragraph.width, spacing:paragraph.spacing}} : {})}} : {}),
       ...(entity.oriented ? { oriented: true } : {}) };
   });
 }
 
 export function encodeDrawingSnapshot({ document, sheet }: DrawingDraft): string {
   const { id, revision, units, layers, activeLayerId, entities } = document;
-  const version = entities.some(e => e.textStyle) ? 5 : entities.some(({ oriented }) => oriented) ? 4 : layers.length > 1 ? 3 : units === "unitless" ? 1 : 2;
+  const version = entities.some(e => e.textStyle?.paragraph) ? 6 : entities.some(e => e.textStyle) ? 5 : entities.some(({ oriented }) => oriented) ? 4 : layers.length > 1 ? 3 : units === "unitless" ? 1 : 2;
   const { createdAt, measurementPins, markups, calibration } = sheet;
   const text = JSON.stringify({
     format: FORMAT, version,
@@ -105,7 +108,7 @@ export function decodeDrawingSnapshot(text: string): DrawingDraft {
   try { input = JSON.parse(text); } catch { invalid(); }
   if (!isRecord(input) || input.format !== FORMAT) invalid();
   const version = input.version;
-  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5) throw new DrawingSnapshotError("version");
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6) throw new DrawingSnapshotError("version");
   if (!isRecord(input.document) || !isRecord(input.sheet)) invalid();
   const { id, revision, units, layers, entities } = input.document;
   if (typeof id !== "string" || !documentId.test(id) || !finite(revision) || !Number.isSafeInteger(revision) || revision < 0

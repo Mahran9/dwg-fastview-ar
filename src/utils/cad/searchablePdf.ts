@@ -44,13 +44,19 @@ export async function makePlotPdf(width:number,height:number,rgb:Uint8Array<Arra
   add("<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
   add(""); // page references the fonts collected below
   stream(compressed,` /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode`);
-  const glyph = stream("1000 0 d0");
+  const glyphs = new Map<number,number>();
   const content = [`q ${width*scale} 0 0 ${height*scale} ${left} ${top-height*scale} cm /Plot Do Q`];
   const fonts:string[] = [];
-  const codes = new Map<string,number>();
+  const codes = new Map<string,{id:number;run:string;units:number}>();
   function flush() {
     if (!codes.size) return;
-    const mappings = Array.from(codes,([s,id])=>`<${hex(id)}> <${utf16(s)}>`).join("\n");
+    const entries = Array.from(codes.values());
+    const mappings = entries.map(({run,id})=>`<${hex(id)}> <${utf16(run)}>`).join("\n");
+    const widths = entries.map(e=>e.units);
+    const procedures = Array.from(new Set(widths), units=>{
+      if (!glyphs.has(units)) glyphs.set(units,stream(`${units} 0 d0`));
+      return `/g${units} ${glyphs.get(units)} 0 R`;
+    });
     const cmap = stream(`/CIDInit /ProcSet findresource begin 12 dict begin begincmap
 /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
 /CMapName /CADUnicode def /CMapType 2 def
@@ -58,10 +64,10 @@ export async function makePlotPdf(width:number,height:number,rgb:Uint8Array<Arra
 ${codes.size} beginbfchar
 ${mappings}
 endbfchar endcmap CMapName currentdict /CMap defineresource pop end end`);
-    const font = add(`<< /Type /Font /Subtype /Type3 /Name /F${fonts.length} /FontBBox [0 -200 1000 800]
-/FontMatrix [.001 0 0 .001 0 0] /CharProcs << /slot ${glyph} 0 R >> /Resources << >>
-/Encoding << /Type /Encoding /Differences [1 ${"/slot ".repeat(codes.size)}] >>
-/FirstChar 1 /LastChar ${codes.size} /Widths [${"1000 ".repeat(codes.size)}] /ToUnicode ${cmap} 0 R >>`);
+    const font = add(`<< /Type /Font /Subtype /Type3 /Name /F${fonts.length} /FontBBox [0 -200 ${Math.max(...widths)} 800]
+/FontMatrix [.001 0 0 .001 0 0] /CharProcs << ${procedures.join(" ")} >> /Resources << >>
+/Encoding << /Type /Encoding /Differences [1 ${widths.map(w=>"/g"+w).join(" ")}] >>
+/FirstChar 1 /LastChar ${codes.size} /Widths [${widths.join(" ")}] /ToUnicode ${cmap} 0 R >>`);
     fonts.push(`/F${fonts.length} ${font} 0 R`);
     codes.clear();
   }
@@ -73,12 +79,15 @@ endbfchar endcmap CMapName currentdict /CMap defineresource pop end end`);
     content.push(`/Span << /ActualText <feff${utf16(text)}> >> BDC BT 3 Tr`);
     for (const [i,run] of selectionRuns(text).entries()) {
       if (codes.size===100) flush();
-      if (!codes.has(run)) codes.set(run,codes.size+1);
       const advance=w*run.length/text.length;
       const span=label.spans?.[i];
       const start=span?.left ?? at, length=span?.width || advance;
-      const matrix=[cos*length,-sin*length,sin*h,cos*h].map(n=>number(n*scale));
-      content.push(`/Span BMC /F${fonts.length} 1 Tf ${matrix.join(" ")} ${number(left+(x+start*cos)*scale)} ${number(top-(y+start*sin)*scale)} Tm <${hex(codes.get(run)!)}> Tj EMC`);
+      // Vary glyph advances instead of stretching the rotation matrix per run.
+      const units=Math.max(1,Math.round(1000*length/h));
+      const key=units+":"+run;
+      if (!codes.has(key)) codes.set(key,{id:codes.size+1,run,units});
+      const matrix=[cos*h,-sin*h,sin*h,cos*h].map(n=>number(n*scale));
+      content.push(`/Span BMC /F${fonts.length} 1 Tf ${matrix.join(" ")} ${number(left+(x+start*cos)*scale)} ${number(top-(y+start*sin)*scale)} Tm <${hex(codes.get(key)!.id)}> Tj EMC`);
       at+=advance;
     }
     content.push("ET EMC");
@@ -125,7 +134,9 @@ export async function renderSearchableSheet(sheet:HTMLElement) {
       // Mixed RTL/LTR runs need their visual positions, not their logical offsets.
       const sx=Math.hypot(matrix.a,matrix.b)*ratio;
       let offset=0;
-      const spans=node.getNumberOfChars()===node.textContent.length && node.textContent.length<=4096
+      // Keep the selection advances contiguous within an MTEXT row. Jumping
+      // between visual bidi positions can create spurious line breaks in PDF.js.
+      const spans=!node.hasAttribute("data-mtext") && node.getNumberOfChars()===node.textContent.length && node.textContent.length<=4096
         ? selectionRuns(node.textContent).map(run=>{
           let min=Infinity,max=-Infinity;
           for (const end=offset+run.length;offset<end;offset++) {

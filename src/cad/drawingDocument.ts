@@ -14,7 +14,8 @@ export type DrawnElement = Readonly<{
   points: DrawingPoint[];
   color: string;
   text?: string;
-  textStyle?: Readonly<{ height: number; angle: number; align: "left" | "center" | "right" }>;
+  textStyle?: Readonly<{ height: number; angle: number; align: "left" | "center" | "right";
+    paragraph?: Readonly<{width:number; spacing:number}> }>;
   oriented?: true;
 }>;
 
@@ -82,8 +83,16 @@ export function projectDrawing(document: DrawingDocument): DrawnElement[] {
 
 export function validTextStyle(style: unknown, type: unknown, text: unknown): style is NonNullable<DrawnElement["textStyle"]> {
   if (!style || typeof style !== "object" || type !== "mtext" || typeof text !== "string" ||
-      !text.trim() || text.length > 4096 || /[\r\n\u2028\u2029]/.test(text)) return false;
-  const {height, angle, align} = style as Record<string, unknown>;
+      !text.trim() || text.length > 4096 || /[\r\u2028\u2029]/.test(text)) return false;
+  const {height, angle, align, paragraph} = style as Record<string, unknown>;
+  if (paragraph === undefined) {
+    if (text.includes("\n")) return false;
+  } else {
+    if (!paragraph || typeof paragraph !== "object") return false;
+    const {width,spacing} = paragraph as Record<string, unknown>;
+    if (!(typeof width === "number" && width >= 0.1 && width <= 100000 &&
+      typeof spacing === "number" && spacing >= 1 && spacing <= 5)) return false;
+  }
   return typeof height === "number" && height >= 0.1 && height <= 1000 &&
     typeof angle === "number" && Math.abs(angle) <= 360 &&
     (align === "left" || align === "center" || align === "right");
@@ -293,6 +302,7 @@ export function modifyDrawing(
       const radians = textStyle.angle * Math.PI / 180;
       const x = Math.cos(radians), y = Math.sin(radians);
       textStyle = { ...textStyle, height: textStyle.height * Math.hypot(a, b),
+        ...(textStyle.paragraph ? {paragraph:{...textStyle.paragraph,width:textStyle.paragraph.width*Math.hypot(a,b)}} : {}),
         angle: Math.atan2(b*x + d*y, a*x + c*y) * 180 / Math.PI };
       if (!validTextStyle(textStyle, type, entity.text)) return document;
     }

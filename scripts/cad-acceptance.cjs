@@ -897,7 +897,7 @@ async function run() {
     await click(button("Command line", ribbon), "open command palette");
     await until(() => evaluate("document.activeElement.matches('input[aria-label=\"Command line\"]')"), "command input focused");
     const aliases = await evaluate("[...document.querySelectorAll('[data-cad-command] kbd')].map(k=>k.textContent)");
-    assert.equal(new Set(aliases).size,20);
+    assert.equal(new Set(aliases).size,21);
     await cdp("Input.insertText",{text});
   };
   await openCommands("tR");
@@ -923,7 +923,7 @@ async function run() {
   assert.equal(await evaluate("document.activeElement.value.includes('TR')"),true);
   assert.equal(await evaluate(button("Trim Line",ribbon)+".getAttribute('aria-pressed')"),"false");
   assert.deepEqual(await readGrip(),gripResult);
-  console.log("PASS 20 distinct aliases, English and Arabic commands, cancellation, suggestions and field isolation");
+  console.log("PASS 21 distinct aliases, English and Arabic commands, cancellation, suggestions and field isolation");
 
   await back();
   await evaluate("window.arabicCanvasCalls=[];window.originalCadFillText=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){if(text.includes('CAD-42')) window.arabicCanvasCalls.push({text,direction:this.direction,anchor:this.textAlign});return window.originalCadFillText.call(this,text,...args)};");
@@ -1016,7 +1016,12 @@ async function run() {
     assert(result.arabic && result.marked && result.latin);
     const copied=result.text.join("");
     assert.equal(result.selection.replace(/[\r\n]/g,""),copied);
-    if (output.includes("native")) assert(result.selection.includes("مِقْطَعٌ عَرَبِيّ (CAD-57) ١٢"));
+    if (output.includes("native")) {
+      assert(result.selection.includes("مِقْطَعٌ عَرَبِيّ (CAD-57) ١٢"));
+      assert(copied.includes(paragraphText.replace(/\n/g,"")));
+      assert(result.selection.includes("مِقْطَعٌ عَرَبِيّ (CAD-42)"));
+      assert(result.selection.includes("Level 02 مدخل"));
+    }
     else {
       assert(result.unit);
       assert(result.selection.includes("مِقْطَعٌ عَرَبِيّ (CAD-42) — المقياس 1:50"));
@@ -1106,9 +1111,45 @@ async function run() {
   console.log("PASS single TEXT direction, Arabic numbers, size, alignment, rotation, cancellation, undo, redo, v5 and reopening");
   await tab("Markup");
   await click(button("Multiline Text", ribbon), "native multiline text");
-  await evaluate(`(()=>{const field=document.querySelector('.qto-measurement-dock input');if(!field)throw Error('native text field missing');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'مِقْطَعٌ عَرَبِيّ (CAD-42)');field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
-  await pointer(0.32,0.40);
-  await until(() => evaluate("Boolean([...document.querySelectorAll('svg text')].find(node=>node.textContent.includes('مِقْطَعٌ')))"), "native Arabic text assigned");
+  await pause(350);
+  await pointer(0.28,0.30);
+  const area=query("[data-text-editor] textarea");
+  await until(()=>evaluate(`document.activeElement===${area}`),"paragraph editor focused");
+  const paragraphText="مِقْطَعٌ عَرَبِيّ (CAD-42) لوحة المداخل والمخارج\nLevel 02 مدخل";
+  await cdp("Input.insertText",{text:paragraphText+"X!"});
+  await key("ArrowLeft",37);
+  await key("Backspace",8);
+  await key("Delete",46);
+  assert.equal(await evaluate(`${area}.value`),paragraphText);
+  await fillText("width","١٨٠");
+  await fillText("spacing","٠");
+  assert(await evaluate(`${editor}.querySelector('button[type=submit]').disabled`));
+  await fillText("spacing","١٫٦");
+  await fillText("angle","٨");
+  await click(button("Apply",editor),"insert MTEXT");
+  const rows="[...document.querySelectorAll('text[data-mtext]')]";
+  await until(()=>evaluate(`${rows}.length>=3`),"soft wrapped rows");
+  await saved();
+  await reloadHome();
+  await click(nameSelector(textFile.document.id),"reopen paragraphs");
+  await until(()=>evaluate(`${rows}.length>=3`),"restored rows");
+  const rendered=await evaluate(`${rows}.map(n=>[n.textContent,n.getAttribute('direction'),n.dataset.paragraph])`);
+  assert.equal(rendered.map(r=>r[0]).join(""),paragraphText.replace(/\n/g,""));
+  assert(rendered.every(([,dir,index])=>dir===(index==="0"?"rtl":"ltr")));
+  const storedParagraph=JSON.parse((await readLocal(textFile.document.id)).current);
+  assert.equal(storedParagraph.version,6);
+  assert.deepEqual(storedParagraph.document.entities[1].textStyle.paragraph,{width:180,spacing:1.6});
+  await pause(350);
+  await clickPoint(await evaluate(`(()=>{const r=${rows}[0].getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`));
+  await click(button("Text Properties"),"edit paragraph");
+  assert.equal(await evaluate(`${area}.value`),paragraphText);
+  await fillText("width","٤٠٠");
+  await click(button("Apply",editor),"widen paragraph");
+  await until(()=>evaluate(`${rows}.length===2`),"paragraph reflows");
+  await click(button("Undo Drawing Edit",ribbon),"undo reflow");
+  await until(()=>evaluate(`${rows}.length>=3`),"restore original wrap");
+  await saved();
+  console.log("PASS MTEXT insertion, Arabic editing, directions, wrapping, v6, reopening and undo");
   await printPdf("cad-app-arabic-native.pdf", [{text:"مِقْطَعٌ", direction:"rtl", anchor:"end"},{text:"CAD-57",direction:"rtl",anchor:"middle"}]);
   console.log("Native PDF extraction and search",JSON.stringify(await searchPrinted("native")));
   assert.deepEqual(errors, []);

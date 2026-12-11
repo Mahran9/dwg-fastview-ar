@@ -1,5 +1,7 @@
+import "./cadWorkspace.css";
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
+  Boxes, Box, Scissors, CornerUpRight, Combine, Slash, Spline, Scaling, SquareSplitHorizontal, Terminal,
   ZoomIn,
   ZoomOut,
   MousePointer,
@@ -124,7 +126,7 @@ import {
 
 const CAD_LAYER = "0";
 
-export type NewDrawingTool = "drawLine" | "drawRect" | "drawCircle";
+export type NewDrawingTool = "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline";
 
 function cadTypeOf(dt: DrawnElement["type"]): CadEntity["type"] {
   switch (dt) {
@@ -621,6 +623,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [commandInput, setCommandInput] = useState("");
   const [commandHistory, setCommandHistory] = useState<string[]>(() => { try { const h = localStorage.getItem("qto-cmd-history"); return h ? JSON.parse(h) : []; } catch { return []; } });
   const [commandOutput, setCommandOutput] = useState<string[]>([]);
+  const toolsRef=useRef<HTMLDivElement>(null);
+  const [folded,setFolded]=useState(()=>{
+    try{return localStorage.getItem("cad-folded")==="1";}catch{return false;}
+  });
+  const [overflow,setOverflow]=useState({start:false,end:false});
   const [ribbon, setRibbon] = useState<Ribbon>(() => {
     try {
       const savedRibbon = localStorage.getItem("qto-ribbon");
@@ -629,6 +636,27 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return "measure";
     }
   });
+  useEffect(()=>{
+    try{localStorage.setItem("cad-folded",folded?"1":"0");}catch{}
+    const el=toolsRef.current;
+    if(!el || folded) return;
+    el.scrollLeft=0;
+    const update=()=>{
+      const pos=Math.abs(el.scrollLeft);
+      const start=pos>2,end=pos+el.clientWidth<el.scrollWidth-2;
+      setOverflow(old=>old.start===start && old.end===end?old:{start,end});
+    };
+    const observer=new ResizeObserver(update);
+    observer.observe(el);
+    for(const group of el.children) observer.observe(group);
+    el.addEventListener("scroll",update,{passive:true});
+    update();
+    return ()=>{observer.disconnect();el.removeEventListener("scroll",update);};
+  },[ribbon,folded,isRtl,isTemporaryDrawing]);
+  const scrollTools=(forward:boolean)=>{
+    const el=toolsRef.current;
+    if(el) el.scrollBy({left:(forward!==isRtl?1:-1)*Math.max(120,el.clientWidth-60),behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
+  };
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQ, setSearchQ] = useState("");
   const [searchIdx, setSearchIdx] = useState(0);
@@ -2723,6 +2751,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const k = e.key.toLowerCase();
     const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
     if ((e.ctrlKey || e.metaKey) && k === "s" && onSaveNativeFile) { stop(); onSaveNativeFile(); }
+    else if ((e.ctrlKey || e.metaKey) && k==="k") {stop();setShowCommandLine(true);}
     else if (e.key === "F1") { stop(); setCommandOutput((prev) => [...prev, tr("اختصارات: F1=مساعدة F3=التقاط F8=متعامد F11=شاشة كاملة Ctrl+1=خصائص Ctrl+2=قياسات Ctrl+`=أوامر Esc=إلغاء")]); }
     else if (e.key === "F3") { stop(); toggleSnap(); }
     else if (e.key === "F8") { stop(); toggleOrtho(); }
@@ -2943,11 +2972,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         })()
       : null);
   const rbBtn = (on: boolean) =>
-    `flex h-[36px] md:h-[40px] min-w-[40px] md:min-w-[44px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-[10px] md:text-[11px] font-bold leading-none whitespace-nowrap qto-btn-press qto-transition ${on ? "qto-btn-selected bg-accent-primary text-white" : "text-text-muted hover:bg-surface-panel hover:text-text border-transparent"}`;
+    `flex h-[36px] md:h-[40px] min-w-[40px] md:min-w-[44px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-[10px] md:text-[11px] font-bold leading-none whitespace-nowrap qto-btn-press qto-transition ${on ? "cad-tool-on" : "text-text-muted hover:bg-surface-panel hover:text-text border-transparent"}`;
   const rbGroup = (caption: string, children: React.ReactNode, key?: string) => (
-    <div key={key || caption} className="flex shrink-0 flex-col items-center px-1.5 gap-0.5 border-l border-border-subtle/60 first:border-l-0">
-      <div className="flex items-center gap-0.5">{children}</div>
-      <div className="pt-0.5 pb-0.5 text-center text-[9px] font-bold text-slate-400">{caption}</div>
+    <div key={key || caption} role="group" aria-label={caption} data-panel={key} className="cad-panel">
+      <div className="cad-panel-tools">{children}</div>
+      <div className="cad-panel-name">{caption}</div>
     </div>
   );
   const cursor=(loupe ?? hover)?.p;
@@ -3209,7 +3238,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       )}
 
       {/* Top Toolbar (main drawing/measurement/annotation/export ribbon) */}
-      <div className="studio-viewer-ribbon shrink-0 z-20">
+      <div className="studio-viewer-ribbon shrink-0 z-20" data-folded={folded} dir={dir()}>
          <div className="flex min-w-0 items-start gap-1 overflow-x-auto border-b border-border-subtle bg-surface-panel px-4 rib-toolbar" dir={dir()} role="toolbar" aria-label={tr("أشرطة الأدوات")} style={{ scrollPadding: "0 2rem" }}>
           {onBack && (
             <button
@@ -3223,14 +3252,33 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <span className="whitespace-nowrap">{tr("رجوع")}</span>
             </button>
           )}
+          <div className="cad-quick" role="group" aria-label={tr("وصول سريع")}>
+            <span className="cad-wordmark" dir="ltr"><i aria-hidden="true"/>CAD <b>Studio</b></span>
+            {draftSaveStatus && <button title={tr("حفظ ملف المخطط")+" · Ctrl+S"} aria-label={tr("حفظ ملف المخطط")} onClick={onSaveNativeFile}><Download/></button>}
+            <button disabled={!canUndoDrawing} title={tr("تراجع عن الرسم")+" · Ctrl+Z"} aria-label={tr("تراجع عن الرسم")} onClick={undoDraw}><Undo2/></button>
+            <button disabled={!canRedoDrawing} title={tr("إعادة الرسم")+" · Ctrl+Y"} aria-label={tr("إعادة الرسم")} onClick={redoDraw}><Redo2/></button>
+          </div>
            <div className="flex shrink-0 items-end gap-0.5 pt-1" role="tablist" aria-label={tr("أشرطة الأدوات")}>
             {RIBBONS.map(([k, label]) => (
-              <button key={k} role="tab" aria-selected={ribbon === k} aria-controls="viewer-ribbon-tools" onClick={() => setRibbon(k)}
+              <button key={k} role="tab" aria-selected={ribbon === k} aria-controls="viewer-ribbon-tools" tabIndex={ribbon===k?0:-1} onClick={() => {setFolded(false);setRibbon(k);}}
+                onKeyDown={e=>{
+                  if(!["ArrowRight","ArrowLeft","Home","End"].includes(e.key)) return;
+                  e.preventDefault();e.stopPropagation();
+                  const tabs=RIBBONS.map(([id])=>id);
+                  const step=(e.key==="ArrowRight")!==isRtl?1:-1;
+                  const n=e.key==="Home"?0:e.key==="End"?tabs.length-1:(tabs.indexOf(k)+step+tabs.length)%tabs.length;
+                  setFolded(false);setRibbon(tabs[n]);
+                  e.currentTarget.parentElement?.querySelectorAll("button")[n]?.focus();
+                }}
                 className="qto-ribbon-tab h-8 rounded-t-lg border border-b-0 px-2.5 sm:px-3.5 text-[13px] font-bold -mb-px"
               >{label}</button>
             ))}
           </div>
-          <div className="ms-auto flex shrink-0 items-center gap-1 py-1 text-xs">
+          <div className="cad-utilities ms-auto flex shrink-0 items-center gap-1 py-1 text-xs">
+            <button className="cad-command" aria-keyshortcuts="Control+K Meta+K" title={tr("سطر الأوامر")+" · Ctrl+K"} aria-label={tr("سطر الأوامر")} aria-pressed={showCommandLine} onClick={()=>setShowCommandLine(v=>!v)}><Terminal/><span>{tr("سطر الأوامر")}</span></button>
+            <button title={tr("الطبقات")} aria-label={tr("الطبقات")} aria-pressed={showLayersDropdown} onClick={()=>setShowLayersDropdown(v=>!v)}><LayersIcon/></button>
+            <button title={tr("عرض الكل")} aria-label={tr("عرض الكل")} onClick={handleResetView}><Expand/></button>
+            <button data-fold-ribbon aria-controls="viewer-ribbon-tools" aria-expanded={!folded} aria-label={tr(folded?"توسيع الشريط":"طي الشريط")} title={tr(folded?"توسيع الشريط":"طي الشريط")} onClick={()=>setFolded(v=>!v)}>{folded?<ChevronDown/>:<ChevronUp/>}</button>
             {sheet.fileType === "pdf" && (sheet.pdfTotalPages || 0) > 1 && (
               <>
               <div className="flex shrink-0 items-center gap-1 rounded-lg border border-border-subtle px-1" aria-label={tr("التنقل بين صفحات PDF")}>
@@ -3270,8 +3318,44 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             <button onClick={handleZoomIn} className="hidden sm:grid h-7 w-7 place-items-center rounded-lg border border-border-subtle text-text-muted hover:bg-surface-panel hover:text-accent-primary transition-colors" title={tr("تكبير")} aria-label={tr("تكبير")}><ZoomIn className="w-4 h-4" /></button>
           </div>
         </div>
-        <div id="viewer-ribbon-tools" data-ribbon={ribbon} dir={dir()} className="flex flex-nowrap items-start gap-1 min-w-0 px-4 py-1 rib-toolbar overflow-x-auto scroll-smooth" role="toolbar" aria-label={RIBBONS.find((r) => r[0] === ribbon)?.[1]} style={{ scrollPadding: "0 2rem" }}>
+        <div className="cad-scroll" hidden={folded}>
+          <button className="cad-page" data-page="start" disabled={!overflow.start} aria-label={tr("الأدوات السابقة")} onClick={()=>scrollTools(false)}>{isRtl?<ChevronRight/>:<ChevronLeft/>}</button>
+        <div ref={toolsRef} id="viewer-ribbon-tools" data-ribbon={ribbon} dir={dir()} className="flex flex-nowrap items-start gap-1 min-w-0 px-4 py-1 rib-toolbar overflow-x-auto scroll-smooth" role="toolbar" aria-label={RIBBONS.find((r) => r[0] === ribbon)?.[1]} style={{ scrollPadding: "0 2rem" }}>
           {ribbon === "view" && [
+            rbGroup(tr("رسم"), <>
+              <button onClick={() => pickTool("drawLine")} className={rbBtn(toolMode === "drawLine")} aria-pressed={toolMode === "drawLine"}><svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none"><path d="M5 19L19 5"/><rect x="2" y="17" width="4" height="4"/><rect x="17" y="2" width="4" height="4"/></svg>{tr("خط")}</button>
+              <button onClick={() => pickTool("drawRect")} className={rbBtn(toolMode === "drawRect")} aria-pressed={toolMode === "drawRect"}><Square className="w-4 h-4" />{tr("مستطيل")}</button>
+              <button onClick={() => pickTool("drawCircle")} className={rbBtn(toolMode === "drawCircle")} aria-pressed={toolMode === "drawCircle"}><Circle className="w-4 h-4" />{tr("دائرة")}</button>
+              <button onClick={() => pickTool("drawArc")} className={rbBtn(toolMode === "drawArc")} aria-pressed={toolMode === "drawArc"}><Spline className="w-4 h-4" />{tr("قوس")}</button>
+              <button onClick={() => pickTool("drawEllipse")} className={rbBtn(toolMode === "drawEllipse")} aria-pressed={toolMode === "drawEllipse"}><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="10" ry="6" transform="rotate(-28 12 12)" stroke="currentColor" fill="none" strokeWidth="1.8"/></svg>{tr("ناقص")}</button>
+              <button onClick={() => pickTool("drawPolyline")} className={rbBtn(toolMode === "drawPolyline")} aria-pressed={toolMode === "drawPolyline"}><svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none"><path d="M2 19L8 5L15 16L22 4"/></svg>{tr("متعدد")}</button>
+            </>, "draw"),
+            rbGroup(tr("تعديل"), <>
+              <button aria-label={isTemporaryDrawing ? tr("نقل التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("move"); return; } if (selectedDrawnIndex === null) { setPendingModify("move"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تحريكه")); } else { setShowMoveDialog(true); } }} className={rbBtn(toolMode === "move" || pendingModify === "move")} aria-pressed={toolMode === "move" || pendingModify === "move" ? true : undefined}><Move className="w-4 h-4" />{tr(isTemporaryDrawing ? "نقل" : "تحريك")}</button>
+              <button aria-label={isTemporaryDrawing ? tr("نسخ التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("copy"); return; } if (selectedDrawnIndex === null) { setPendingModify("copy"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد نسخه")); } else { setShowCopyDialog(true); } }} className={rbBtn(toolMode === "copy" || pendingModify === "copy")} aria-pressed={toolMode === "copy" || pendingModify === "copy" ? true : undefined}><Copy className="w-4 h-4" />{tr("نسخ")}</button>
+              <button aria-label={isTemporaryDrawing ? tr("تدوير التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("rotate"); return; } if (selectedDrawnIndex === null) { setPendingModify("rotate"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تدويره")); } else { setShowRotateDialog(true); } }} className={rbBtn(toolMode === "rotate" || pendingModify === "rotate")} aria-pressed={toolMode === "rotate" || pendingModify === "rotate" ? true : undefined}><RotateCw className="w-4 h-4" />{tr("تدوير")}</button>
+              <button aria-label={isTemporaryDrawing ? tr("تحجيم التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("scale"); return; } if (selectedDrawnIndex === null) { setPendingModify("scale"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تغيير حجمه")); } else { setShowScaleDialog(true); } }} className={rbBtn(toolMode === "scale" || pendingModify === "scale")} aria-pressed={toolMode === "scale" || pendingModify === "scale" ? true : undefined}><Scaling className="w-4 h-4" />{tr("تحجيم")}</button>
+              <button aria-label={isTemporaryDrawing ? tr("عكس التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("mirror"); return; } if (selectedDrawnIndex === null) { setPendingModify("mirror"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد عكسه")); } else { pickTool("mirror"); setActivePoints([]); } }} className={rbBtn(toolMode === "mirror" || pendingModify === "mirror")} aria-pressed={toolMode === "mirror" || pendingModify === "mirror" ? true : undefined}><FlipVertical2 className="w-4 h-4" />{tr("مرآة")}</button>
+              <button aria-label={isTemporaryDrawing ? tr("حذف العناصر المحددة") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("erase"); return; } if (selectedDrawnIndex === null) { setPendingModify("erase"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد حذفه")); } else { applyErase(); } }} className={rbBtn(toolMode === "erase" || pendingModify === "erase")} aria-pressed={toolMode === "erase" || pendingModify === "erase" ? true : undefined}><Trash2 className="w-4 h-4" />{tr(isTemporaryDrawing ? "حذف" : "مسح")}</button>
+              {isTemporaryDrawing && <>
+                <button onClick={() => beginBoundary("trim")} className={rbBtn(toolMode === "trim")} aria-pressed={toolMode === "trim"}><Scissors/>{tr("قص خط")}</button>
+                <button onClick={() => beginBoundary("extend")} className={rbBtn(toolMode === "extend")} aria-pressed={toolMode === "extend"}><MoveUpRight/>{tr("تمديد خط")}</button>
+                {(["fillet", "chamfer", "break", "join"] as const).map((mode) => (
+                  <button key={mode} onClick={() => pickTool(mode)} className={rbBtn(toolMode === mode)} aria-pressed={toolMode === mode}>{mode==="fillet"?<CornerUpRight/>:mode==="chamfer"?<Slash/>:mode==="break"?<SquareSplitHorizontal/>:<Combine/>}{tr(connectionLabel[mode])}</button>
+                ))}
+              </>}
+              <button onClick={() => beginOffset()} className={rbBtn(showOffsetDialog || pendingModify === "offset")} aria-pressed={showOffsetDialog || pendingModify === "offset"}><RotateCw className="w-4 h-4" />{tr("الإزاحة الموازية")}</button>
+            </>, "modify"),
+            isTemporaryDrawing && rbGroup(tr("النص والتهشير"), <>
+              {isTemporaryDrawing && <button onClick={() => pickTool("singleText")} className={rbBtn(toolMode === "singleText")} aria-pressed={toolMode === "singleText"} title="TEXT · DT"><Type className="w-4 h-4"/><span>{tr("نص مفرد")}</span></button>}
+              {isTemporaryDrawing && <button onClick={() => pickTool("mtext")} className={rbBtn(toolMode==="mtext")} aria-pressed={toolMode==="mtext"} title="MTEXT · MT"><ListTodo className="w-4 h-4"/>{tr("نص متعدد الأسطر")}</button>}
+                <button onClick={()=>pickTool("hatch")} className={rbBtn(hatchTool)} aria-pressed={hatchTool} title="HATCH · H"><Square className="w-4 h-4 fill-current"/>{tr("تهشير")}</button>
+            </>, "notes"),
+            isTemporaryDrawing && rbGroup(tr("البلوكات"), <>
+                <button onClick={()=>pickTool("block")} className={rbBtn(toolMode==="block")} title="BLOCK · B"><Boxes className="w-4 h-4"/>{tr("تعريف بلوك")}</button>
+                <button onClick={()=>pickTool("insert")} className={rbBtn(toolMode==="insert")} title="INSERT · I"><Box className="w-4 h-4"/>{tr("إدراج بلوك")}</button>
+                <button onClick={explodeSelection} className={rbBtn(false)} title="EXPLODE · X"><Expand className="w-4 h-4"/>{tr("تفكيك البلوكات")}</button>
+            </>, "blocks"),
             rbGroup(tr("تنقل"), <>
               <button onClick={() => pickTool("select")} className={rbBtn(toolMode === "select")} aria-pressed={toolMode === "select"}><Hand className="w-4 h-4" />{tr(drawingLayers ? "تحديد وتحريك" : "تحريك")}</button>
               <button onClick={() => pickTool("windowSelect")} className={rbBtn(toolMode === "windowSelect")} aria-pressed={toolMode === "windowSelect"}><BoxSelect className="w-4 h-4" />{tr("تحديد نافذة")}</button>
@@ -3279,42 +3363,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={() => fitView()} className={rbBtn(false)}><Expand className="w-4 h-4" />{tr("عرض الكل")}</button>
               <button onClick={handleZoomIn} className={rbBtn(false)}><ZoomIn className="w-4 h-4" />{tr("تكبير")}</button>
               <button onClick={handleZoomOut} className={rbBtn(false)}><ZoomOut className="w-4 h-4" />{tr("تصغير")}</button>
-              <button onClick={rotateView} className={rbBtn(rot !== 0)}><RotateCw className="w-4 h-4" />{tr("تدوير {0}", [rot ? `${rot * 90}°` : ""])}</button>
-            </>, "nav"),
-            rbGroup(tr("رسم"), <>
-              {isTemporaryDrawing && <button onClick={() => pickTool("mtext")} className={rbBtn(toolMode==="mtext")} aria-pressed={toolMode==="mtext"} title="MTEXT · MT"><ListTodo className="w-4 h-4"/>{tr("نص متعدد الأسطر")}</button>}
-              {isTemporaryDrawing && <>
-                <button onClick={()=>pickTool("hatch")} className={rbBtn(hatchTool)} aria-pressed={hatchTool} title="HATCH · H"><Square className="w-4 h-4 fill-current"/>{tr("تهشير")}</button>
-                <button onClick={()=>pickTool("block")} className={rbBtn(toolMode==="block")} title="BLOCK · B"><Copy className="w-4 h-4"/>{tr("تعريف بلوك")}</button>
-                <button onClick={explodeSelection} className={rbBtn(false)} title="EXPLODE · X"><Expand className="w-4 h-4"/>{tr("تفكيك البلوكات")}</button>
-                <button onClick={()=>pickTool("insert")} className={rbBtn(toolMode==="insert")} title="INSERT · I"><Square className="w-4 h-4"/>{tr("إدراج بلوك")}</button>
-              </>}
-              {isTemporaryDrawing && <button onClick={() => pickTool("singleText")} className={rbBtn(toolMode === "singleText")} aria-pressed={toolMode === "singleText"} title="TEXT · DT"><b aria-hidden="true" className="text-base">T</b><span>{tr("نص مفرد")}</span></button>}
+              <button onClick={rotateView} className={rbBtn(rot !== 0)}><RotateCw className="w-4 h-4" />{tr("تدوير العرض {0}", [rot ? `${rot * 90}°` : ""])}</button>
               <button disabled={!canUndoDrawing} onClick={undoDraw} className={`${rbBtn(false)} disabled:opacity-40`}><Undo2 className="w-4 h-4" />{tr("تراجع عن الرسم")}</button>
               <button disabled={!canRedoDrawing} onClick={redoDraw} className={`${rbBtn(false)} disabled:opacity-40`}><Redo2 className="w-4 h-4" />{tr("إعادة الرسم")}</button>
-              <button onClick={() => pickTool("drawLine")} className={rbBtn(toolMode === "drawLine")} aria-pressed={toolMode === "drawLine"}><Minus className="w-4 h-4" />{tr("خط")}</button>
-              <button onClick={() => pickTool("drawRect")} className={rbBtn(toolMode === "drawRect")} aria-pressed={toolMode === "drawRect"}><Square className="w-4 h-4" />{tr("مستطيل")}</button>
-              <button onClick={() => pickTool("drawCircle")} className={rbBtn(toolMode === "drawCircle")} aria-pressed={toolMode === "drawCircle"}><Circle className="w-4 h-4" />{tr("دائرة")}</button>
-              <button onClick={() => pickTool("drawArc")} className={rbBtn(toolMode === "drawArc")} aria-pressed={toolMode === "drawArc"}><Activity className="w-4 h-4" />{tr("قوس")}</button>
-              <button onClick={() => pickTool("drawEllipse")} className={rbBtn(toolMode === "drawEllipse")} aria-pressed={toolMode === "drawEllipse"}><RotateCw className="w-4 h-4" />{tr("ناقص")}</button>
-              <button onClick={() => pickTool("drawPolyline")} className={rbBtn(toolMode === "drawPolyline")} aria-pressed={toolMode === "drawPolyline"}><Pencil className="w-4 h-4" />{tr("متعدد")}</button>
-            </>, "draw"),
-            rbGroup(tr("تعديل"), <>
-              <button aria-label={isTemporaryDrawing ? tr("نقل التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("move"); return; } if (selectedDrawnIndex === null) { setPendingModify("move"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تحريكه")); } else { setShowMoveDialog(true); } }} className={rbBtn(toolMode === "move" || pendingModify === "move")} aria-pressed={toolMode === "move" || pendingModify === "move" ? true : undefined}><Move className="w-4 h-4" />{tr(isTemporaryDrawing ? "نقل" : "تحريك")}</button>
-              <button aria-label={isTemporaryDrawing ? tr("نسخ التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("copy"); return; } if (selectedDrawnIndex === null) { setPendingModify("copy"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد نسخه")); } else { setShowCopyDialog(true); } }} className={rbBtn(toolMode === "copy" || pendingModify === "copy")} aria-pressed={toolMode === "copy" || pendingModify === "copy" ? true : undefined}><Copy className="w-4 h-4" />{tr("نسخ")}</button>
-              <button aria-label={isTemporaryDrawing ? tr("تدوير التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("rotate"); return; } if (selectedDrawnIndex === null) { setPendingModify("rotate"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تدويره")); } else { setShowRotateDialog(true); } }} className={rbBtn(toolMode === "rotate" || pendingModify === "rotate")} aria-pressed={toolMode === "rotate" || pendingModify === "rotate" ? true : undefined}><RotateCw className="w-4 h-4" />{tr("تدوير")}</button>
-              <button aria-label={isTemporaryDrawing ? tr("تحجيم التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("scale"); return; } if (selectedDrawnIndex === null) { setPendingModify("scale"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد تغيير حجمه")); } else { setShowScaleDialog(true); } }} className={rbBtn(toolMode === "scale" || pendingModify === "scale")} aria-pressed={toolMode === "scale" || pendingModify === "scale" ? true : undefined}><Square className="w-4 h-4" />{tr("تحجيم")}</button>
-              <button aria-label={isTemporaryDrawing ? tr("عكس التحديد") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("mirror"); return; } if (selectedDrawnIndex === null) { setPendingModify("mirror"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد عكسه")); } else { pickTool("mirror"); setActivePoints([]); } }} className={rbBtn(toolMode === "mirror" || pendingModify === "mirror")} aria-pressed={toolMode === "mirror" || pendingModify === "mirror" ? true : undefined}><FlipVertical2 className="w-4 h-4" />{tr("مرآة")}</button>
-              <button aria-label={isTemporaryDrawing ? tr("حذف العناصر المحددة") : undefined} onClick={() => { if (isTemporaryDrawing) { startNativeTransform("erase"); return; } if (selectedDrawnIndex === null) { setPendingModify("erase"); pickTool("select"); onNote?.(tr("اضغط على العنصر المراد حذفه")); } else { applyErase(); } }} className={rbBtn(toolMode === "erase" || pendingModify === "erase")} aria-pressed={toolMode === "erase" || pendingModify === "erase" ? true : undefined}><Trash2 className="w-4 h-4" />{tr(isTemporaryDrawing ? "حذف" : "مسح")}</button>
-              {isTemporaryDrawing && <>
-                <button onClick={() => beginBoundary("trim")} className={rbBtn(toolMode === "trim")} aria-pressed={toolMode === "trim"}>{tr("قص خط")}</button>
-                <button onClick={() => beginBoundary("extend")} className={rbBtn(toolMode === "extend")} aria-pressed={toolMode === "extend"}>{tr("تمديد خط")}</button>
-                {(["fillet", "chamfer", "break", "join"] as const).map((mode) => (
-                  <button key={mode} onClick={() => pickTool(mode)} className={rbBtn(toolMode === mode)} aria-pressed={toolMode === mode}>{tr(connectionLabel[mode])}</button>
-                ))}
-              </>}
-              <button onClick={() => beginOffset()} className={rbBtn(showOffsetDialog || pendingModify === "offset")} aria-pressed={showOffsetDialog || pendingModify === "offset"}><RotateCw className="w-4 h-4" />{tr("الإزاحة الموازية")}</button>
-            </>, "modify"),
+            </>, "nav"),
             rbGroup(tr("العرض"), <>
               <button onClick={() => setShowLayersDropdown(!showLayersDropdown)} className={rbBtn(showLayersDropdown)}><LayersIcon className="w-4 h-4" />{tr("الطبقات")}</button>
               <button onClick={() => setShowProperties(!showProperties)} className={rbBtn(showProperties)}><Info className="w-4 h-4" />{tr("الخصائص")}</button>
@@ -3416,14 +3468,17 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             </>, "deliverables"),
           ]}
         </div>
+          <button className="cad-page" data-page="end" disabled={!overflow.end} aria-label={tr("الأدوات التالية")} onClick={()=>scrollTools(true)}>{isRtl?<ChevronLeft/>:<ChevronRight/>}</button>
+        </div>
       </div>
 
       {draftSaveStatus && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-panel px-3 py-1 text-xs">
+        <div className="cad-document flex shrink-0 items-center gap-2 px-3 text-xs">
+          <strong title={sheet.title}><FileText/><bdi>{sheet.title}</bdi></strong>
           <span role="status" className={draftSaveStatus === "error" || draftSaveStatus === "conflict" ? "text-amber-600 dark:text-amber-300" : "text-text-muted"}>
             {tr(DRAFT_SAVE_LABELS[draftSaveStatus])}
           </span>
-          <div className="flex flex-wrap gap-2">
+          <div className="ms-auto flex items-center gap-2">
             <label className="inline-flex items-center gap-2">
               {tr("وحدة الرسم الهندسي")}
               <select className="rounded border border-border-subtle bg-surface-panel px-2 py-1 text-text"
@@ -4740,7 +4795,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         <span className="shrink-0 font-mono text-text">{Math.round(renderScale * 100)}%</span>
         <span className="hidden sm:inline shrink-0 font-mono text-text-muted">{engineeringUnit ? `${tr("الوحدة")}: ${unitLabel(engineeringUnit)}` : dxfSummary ? `${tr("الوحدة")}: ${dxfUnitShort(dxfSummary)}` : scaleState !== "none" ? tr("1 بكسل = {0} م", [metersPerPixel.toPrecision(3)]) : tr(isTemporaryDrawing ? "بلا وحدة هندسية" : "المقياس غير معاير")}</span>
         {sheet.dxfLayers && sheet.dxfLayers.length > 0 && <span className="hidden sm:inline shrink-0 font-mono text-text-muted">{tr("الطبقات ({0}/{1})", [sheet.dxfLayers.filter((l) => renderDxfLayerState[l.name] !== false).length, sheet.dxfLayers.length])}</span>}
-        <span className="ml-auto shrink-0 font-sans font-bold text-text" dir={dir()}>{String(toolMode === "markup" ? tr("تعليق: {0}", [MARKUP_TOOLS.find((t) => t[0] === markupKind)?.[1] ?? ""]) : (({ select: tr("تصفح"), calibrate: tr("معايرة"), count: tr("عدّ"), length: tr("مسافة"), area: tr("مساحة"), angle: tr("زاوية"), radius: tr("نصف قطر"), point: tr("إحداثيات"), zoomWindow: tr("تكبير نافذة"), symbols: tr("عدّ المتشابه"), lines: tr("أطوال متشابهة"), shape: tr("مساحة شكل"), text: tr("عدّ نص") } as Record<string, string>)[toolMode] ?? ""))}</span>
+        <span className="ml-auto shrink-0 font-sans font-bold text-text" dir={dir()}>{String(toolMode === "markup" ? tr("تعليق: {0}", [MARKUP_TOOLS.find((t) => t[0] === markupKind)?.[1] ?? ""]) : (({ select: tr("تصفح"), calibrate: tr("معايرة"), count: tr("عدّ"), length: tr("مسافة"), area: tr("مساحة"), angle: tr("زاوية"), radius: tr("نصف قطر"), point: tr("إحداثيات"), zoomWindow: tr("تكبير نافذة"), symbols: tr("عدّ المتشابه"), lines: tr("أطوال متشابهة"), shape: tr("مساحة شكل"), text: tr("عدّ نص") } as Record<string, string>)[toolMode] ?? tr(cadCommands.find(entry=>entry[4]===toolMode)?.[2]??"تصفح")))}</span>
       </div>
     </div>
   );

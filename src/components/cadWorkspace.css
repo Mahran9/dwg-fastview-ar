@@ -1,0 +1,117 @@
+/* CAD Studio drafting chrome. Keep drawing and print colours independent. */
+.studio-viewer-ribbon.studio-viewer-ribbon {
+  --ink:#ecf2fc; --muted:#acbcd1; --edge:#344358; --accent:#57decf;
+  background:#1b2636; color:var(--ink); border-color:var(--edge);
+  box-shadow:0 3px 12px #02081226;
+}
+.studio-viewer-ribbon > .rib-toolbar {
+  background:#101925; border-color:var(--edge); padding:0 10px; gap:8px;
+  align-items:center; min-height:39px; scrollbar-width:none;
+}
+.studio-viewer-ribbon > .rib-toolbar > button,
+.cad-quick button,.cad-utilities > button {
+  display:inline-flex; justify-content:center; align-items:center; flex:none; height:29px;
+  min-width:29px; background:transparent; border:1px solid transparent;
+  color:#d4dfed; border-radius:5px; gap:6px;
+}
+.cad-utilities > button:disabled {color:#e6bd76}
+.cad-quick {display:flex;align-items:center;gap:2px;flex:none}
+.cad-quick svg,.cad-utilities > button svg,.cad-document svg {width:16px;height:16px}
+.cad-wordmark {display:flex;align-items:center;gap:4px;margin:0 10px;color:#fff;letter-spacing:.1px;font:700 14px system-ui}
+.cad-wordmark b {color:var(--accent);font-weight:550}
+.cad-wordmark i {width:20px;height:21px;background:var(--accent);clip-path:polygon(0 95%,46% 3%,65% 3%,100% 95%,78% 95%,54% 32%,33% 77%,61% 77%,68% 95%)}
+.cad-quick button:disabled {opacity:.4}
+.cad-utilities .cad-command {background:#1d2c40;border-color:#354a63;padding:0 10px;color:#cfe2fb}
+.cad-command svg {color:var(--accent)}
+.studio-viewer-ribbon [role=tablist] {align-self:stretch;align-items:stretch;padding:0}
+.studio-viewer-ribbon button.qto-ribbon-tab {
+  color:var(--muted);border:0;border-radius:0;height:auto;background:none;
+  margin:0;white-space:nowrap;font-weight:600;padding-inline:15px;
+}
+.studio-viewer-ribbon button.qto-ribbon-tab[aria-selected=true] {
+  background:#213044;color:white;box-shadow:inset 0 -3px var(--accent);
+}
+.cad-command span::after {content:"Ctrl K";margin-inline-start:12px;padding:1px 4px;border-radius:3px;background:#ffffff14;color:#c3d2e9;font:10px monospace}
+.cad-scroll:not([hidden]) {display:flex;align-items:stretch}
+.cad-scroll .cad-page {display:grid;place-items:center;width:23px;flex:none;background:#142030;color:var(--accent)}
+.cad-page svg {width:17px}
+.cad-scroll .cad-page:disabled {color:#506079}
+#viewer-ribbon-tools {
+  flex:1;align-items:stretch;gap:0;padding:0;scrollbar-width:none;overscroll-behavior-inline:contain;
+}
+#viewer-ribbon-tools::-webkit-scrollbar {display:none}
+#viewer-ribbon-tools .cad-panel {
+  --icon:#89c4ff;display:flex;flex:none;flex-direction:column;min-width:max-content;
+  border-inline-end:1px solid var(--edge);padding:5px 7px 0;gap:3px;
+}
+#viewer-ribbon-tools :is([data-panel=draw],[data-panel=dimensions],[data-panel=deliverables]) {--icon:#59ddcf}
+#viewer-ribbon-tools [data-panel=modify] {--icon:#ffbe78}
+#viewer-ribbon-tools [data-panel=blocks] {--icon:#c2a8ff}
+.cad-panel-tools {display:flex;align-items:center;gap:2px;flex:1;justify-content:center}
+#viewer-ribbon-tools[data-ribbon=view] .cad-panel-tools {
+  display:grid;grid-auto-flow:column;grid-template-rows:repeat(3,25px);gap:1px 4px;
+}
+#viewer-ribbon-tools .cad-panel-tools button {
+  color:#e0e9f6;background:transparent;border:1px solid transparent;border-radius:4px;
+  font-size:12px;font-weight:500;line-height:1.25;min-width:26px;height:52px;gap:5px;
+  transition:background-color 120ms ease,color 120ms ease;
+}
+#viewer-ribbon-tools[data-ribbon=view] .cad-panel-tools button {
+  flex-direction:row;justify-content:flex-start;gap:6px;padding-inline:6px;height:25px;width:100%;
+}
+#viewer-ribbon-tools .cad-panel-tools svg {width:17px;height:17px;color:var(--icon);stroke-width:1.75;flex:none}
+#viewer-ribbon-tools .cad-panel-tools button:disabled {opacity:.42}
+#viewer-ribbon-tools .cad-panel-tools button:not(:disabled):hover,
+.studio-viewer-ribbon button:not(:disabled):hover {color:white;background:#31465e}
+#viewer-ribbon-tools .cad-panel-tools button:is(.cad-tool-on,[aria-pressed=true]),
+.cad-utilities > button[aria-pressed=true] {background:#114b50;color:white;border-color:#39bdb5;box-shadow:none}
+.studio-viewer-ribbon button:focus-visible {outline:2px solid #70eddf;outline-offset:-2px}
+.cad-panel-name {color:var(--muted);text-align:center;font-size:11px;line-height:19px;white-space:nowrap;border-top:1px solid #ffffff0f}
+.cad-document {
+  background:#111c29;color:#b7c9df;min-height:35px;border-bottom:1px solid #354155;
+  white-space:nowrap;overflow-x:auto;scrollbar-width:thin;
+}
+.cad-document strong {display:flex;align-items:center;gap:6px;color:#edf6ff;min-width:70px;max-width:32%;padding-inline:6px}
+.cad-document bdi {text-overflow:ellipsis;overflow:hidden}
+.cad-document strong svg {color:#5ce0d1;flex:none}
+.cad-document [role=status] {color:#a7c1cf;font-size:11px}
+.cad-document select,.cad-document button.btn {background:#213247;color:#e7f4ff;border:1px solid #394d63;border-radius:5px;height:27px;min-height:0;font-size:12px;padding:2px 8px}
+.cad-document button.btn:hover {background:#285269}
+.viewer-expanded .qto-toolbar-bottom {background:#101b29;color:#bfd2e7;border-color:#33445b}
+.viewer-expanded .qto-toolbar-bottom > span {color:#d6e2f3}
+.viewer-expanded .qto-toolbar-bottom > span:last-child {color:#65e5d7}
+@media(min-width:961px){
+  #viewer-ribbon-tools [data-panel=draw] .cad-panel-tools {grid-template-rows:repeat(2,38px);grid-auto-columns:minmax(55px,max-content)}
+  #viewer-ribbon-tools[data-ribbon=view] [data-panel=draw] button {height:37px;font-weight:600}
+  #viewer-ribbon-tools [data-panel=draw] button svg {width:21px;height:21px}
+}
+@media(max-width:1150px){
+  .cad-wordmark,.cad-command span {display:none}
+  .studio-viewer-ribbon button.qto-ribbon-tab {padding-inline:9px}
+}
+@media(max-width:760px){
+  .studio-viewer-ribbon > .rib-toolbar {display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 4px;padding-inline:6px}
+  .studio-viewer-ribbon [role=tablist] {grid-column:1/-1;grid-row:2;overflow:auto;scrollbar-width:none}
+  .studio-viewer-ribbon button.qto-ribbon-tab {flex:1;min-height:34px;font-size:12px}
+  .cad-quick {display:none}
+  .studio-viewer-ribbon .cad-utilities {width:100%;overflow-x:auto;scrollbar-width:none}
+  .cad-utilities > button {min-width:32px;min-height:32px}
+  .cad-utilities .cad-command {padding:0 5px}
+  #viewer-ribbon-tools[data-ribbon=view] .cad-panel-tools {grid-template-rows:repeat(2,36px)}
+  #viewer-ribbon-tools[data-ribbon=view] .cad-panel-tools button {height:36px}
+  .cad-document {padding-inline:6px;gap:6px}
+  .cad-document strong {display:none}
+  .cad-document label,.cad-document button.btn {font-size:0;gap:0}
+  .cad-document select {font-size:12px;max-width:115px}
+  .cad-scroll .cad-page {width:27px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .cad-panel-tools {animation:cadReveal 140ms ease-out}
+  @keyframes cadReveal {from{opacity:.45;transform:translateY(-3px)}to{opacity:1;transform:none}}
+}
+@media(prefers-reduced-motion:reduce){
+  #viewer-ribbon-tools {scroll-behavior:auto}
+  #viewer-ribbon-tools .cad-panel-tools button {transition:none}
+}
+
+@media (max-width:760px) { .cad-utilities > button.hidden { display:none } }

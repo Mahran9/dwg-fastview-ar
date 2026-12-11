@@ -1,4 +1,4 @@
-import { ArrowUpRight, Circle, FileText, FolderOpen, Minus, Plus, Square } from "lucide-react";
+import { ArrowUpRight, Spline, PenTool, Circle, FileText, FolderOpen, Minus, Plus, Square } from "lucide-react";
 import { dateLocale, t, td } from "../i18n";
 import type { BlueprintSheet } from "../types";
 import type { NewDrawingTool } from "../components/BlueprintViewer";
@@ -19,6 +19,9 @@ const tools = [
   { mode: "drawLine", label: "خط", Icon: Minus },
   { mode: "drawRect", label: "مستطيل", Icon: Square },
   { mode: "drawCircle", label: "دائرة", Icon: Circle },
+  { mode: "drawArc", label: "قوس", Icon: Spline },
+  { mode: "drawEllipse", label: "ناقص", Icon: Circle },
+  { mode: "drawPolyline", label: "متعدد", Icon: PenTool },
 ] as const;
 
 export function StudioHome({ sheets, recentFiles, draftStatuses, draftNotice, onNewDrawing, onOpenFile, onOpenDrawing }: Props) {
@@ -56,7 +59,7 @@ export function StudioHome({ sheets, recentFiles, draftStatuses, draftNotice, on
           <h3 id="studio-tools-title">{t("أدوات الإنشاء السريع")}</h3>
           <div className="studio-tools">
             {tools.map(({ mode, label, Icon }) => (
-              <button key={mode} type="button" className="studio-tool" onClick={() => onNewDrawing(mode)}>
+              <button key={mode} type="button" className="studio-tool" data-launch={mode} onClick={() => onNewDrawing(mode)}>
                 <span className="studio-tool__icon"><Icon aria-hidden="true" /></span>
                 <span>{t(label)}</span>
                 <ArrowUpRight className="studio-arrow" aria-hidden="true" />

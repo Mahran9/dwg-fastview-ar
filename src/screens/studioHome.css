@@ -18,7 +18,7 @@
   grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
   align-items: stretch;
   overflow: hidden;
-  min-height: 21rem;
+  min-height: 16rem;
   border: 1px solid #29415a;
   border-radius: 1.5rem;
   background: linear-gradient(125deg, #101d30 12%, #162f43 70%, #153745);
@@ -29,13 +29,13 @@
 .studio-hero__content {
   align-self: center;
   z-index: 1;
-  padding: clamp(1.5rem, 5vw, 4.25rem);
+  padding: clamp(1.5rem, 3.4vw, 3rem);
 }
 
 .studio-hero h2 {
   margin: 0;
   max-width: 15ch;
-  font-size: clamp(2rem, 5vw, 4.4rem);
+  font-size: clamp(2rem, 3.3vw, 3.25rem);
   line-height: 1.08;
   letter-spacing: -0.055em;
   font-weight: 720;
@@ -135,6 +135,8 @@
 
 .studio-section { margin-block-start: clamp(1.6rem, 3.8vw, 2.8rem); }
 .studio-section h3 { margin: 0 0 0.8rem; font-size: 1.05rem; font-weight: 700; }
+.studio-tool[data-launch="drawEllipse"] .studio-tool__icon svg {transform:rotate(-28deg) scaleY(.63)}
+.studio-tool[data-launch="drawLine"] .studio-tool__icon svg {transform:rotate(-35deg)}
 .studio-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; }
 
 .studio-tool, .studio-drawing {

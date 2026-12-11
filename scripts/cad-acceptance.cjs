@@ -168,6 +168,59 @@ async function run() {
   }
   assert.equal(await evaluate("document.documentElement.lang"), "en");
   assert.equal(await evaluate("document.documentElement.dir"), "ltr");
+  if(process.argv.includes("--ribbon-proof")){
+    const shot=async name=>{
+      await pause(450);
+      const result=await cdp("Page.captureScreenshot",{format:"png"});
+      fs.writeFileSync(path.join(root,".wrangler",name+".png"),Buffer.from(result.data,"base64"));
+    };
+    await click(button("New Drawing",home),"blank");
+    await shot("workspace-en");
+    const fold=query("[data-fold-ribbon]");
+    const ribbonSize=()=>evaluate(query(".studio-viewer-ribbon")+".offsetHeight");
+    const expanded=await ribbonSize();
+    await click(fold,"fold");
+    assert((await ribbonSize())<expanded-60);
+    await click(query(".cad-command"),"commands with collapsed ribbon");
+    await until(()=>evaluate("Boolean(document.querySelector('[data-cad-command]'))"),"quick commands");
+    await key("Escape",27);
+    await click(fold,"restore ribbon");
+    await pause(300);
+    assert.equal(await ribbonSize(),expanded);
+    await click(query('[data-page="end"]'),"show last panels");
+    await until(()=>evaluate("Math.abs("+ribbon+".scrollLeft)>20"),"scroll English");
+    await click(query('[data-page="start"]'),"first tools");
+    await pause(500);
+    await tab("Measure");
+    await shot("workspace-measure");
+    await tab("View");
+    await back();
+    for(const mode of ["drawArc","drawEllipse","drawPolyline"]){
+      await click(query("[data-launch="+mode+"]"),mode);
+      await until(()=>evaluate("Boolean(document.querySelector('[data-panel=draw] button[aria-pressed=true]'))"),"active "+mode);
+      await back();
+    }
+    await click(button("New Drawing",home),"reopen drawing");
+    await back();
+    await click(query('[aria-label="Change Language"]'),"switch");
+    await click(query('[role="menuitemradio"][lang="ar"]'),"Arabic");
+    await until(()=>evaluate("document.documentElement.dir==='rtl'"),"RTL");
+    await click(button("إنشاء مخطط جديد",home),"blank ar");
+    await shot("workspace-ar");
+    const panel=await cdp("Page.captureScreenshot",{format:"png",clip:{x:0,y:0,width:1366,height:180,scale:1}});
+    fs.writeFileSync(path.join(root,".wrangler","cad-studio-ribbon-ar.png"),Buffer.from(panel.data,"base64"));
+    await size(390,844);
+    await shot("workspace-mobile");
+    assert(await evaluate("document.documentElement.scrollWidth<=390"));
+    await click(query('[data-page="end"]'),"Arabic tools");
+    await until(()=>evaluate(ribbon+".scrollLeft < -40"),"RTL scroll");
+    await click(fold,"mobile fold");
+    assert(await evaluate(ribbon+".offsetHeight===0"));
+    await click(fold,"restore");
+    console.log("PASS RTL/LTR paging, fold, quick commands, home shortcuts and mobile workspace");
+    assert.deepEqual(errors,[]);
+    return;
+  }
   if (process.argv.includes("--benchmark-text")) {
     const startup=await evaluate("performance.now()");
     await click(button("New Drawing",home),"blank");
@@ -878,7 +931,7 @@ async function run() {
   await clickPoint(await svgPoint(560,350));
   const grip = query('[data-grip="1"]');
   await until(() => evaluate(`Boolean(${grip})`), "endpoint grip visible");
-  await click(button("Rotate", ribbon), "rotate view");
+  await click(button("Rotate View", ribbon), "rotate view");
   await pause(250);
   const span = async () => Math.abs((await svgPoint(580,350)).y - (await svgPoint(420,350)).y);
   const rotated = await span();

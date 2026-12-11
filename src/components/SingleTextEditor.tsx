@@ -3,7 +3,7 @@ import { t as tr } from "../i18n";
 import { validTextStyle, type DrawnElement } from "../cad/drawingDocument";
 import { parseDrawingNumber } from "../cad/engineeringCoordinates";
 import { cadTextDirection } from "../utils/cad/cadTextDirection";
-import { paragraphFont, paragraphRows } from "../cad/paragraphLayout";
+import { deletionRange, paragraphFont, paragraphRows } from "../cad/paragraphLayout";
 
 type Style = NonNullable<DrawnElement["textStyle"]>;
 export function DrawingTextEditor({ element, engineering, close, save }: {
@@ -29,7 +29,14 @@ export function DrawingTextEditor({ element, engineering, close, save }: {
   const field = "block w-full rounded border border-slate-500 bg-slate-900 p-2 text-sm text-white focus:border-teal-300";
   return <dialog ref={dialog} onCancel={close} aria-label={tr("خصائص النص")} data-text-editor
     className="m-auto w-[min(92vw,440px)] rounded-xl bg-slate-800 p-5 text-slate-100 shadow-2xl backdrop:bg-slate-950/40">
-    <form className="grid gap-4 text-xs" onSubmit={e => {
+    <form className="grid gap-4 text-xs" onKeyDown={e=>{
+      if (e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey ||
+          (e.key!=="Backspace" && e.key!=="Delete")) return;
+      const field=e.target;
+      if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || field.name!=="text") return;
+      const range=deletionRange(field.value,field.selectionStart!,field.selectionEnd!,e.key==="Backspace");
+      if (range) field.setSelectionRange(...range);
+    }} onSubmit={e => {
       e.preventDefault();
       if (validTextStyle(style, "mtext", text)) save({...element, text, textStyle: style});
     }}>
@@ -57,7 +64,7 @@ export function DrawingTextEditor({ element, engineering, close, save }: {
               <div key={i} dir={row.direction} className="whitespace-pre">{row.value || " "}</div>)}
           </div>
         </div> :
-        <div className="overflow-auto whitespace-pre rounded bg-slate-950 p-3 text-lg" dir={cadTextDirection(text)} style={{textAlign:align}}>{text || " "}</div>}
+        <div className="overflow-auto whitespace-pre rounded bg-slate-950 p-3 text-lg" dir={cadTextDirection(text)} style={{textAlign:align,fontFamily:paragraphFont}}>{text || " "}</div>}
       {paragraph && !valid && <p className="text-amber-200">{tr("عرض الصندوق من 0.1 إلى 100000 والتباعد من 1 إلى 5.")}</p>}
       {!valid && <p role="status" className="text-amber-200">{tr("أدخل نصاً وحجماً بين 0.1 و1000 وزاوية بين ‎−360 و360.")}</p>}
       <div className="flex justify-end gap-2">

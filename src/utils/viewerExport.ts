@@ -162,6 +162,7 @@ export function printSheet(
   blob: Blob, title: string, width: number, height: number, language: "ar" | "en",
   textRuns: CanvasTextRun[], drawingOverlay?: SVGSVGElement, fitCadLabels = false,
   direct?: {name:string; done:(success:boolean)=>void},
+  ink?: DOMRect,
 ) {
   const url = URL.createObjectURL(blob);
   const f = document.createElement("iframe");
@@ -184,6 +185,19 @@ export function printSheet(
       right = Math.max(right, Math.min(width * 1.5, bounds.right + 6));
       top = Math.min(top, Math.max(-height / 2, bounds.top - 6));
       bottom = Math.max(bottom, Math.min(height * 1.5, bounds.bottom + 6));
+    }
+  }
+  // Expand the paper and the native overlay together, keeping pins and
+  // the background in the original coordinate system.
+  if (ink && drawingOverlay) {
+    const view=drawingOverlay.viewBox.baseVal;
+    if (view.width>0 && view.height>0) {
+      const sx=width/view.width, sy=height/view.height;
+      left=Math.min(left,(ink.x-view.x)*sx-12);
+      top=Math.min(top,(ink.y-view.y)*sy-12);
+      right=Math.max(right,(ink.x+ink.width-view.x)*sx+12);
+      bottom=Math.max(bottom,(ink.y+ink.height-view.y)*sy+12);
+      drawingOverlay.setAttribute("viewBox", [view.x+left/sx,view.y+top/sy,(right-left)/sx,(bottom-top)/sy].join(" "));
     }
   }
   const plotWidth = right - left, plotHeight = bottom - top;
@@ -233,7 +247,7 @@ export function printSheet(
   if (drawingOverlay) {
     const drawing = d.importNode(drawingOverlay, true);
     drawing.removeAttribute("style");
-    drawing.setAttribute("class", "drawing-plane");
+    drawing.setAttribute("class", ink ? "expanded-drawing" : "drawing-plane");
     sheet.append(drawing);
   }
   d.body.append(sheet);

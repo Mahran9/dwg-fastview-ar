@@ -168,6 +168,33 @@ async function run() {
   }
   assert.equal(await evaluate("document.documentElement.lang"), "en");
   assert.equal(await evaluate("document.documentElement.dir"), "ltr");
+  if (process.argv.includes("--benchmark-text")) {
+    const startup=await evaluate("performance.now()");
+    await click(button("New Drawing",home),"blank");
+    await click(button("Multiline Text",ribbon),"MTEXT");
+    await pause(350);
+    await pointer(.3,.3);
+    await until(()=>evaluate("Boolean(document.querySelector('[data-text-editor] textarea'))"),"editor");
+    const result=await evaluate(`(async()=>{
+      const node=document.querySelector('[data-text-editor] textarea');
+      const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+      const timings=[],frames=[];
+      for(let i=0;i<25;i++){
+        const start=await frame(), now=performance.now();
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(node,"مِقْطَعٌ عَرَبِيّ CAD-42 مدخل ١٢ ".repeat(40)+i);
+        node.dispatchEvent(new Event("input",{bubbles:true}));
+        await Promise.resolve();
+        void node.closest("form").offsetHeight;
+        timings.push(performance.now()-now);
+        frames.push((await frame())-start);
+      }
+      const median=a=>a.slice(5).sort((a,b)=>a-b)[10];
+      return {inputMs:median(timings),frameMs:median(frames),length:node.value.length};
+    })()`);
+    console.log({startup,...result,heapMiB:(await cdp("Runtime.getHeapUsage")).usedSize/1048576});
+    assert.deepEqual(errors,[]);
+    return;
+  }
   if (process.argv.includes("--benchmark-mvp")) {
     const runBenchmark = require("./benchmark-native-mvp.cjs");
     await runBenchmark({ evaluate, until, click, button, ribbon, back, home, cdp });
@@ -1021,6 +1048,7 @@ async function run() {
       assert(copied.includes(paragraphText.replace(/\n/g,"")));
       assert(result.selection.includes("مِقْطَعٌ عَرَبِيّ (CAD-42)"));
       assert(result.selection.includes("Level 02 مدخل"));
+      assert(copied.includes("EDGE-91"));
     }
     else {
       assert(result.unit);
@@ -1032,6 +1060,16 @@ async function run() {
     const frame = "document.querySelector('iframe[data-cad-print]')";
     await until(() => evaluate("Boolean(" + frame + "?.contentDocument?.querySelector('main>img')?.naturalWidth)"), "print frame image ready");
     const overlay = await evaluate("[..." + frame + ".contentDocument.querySelectorAll('main svg text')].map(node=>({text:node.textContent,direction:node.getAttribute('direction'),anchor:node.getAttribute('text-anchor')}))");
+    if (output.includes("native")) {
+      const inside=await evaluate(`(()=>{
+        const sheet=${frame}.contentDocument.querySelector('main'),r=sheet.getBoundingClientRect();
+        return [...sheet.querySelectorAll('svg text')].every(n=>{
+          const b=n.getBoundingClientRect();
+          return b.left>=r.left-1 && b.right<=r.right+1 && b.top>=r.top-1 && b.bottom<=r.bottom+1;
+        });
+      })()`);
+      assert(inside,"all rotated and legacy labels inside paper");
+    }
     for (const label of expected) {
       assert(overlay.some((row) => row.text.includes(label.text) && row.direction === label.direction && row.anchor === label.anchor), JSON.stringify(overlay));
     }
@@ -1115,6 +1153,13 @@ async function run() {
   await pointer(0.28,0.30);
   const area=query("[data-text-editor] textarea");
   await until(()=>evaluate(`document.activeElement===${area}`),"paragraph editor focused");
+  await cdp("Input.insertText",{text:"بِتّ"});
+  await key("ArrowRight",39);
+  assert.equal(await evaluate(`${area}.selectionStart`),2);
+  await key("Delete",46);
+  assert.equal(await evaluate(`${area}.value`),"بِ");
+  await key("Backspace",8);
+  assert.equal(await evaluate(`${area}.value`),"");
   const paragraphText="مِقْطَعٌ عَرَبِيّ (CAD-42) لوحة المداخل والمخارج\nLevel 02 مدخل";
   await cdp("Input.insertText",{text:paragraphText+"X!"});
   await key("ArrowLeft",37);
@@ -1150,6 +1195,19 @@ async function run() {
   await until(()=>evaluate(`${rows}.length>=3`),"restore original wrap");
   await saved();
   console.log("PASS MTEXT insertion, Arabic editing, directions, wrapping, v6, reopening and undo");
+  await back();
+  const legacy=JSON.parse(native);
+  const edge={id:"legacy-label",type:"mtext",layerId:"0",color:"#0d9488",points:[{x:.98,y:-.12}],text:"EDGE-91 مدخل قديم"};
+  legacy.document.entities=[edge];
+  await upload("legacy-label.cadstudio",JSON.stringify(legacy),"application/json");
+  await until(()=>evaluate(`${rows}[0]?.textContent==="EDGE-91 مدخل قديم"`),"read v1 label unchanged");
+  await saved();
+  await back();
+  storedParagraph.document.entities.push(edge,{...edge,id:"top-label",points:[{x:.03,y:-.02}],text:"TOP-92 مخطط",textStyle:{height:18,angle:25,align:"left"}});
+  await upload("edge-labels.cadstudio",JSON.stringify(storedParagraph),"application/json");
+  await until(()=>evaluate(`${rows}.some(n=>n.textContent.includes("EDGE-91"))`),"edge labels loaded");
+  await saved();
+  await pause(350);
   await printPdf("cad-app-arabic-native.pdf", [{text:"مِقْطَعٌ", direction:"rtl", anchor:"end"},{text:"CAD-57",direction:"rtl",anchor:"middle"}]);
   console.log("Native PDF extraction and search",JSON.stringify(await searchPrinted("native")));
   assert.deepEqual(errors, []);

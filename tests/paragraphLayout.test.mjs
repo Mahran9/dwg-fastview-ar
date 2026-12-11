@@ -1,11 +1,37 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {paragraphRows} from "../src/cad/paragraphLayout.ts";
+import {paragraphRows,deletionRange} from "../src/cad/paragraphLayout.ts";
 import {createDrawingDocument,modifyDrawing,updateDrawingFromStage,undoDrawing,redoDrawing} from "../src/cad/drawingDocument.ts";
 import {encodeDrawingSnapshot,decodeDrawingSnapshot} from "../src/cad/drawingSnapshot.ts";
 
 const segmenter=new Intl.Segmenter("ar",{granularity:"grapheme"});
 const measure=text=>Array.from(segmenter.segment(text)).length;
+test("CAD measurements keep their glue and punctuation under narrow wrapping",()=>{
+  for(const glue of ["\u00a0","\u202f","\u2060","\u2011","\ufeff"]) {
+    const unit="١٠"+glue+"مم";
+    assert.deepEqual(paragraphRows("باب "+unit,3,measure).map(r=>r.value),["باب ",unit]);
+  }
+  for(const value of ["(مدخل)،","بوابة؟","باب؛","«مدخل»","١٫٥","1.2"]) {
+    const rows=paragraphRows(value,2,measure);
+    assert.equal(rows.map(r=>r.value).join(""),value);
+    assert(rows.every(r=>!/[«(]$/u.test(r.value) && !/^[»)،؟؛٫.]/u.test(r.value)));
+  }
+});
+test("deletion expands partial selections and never strands a combining mark",()=>{
+  const text="بِتّ";
+  assert.deepEqual(deletionRange(text,2,2,true),[0,2]);
+  assert.deepEqual(deletionRange(text,2,2,false),[2,4]);
+  assert.deepEqual(deletionRange(text,1,3,false),[0,4]);
+  assert.equal(deletionRange(text,0,0,true),null);
+  assert.equal(deletionRange(text,4,4,false),null);
+  assert.deepEqual(deletionRange("👩‍💻",5,5,true),[0,5]);
+});
+test("repeated labels reuse measurement for the current layout only",()=>{
+  let calls=0;
+  const rows=paragraphRows("باب ".repeat(500),8,value=>{calls++;return value.length});
+  assert.equal(rows.length,250);
+  assert(calls<=4);
+});
 test("paragraphs keep logical text, explicit empty lines and direction after wrapping",()=>{
   const value="مدخل 1234 باب\n\nRoom مدخل";
   const rows=paragraphRows(value,5,measure);

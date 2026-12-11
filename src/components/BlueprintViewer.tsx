@@ -900,6 +900,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const odd = q % 2 === 1;
     if (engineeringUnit && drawnElements.length) {
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      const svg = draftSvgRef.current;
+      if (svg?.querySelector("text")) {
+        const box=svg.getBBox();
+        minX=box.x/STAGE_W; minY=box.y/STAGE_H;
+        maxX=(box.x+box.width)/STAGE_W; maxY=(box.y+box.height)/STAGE_H;
+      }
       for (const { bounds } of draftPicking?.shapes ?? []) {
         minX = Math.min(minX, bounds.minX / STAGE_W); maxX = Math.max(maxX, bounds.maxX / STAGE_W);
         minY = Math.min(minY, bounds.minY / STAGE_H); maxY = Math.max(maxY, bounds.maxY / STAGE_H);
@@ -2602,7 +2608,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const printing = how === "print" || how === "pdf";
     const image = imgRef.current;
     const textRuns: CanvasTextRun[] = [];
-    const drawingOverlay = printing && draftSvgRef.current ? draftSvgRef.current.cloneNode(true) as SVGSVGElement : undefined;
+    const liveDrawing = printing ? draftSvgRef.current : null;
+    const drawingOverlay = liveDrawing?.cloneNode(true) as SVGSVGElement | undefined;
+    const ink = isTemporaryDrawing && liveDrawing?.querySelector("text") ? liveDrawing.getBBox() : undefined;
     if (drawingOverlay) {
       const x = dxfView || !image?.naturalWidth ? 0 : imgOx * size.w / STAGE_W;
       const y = dxfView || !image?.naturalWidth ? 0 : imgOy * size.h / STAGE_H;
@@ -2639,7 +2647,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         how === "pdf" ? {name:name.replace(/\.png$/, ".pdf"), done:success=>{
           setSavingPdf(false);
           setNote(tr(success ? "تم تجهيز ملف PDF" : "تعذر إنشاء ملف PDF"));
-        }} : undefined);
+        }} : undefined, ink);
     }
     else { const r = await shareBlob(blob, name, sheet.title); setNote(r === "saved" ? tr("المشاركة غير متاحة هنا: حُفظت الصورة بدلاً منها") : r === "shared" ? tr("تمت المشاركة") : ""); }
   };
@@ -2844,7 +2852,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         const anchor = align === "center" ? "middle" : (align === "right") === (direction === "rtl") ? "start" : "end";
         return <text key={i} data-single-text={i} x={tx} y={ty} fill={color} direction={direction}
           textAnchor={anchor} transform={`rotate(${-angle} ${tx} ${ty})`} fontSize={height * draftHeight / STAGE_H}
-          fontFamily="Segoe UI, Tahoma, Arial, sans-serif" style={{unicodeBidi:"isolate",whiteSpace:"pre"}}>{el.text}</text>;
+          fontFamily={paragraphFont} style={{unicodeBidi:"isolate",whiteSpace:"pre"}}>{el.text}</text>;
       }
       return (
         <g key={i}>
@@ -2852,7 +2860,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             const direction = cadTextDirection(ln);
             return (
               <text key={li} data-mtext={i} x={tx} y={ty + li * (14 / zoom)} fill={color} fontSize={12 / zoom}
-                fontFamily="Segoe UI, Tahoma, Arial, sans-serif" dominantBaseline="alphabetic" direction={direction}
+                fontFamily={paragraphFont} dominantBaseline="alphabetic" direction={direction}
                 textAnchor={direction === "rtl" ? "end" : "start"} style={{ unicodeBidi: "isolate" }} pointerEvents="none">{ln}</text>
             );
           })}

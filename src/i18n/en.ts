@@ -144,6 +144,7 @@ export const EN: Record<string, string> = {
   "توقف تصدير DXF. عناصر غير مدعومة ({0})، الأنواع {1}": "DXF export stopped. Unsupported entities ({0}) of types {1}",
   "توقّف تصدير الملف المستورد لحماية التهشير من الفقد. احتفظ بملف DXF الأصلي أو صدّر نسخة PDF.": "Export stopped to preserve imported hatches. Keep the original DXF or export a PDF copy.",
   "تعذر تصدير الرسم. تحقق من المراجع والهندسة وحدود حجم DXF.": "Drawing export failed. Check references, geometry and DXF limits.",
+  "تعذر تصدير النص إلى DXF. تحقق من خصائصه وأزل المحارف غير المدعومة.": "DXF text export failed. Check the text properties and remove unsupported characters.",
   "نمط التعبئة": "Hatch pattern",
   "تهشير خطي": "Parallel lines",
   "زاوية التهشير": "Hatch angle",

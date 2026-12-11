@@ -1,12 +1,13 @@
-import type {DrawingLayer,DrawnElement,DrawingPoint} from "./drawingDocument.ts";
+import {validTextStyle,type DrawingLayer,type DrawnElement,type DrawingPoint} from "./drawingDocument.ts";
 import {validHatch,hatchDepths} from "./solidHatch.ts";
 import {validBlocks,type BlockDefinition} from "./blocks.ts";
-import {ENGINEERING_UNITS,stageToEngineering,type EngineeringUnit} from "./engineeringCoordinates.ts";
+import {ENGINEERING_UNITS,isEngineeringUnit,stageToEngineering,type EngineeringUnit} from "./engineeringCoordinates.ts";
 import {ellipseAxes,ellipsePrincipalAxes} from "./ellipseGeometry.ts";
 import {checkDxfExpansion,checkDxfSize,checkDxfText,DXF_MAX_BYTES} from "../utils/cad/dxfImportPolicy.ts";
 
 // AC1021 stores names as UTF-8. Definition points already have the base subtracted.
 export function blockDxf(elements:readonly DrawnElement[],defs:readonly BlockDefinition[],layers:readonly DrawingLayer[],unit:EngineeringUnit){
+  if(!isEngineeringUnit(unit)) throw Error("units");
   if(!validBlocks(defs,elements)) throw Error("blocks");
   const names=new Map(layers.map(l=>[l.id,l.name]));
   const factor=ENGINEERING_UNITS[unit];
@@ -52,6 +53,12 @@ export function blockDxf(elements:readonly DrawnElement[],defs:readonly BlockDef
   const layerTable=table("LAYER",layers.length);
   for(const l of layers) put(0,"LAYER",5,handle(),330,layerTable,100,"AcDbSymbolTableRecord",100,"AcDbLayerTableRecord",2,l.name,70,0,62,l.visible===false?-7:7,6,"CONTINUOUS");
   put(0,"ENDTAB");
+  const hasText=elements.some(el=>el.type==="mtext");
+  if(hasText){
+    const styles=table("STYLE",1);
+    put(0,"STYLE",5,handle(),330,styles,100,"AcDbSymbolTableRecord",100,"AcDbTextStyleTableRecord",
+      2,"CAD_STUDIO_TEXT",70,0,40,0,41,1,50,0,71,0,42,1,3,"arial.ttf",4,"",0,"ENDTAB");
+  }
   const tableId=table("BLOCK_RECORD",records.size);
   for(const [name,id] of records) put(0,"BLOCK_RECORD",5,id,330,tableId,100,"AcDbSymbolTableRecord",100,"AcDbBlockTableRecord",2,name,70,{mm:4,cm:5,m:6}[unit],280,1,281,0);
   put(0,"ENDTAB");
@@ -71,6 +78,37 @@ export function blockDxf(elements:readonly DrawnElement[],defs:readonly BlockDef
       put(100,"AcDb"+subclass);
     }
     switch(el.type){
+      case "mtext":{
+        if(local || pts.length!==1 || !Number.isFinite(a?.x) || !Number.isFinite(a?.y) ||
+          !validTextStyle(el.textStyle,el.type,el.text) ||
+          !el.text || /[\u0000-\u0009\u000b-\u001f\u007f^\p{Surrogate}]|%%|%<|\\[UM]\+/u.test(el.text) ||
+          !/^#(?:[a-f0-9]{3}|[a-f0-9]{6})$/i.test(el.color)) throw Error("dxf-text");
+        const {height,angle:rotation,align,paragraph}=el.textStyle;
+        const justification={left:0,center:1,right:2}[align];
+        const h=height/factor;
+        if(!paragraph){
+          if(new TextEncoder().encode(el.text).length>255) throw Error("dxf-text");
+          begin("TEXT","Text");
+          point(a);
+          put(40,h,1,el.text,50,rotation,7,"CAD_STUDIO_TEXT",72,justification);
+          if(justification) point(a,1);
+          put(100,"AcDbText",73,0);
+          break;
+        }
+        const radians=rotation*Math.PI/180;
+        const cos=Math.cos(radians),sin=Math.sin(radians);
+        // CAD Studio stores the left edge at the first baseline. DXF stores
+        // the corresponding attachment on the top edge of the reference box.
+        const offset=paragraph.width/factor*justification/2;
+        begin("MTEXT","MText");
+        point({x:a.x+offset*cos-h*sin,y:a.y+offset*sin+h*cos});
+        put(40,h,41,paragraph.width/factor,71,1+justification,72,1,7,"CAD_STUDIO_TEXT",
+          11,cos,21,sin,31,0,73,2,44,paragraph.spacing*3/5);
+        const encoded=el.text.replace(/[\\{}]/g,"\\$&").replace(/\n/g,"\\P");
+        const chars=Array.from(encoded);
+        for(let i=0;i<chars.length;i+=250) put(i+250<chars.length?3:1,chars.slice(i,i+250).join(""));
+        break;
+      }
       case "hatch":{
         const spec=el.hatch!;
         const {lines}=spec;

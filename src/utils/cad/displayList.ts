@@ -111,7 +111,7 @@ const entityLw = (e: any): number => (typeof e?.lineweight === "number" ? e.line
 
 /** Raw text as shown: MTEXT formatting removed, %%c / \U+ codes decoded. */
 export function cleanCadText(raw: string): string {
-  return String(raw ?? "")
+  return String(raw ?? "").split(/(\\[\\{}])/g).map((part, index) => index % 2 ? part.slice(1) : part
     .replace(/\\U\+([0-9A-Fa-f]{4})/g, (_m, h) => String.fromCharCode(parseInt(h, 16)))
     .replace(/\\M\+[0-9A-Fa-f]{5}/g, "")
     .replace(/%%[cC]/g, "Ø").replace(/%%[dD]/g, "°").replace(/%%[pP]/g, "±").replace(/%%[uUoOkK]/g, "")
@@ -120,9 +120,9 @@ export function cleanCadText(raw: string): string {
     .replace(/\\S([^;^#/]*)[\^#/]([^;]*);/g, "$1/$2")
     .replace(/\\[ACFHQTWfhqtwcp][^;]*;/g, "")
     .replace(/\\[LlOoKkNn~]/g, (m) => (m === "\\~" ? " " : ""))
-    .replace(/\\\\/g, "\\")
     .replace(/[{}]/g, "")
-    .replace(/[ \t]+/g, " ")
+    .replace(/[ \t]+/g, " "))
+    .join("")
     .trim();
 }
 
@@ -181,7 +181,7 @@ function textAnchor(e: any): { p: XY; h: number; v: number } {
 }
 
 function pushText(g: EntityGeom, e: any, ctx: Ctx, depth: number, m: M, raw: string, p: XY, height: number, rotDeg: number, hAlign: number, vAlign: number, mtext: boolean, wrap = 0) {
-  const text = cleanCadText(raw);
+  const text = !mtext && e.styleName === "CAD_STUDIO_TEXT" ? raw : cleanCadText(raw);
   if (!text) return;
   const k = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) || 1;
   const mirrored = m[0] * m[3] - m[1] * m[2] < 0;

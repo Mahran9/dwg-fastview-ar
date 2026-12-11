@@ -265,6 +265,12 @@ async function run() {
     fs.writeFileSync(path.join(scratch,"mixed.cadstudio"),mixed);
     await upload("mixed.cadstudio",mixed,"application/json");
     await ready(query("[data-draft-geometry] [data-block]"));
+    await tab("Export");
+    await evaluate("window.copyDxf=''");
+    await click(button("Export Drawing Entities",ribbon),"export Arabic TEXT and MTEXT");
+    const textDxf=await until(()=>evaluate("window.copyDxf"),"Arabic text DXF");
+    fs.writeFileSync(path.join(scratch,"arabic-6z.dxf"),textDxf);
+    assert(textDxf.includes("مَدْخَل CAD-42") && textDxf.includes("مدخل A-12\\P\\PLevel 02"));
     for(const name of ["fallback-6e","mixed-6d"]){
       if(name==="fallback-6e")await evaluate("window.realFetch=window.fetch;window.fetch=(url,...args)=>String(url).includes('NotoSansArabic')?Promise.reject(Error('font offline')):window.realFetch(url,...args)");
       await prepare();
@@ -275,6 +281,10 @@ async function run() {
       await capturePdf(name);
       await evaluate("window.fetch=window.realFetch");
     }
+    await back();
+    await upload("arabic-6z.dxf",textDxf,"application/dxf");
+    await ready(query("[data-dxf-import-report]"));
+    assert(await evaluate("document.querySelector('[data-dxf-import-report] summary').textContent.includes('9 entities')"));
     await back();
     await upload("page.pdf",samplePdf(true),"application/pdf");
     await ready(query("img[src^='data:image']"));await pause(450);

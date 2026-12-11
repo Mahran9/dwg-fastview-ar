@@ -2584,19 +2584,22 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
 
   const exportCadEntitiesDxf = async () => {
-    const unsupported=drawnElements.filter(({type})=>!["line","rect","circle","polyline","arc","ellipse","insert","hatch"].includes(type));
+    const unsupported=drawnElements.filter(({type})=>!["line","rect","circle","polyline","arc","ellipse","insert","hatch","mtext"].includes(type));
     if (isTemporaryDrawing && unsupported.length) {
       onNote?.(tr("توقف تصدير DXF. عناصر غير مدعومة ({0})، الأنواع {1}",[unsupported.length,[...new Set(unsupported.map(e=>e.type))].join(", ")]));
       return;
     }
     const layers = drawingLayers && drawingLayers.layers.length > 1 ? drawingLayers.layers : undefined;
-    if(isTemporaryDrawing && (definitions?.length || drawnElements.some(e=>e.type==="insert" || e.type==="hatch"))){
+    if(isTemporaryDrawing && (definitions?.length || drawnElements.some(e=>e.type==="insert" || e.type==="hatch" || e.type==="mtext"))){
       if(!engineeringUnit || !drawingLayers){onNote?.(tr("اختر وحدة الرسم أولاً"));return;}
       try {
         const {blockDxf}=await import("../cad/blockDxf");
         downloadDrawingDxf(blockDxf(drawnElements,definitions??[],drawingLayers.layers,engineeringUnit));
-      } catch {
-        onNote?.(tr("تعذر تصدير الرسم. تحقق من المراجع والهندسة وحدود حجم DXF."));
+      } catch (error) {
+        const invalidText=error instanceof Error && error.message==="dxf-text";
+        onNote?.(tr(invalidText
+          ? "تعذر تصدير النص إلى DXF. تحقق من خصائصه وأزل المحارف غير المدعومة."
+          : "تعذر تصدير الرسم. تحقق من المراجع والهندسة وحدود حجم DXF."));
       }
       return;
     }

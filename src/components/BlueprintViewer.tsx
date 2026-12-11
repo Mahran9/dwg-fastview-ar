@@ -84,7 +84,8 @@ import { renderSheetForExport, canvasToBlob, downloadBlob, printSheet, shareBlob
 import { cadTextDirection } from "../utils/cad/cadTextDirection";
 import { DrawingTextEditor } from "./SingleTextEditor";
 import { DrawingDimension } from "./DrawingDimension";
-import {makeHatch,hatchGeometry} from "../cad/solidHatch";
+import {HatchGraphics} from "./HatchGraphics";
+import {makeHatch,hatchGeometry,lineSettings} from "../cad/solidHatch";
 import {blockInstance,blockGeometry,makeBlock,validBlocks,type BlockDefinition} from "../cad/blocks";
 import {BlockGraphics} from "./BlockGraphics";
 import {placeAngular} from "../cad/angularDimension";
@@ -451,6 +452,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [blockRotation,setBlockRotation]=useState("0");
   const hatchTool=isTemporaryDrawing && toolMode==="hatch";
   const [hatchIds,setHatchIds]=useState<ReadonlySet<string>>(new Set());
+  const [linearFill,setLinearFill]=useState(false);
+  const [fillAngle,setFillAngle]=useState("45");
+  const [fillPitch,setFillPitch]=useState("");
+  const pitchDefault=engineeringUnit==="m"?"0.01":engineeringUnit==="cm"?"1":"10";
+  const angleValue=parseDrawingNumber(fillAngle),pitchValue=parseDrawingNumber(fillPitch);
+  const hatchLines=useMemo(()=>engineeringUnit && angleValue!==null && pitchValue!==null
+    ? lineSettings(angleValue,pitchValue,engineeringUnit):null,[engineeringUnit,angleValue,pitchValue]);
   const [hatchColor,setHatchColor]=useState("#0891b2");
   const [transparency,setTransparency]=useState(55);
   const blockTool=isTemporaryDrawing && (toolMode==="block" || toolMode==="insert");
@@ -859,8 +867,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if(!hatchTool || !engineeringUnit) return null;
     const boundaries=visibleDrawnElements.filter(el=>el.id && hatchIds.has(el.id));
     if(boundaries.length!==hatchIds.size) return null;
-    return makeHatch(boundaries,hatchColor,100-transparency);
-  },[hatchTool,engineeringUnit,hatchIds,hatchColor,transparency,visibleDrawnElements]);
+    const solid=makeHatch(boundaries,hatchColor,100-transparency);
+    if(!linearFill) return solid;
+    return solid?.hatch && hatchLines ? {...solid,hatch:{...solid.hatch,lines:hatchLines}}:null;
+  },[hatchTool,engineeringUnit,hatchIds,hatchColor,transparency,visibleDrawnElements,linearFill,hatchLines]);
   const hatchInfo=hatchPreview?.hatch && engineeringUnit ? hatchGeometry(hatchPreview.points,hatchPreview.hatch,engineeringUnit):null;
   const applyHatch=()=>{
     if(!hatchPreview) return;
@@ -2612,6 +2622,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setBoundaryId(undefined);
     setBoundaryError(false);
     if(mode==="hatch"){
+      if(!fillPitch) setFillPitch(pitchDefault);
       const single=selectedDrawnIndex===null?undefined:drawnElements[selectedDrawnIndex]?.id;
       setHatchIds(new Set(windowIds.size?windowIds:single?[single]:[]));
       setSelectedDrawnIndex(null);
@@ -2795,6 +2806,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const drawingOverlay = liveDrawing?.cloneNode(true) as SVGSVGElement | undefined;
     const ink = isTemporaryDrawing && liveDrawing?.querySelector("text") ? liveDrawing.getBBox() : undefined;
     if (drawingOverlay) {
+      // Print the actual pitch even if zoomed out on screen.
+      drawingOverlay.querySelectorAll("pattern[data-pitch]").forEach(p=>p.setAttribute("height",p.getAttribute("data-pitch")!));
       const x = dxfView || !image?.naturalWidth ? 0 : imgOx * size.w / STAGE_W;
       const y = dxfView || !image?.naturalWidth ? 0 : imgOy * size.h / STAGE_H;
       const w = dxfView || !image?.naturalWidth ? draftWidth : imgW * draftWidth / STAGE_W;
@@ -2950,9 +2963,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const draftGeometry = useMemo(() => drawnElements.map((el, i) => {
     if (hiddenDraftLayers.has(el.layerId ?? "0")) return null;
     const isSelected = i === selectedDrawnIndex || (el.id && windowIds.has(el.id));
-    if(el.hatch) return <path key={i} data-hatch="solid" d={hatchGeometry(el.points,el.hatch,"mm").path}
-      fillRule="evenodd" fill={el.color} fillOpacity={el.hatch.opacity/100}
-      stroke={isSelected?"#f59e0b":"none"} strokeWidth={2}/>;
+    if(el.hatch) return <HatchGraphics key={i} element={el} zoom={zoom} selected={!!isSelected}/>;
     if(el.type==="insert") return <g key={i} data-block={el.block}><BlockGraphics members={blockParts.get(i)??[]} width={draftWidth} height={draftHeight} highlight={isSelected?"#f59e0b":undefined}/></g>;
     const sw = isSelected ? 4 : 2;
     const color = isSelected ? "#f59e0b" : el.color;
@@ -3273,7 +3284,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             rbGroup(tr("رسم"), <>
               {isTemporaryDrawing && <button onClick={() => pickTool("mtext")} className={rbBtn(toolMode==="mtext")} aria-pressed={toolMode==="mtext"} title="MTEXT · MT"><ListTodo className="w-4 h-4"/>{tr("نص متعدد الأسطر")}</button>}
               {isTemporaryDrawing && <>
-                <button onClick={()=>pickTool("hatch")} className={rbBtn(hatchTool)} aria-pressed={hatchTool} title="HATCH · H"><Square className="w-4 h-4 fill-current"/>{tr("تعبئة مصمتة")}</button>
+                <button onClick={()=>pickTool("hatch")} className={rbBtn(hatchTool)} aria-pressed={hatchTool} title="HATCH · H"><Square className="w-4 h-4 fill-current"/>{tr("تهشير")}</button>
                 <button onClick={()=>pickTool("block")} className={rbBtn(toolMode==="block")} title="BLOCK · B"><Copy className="w-4 h-4"/>{tr("تعريف بلوك")}</button>
                 <button onClick={explodeSelection} className={rbBtn(false)} title="EXPLODE · X"><Expand className="w-4 h-4"/>{tr("تفكيك البلوكات")}</button>
                 <button onClick={()=>pickTool("insert")} className={rbBtn(toolMode==="insert")} title="INSERT · I"><Square className="w-4 h-4"/>{tr("إدراج بلوك")}</button>
@@ -3431,10 +3442,18 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
       {(toolMode === "singleText" || (isTemporaryDrawing && toolMode==="mtext")) && <div role="status" className="bg-slate-800 px-4 py-2 text-xs text-teal-100">{tr("اضغط مكان وضع النص على اللوحة")}</div>}
       {hatchTool && <div data-hatch-controls className="flex flex-wrap items-center gap-3 bg-slate-800 px-4 py-2 text-xs text-slate-100">
-        <b className="text-teal-300">HATCH · SOLID</b>
+        <b className="text-teal-300">HATCH</b>
+        <select data-hatch-mode aria-label={tr("نمط التعبئة")} className="rounded bg-slate-700 p-1" value={linearFill?"linear":"solid"} onChange={e=>setLinearFill(e.target.value==="linear")}>
+          <option value="solid">{tr("تعبئة مصمتة")}</option>
+          <option value="linear">{tr("تهشير خطي")}</option>
+        </select>
+        {linearFill && <>
+          <label>{tr("زاوية التهشير")} ° <input data-hatch-angle className="w-16 rounded bg-slate-700 p-1" dir="ltr" value={fillAngle} onChange={e=>setFillAngle(e.target.value)}/></label>
+          <label>{tr("تباعد الخطوط")} {engineeringUnit} <input data-hatch-spacing className="w-20 rounded bg-slate-700 p-1" dir="ltr" value={fillPitch} onChange={e=>setFillPitch(e.target.value)}/></label>
+        </>}
         <label className="flex items-center gap-2">{tr("لون التعبئة")}<input type="color" className="h-7 w-9 cursor-pointer" value={hatchColor} onChange={e=>setHatchColor(e.target.value)}/></label>
         <label className="flex items-center gap-2">{tr("شفافية التعبئة")}<input type="range" min={0} max={99} value={transparency} className="w-24 accent-teal-400" onChange={e=>setTransparency(Number(e.target.value))}/>{transparency}%</label>
-        <span role="status">{!engineeringUnit?tr("اختر وحدة الرسم أولاً"):!hatchIds.size?tr("انقر محيط دائرة أو مستطيل أو مسار مغلق"):!hatchInfo?tr("تحقق من الإغلاق والتقاطعات وحدود الحجم"):tr("المساحة الصافية")} {hatchInfo && <b data-hatch-area dir="ltr">{Number(hatchInfo.area.toPrecision(9))} {engineeringUnit}²</b>}</span>
+        <span role="status">{!engineeringUnit?tr("اختر وحدة الرسم أولاً"):linearFill && !hatchLines?tr("تحقق من الزاوية والتباعد الموجب"):!hatchIds.size?tr("انقر محيط دائرة أو مستطيل أو مسار مغلق"):!hatchInfo?tr("تحقق من الإغلاق والتقاطعات وحدود الحجم"):tr("المساحة الصافية")} {hatchInfo && <b data-hatch-area dir="ltr">{Number(hatchInfo.area.toPrecision(9))} {engineeringUnit}²</b>}</span>
         <button className="rounded bg-teal-700 px-3 py-1.5 disabled:opacity-40" data-apply-hatch disabled={!hatchPreview} onClick={applyHatch}>{tr("تطبيق التعبئة")}</button>
         <button onClick={()=>setHatchIds(new Set())}>{tr("مسح التحديد")}</button>
         <button onClick={()=>pickTool("select")}>{tr("إلغاء")}</button>
@@ -3653,7 +3672,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           </svg>
         )}
         {hatchTool && engineeringUnit && <svg data-hatch-preview className="absolute inset-0 pointer-events-none" style={{width:"100%",height:"100%",...engineeringOverlayStyle}}>
-          {hatchInfo && <path d={hatchInfo.path} fillRule="evenodd" fill={hatchColor} fillOpacity={1-transparency/100}/>}
+          {hatchPreview && <HatchGraphics element={hatchPreview} zoom={zoom}/>}
           {visibleDrawnElements.filter(el=>el.id && hatchIds.has(el.id)).map(el=>{
             const ring=makeHatch([el],hatchColor,100);
             return ring?.hatch?<path key={el.id} d={hatchGeometry(ring.points,ring.hatch,"mm").path} fill="none" stroke="#f59e0b" strokeDasharray="5 3" strokeWidth={2/zoom}/>:null;

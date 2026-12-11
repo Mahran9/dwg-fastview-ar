@@ -3,7 +3,22 @@ import {ENGINEERING_UNITS,type EngineeringUnit} from "./engineeringCoordinates.t
 
 // Each loop occupies consecutive points. Two represent a center and rim.
 // Polygon loops store their closing edge implicitly.
-export type HatchSpec={loops:number[];opacity:number};
+export type HatchLines={angle:number;spacing:number};
+export type HatchSpec={loops:number[];opacity:number;lines?:HatchLines};
+
+// Store physical pitch in mm. The first boundary point anchors the pattern.
+export function lineSettings(angle:number,spacing:number,unit:EngineeringUnit):HatchLines|null{
+  const mm=spacing*ENGINEERING_UNITS[unit];
+  if(!Number.isFinite(angle) || !Number.isFinite(mm) || mm<.01 || mm>1e6) return null;
+  return {angle:((angle%180)+180)%180,spacing:mm};
+}
+export function transformLines(lines:HatchLines,a:number,b:number,c:number,d:number){
+  const rad=lines.angle*Math.PI/180,x=Math.cos(rad),y=Math.sin(rad);
+  return lineSettings(Math.atan2(b*x+d*y,a*x+c*y)*180/Math.PI,lines.spacing*Math.hypot(a,b),"mm");
+}
+export function displayPitch(spacing:number,zoom:number){
+  return spacing*Math.max(1,Math.ceil(3/(spacing*zoom)));
+}
 type Loop={pts:P[];r:number;area:number};
 const eps=1e-7;
 const dist=(a:P,b:P)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -57,6 +72,11 @@ export function validHatch(value:unknown,points:readonly P[]):value is HatchSpec
      !spec.loops.every(n=>Number.isInteger(n)&&n>=2) || points.length>1024 ||
      spec.loops.reduce((a,b)=>a+b,0)!==points.length ||
      !Number.isInteger(spec.opacity) || spec.opacity<1 || spec.opacity>100) return false;
+  if(spec.lines!==undefined){
+    const s=spec.lines;
+    if(!s || !Number.isFinite(s.angle) || s.angle<0 || s.angle>=180 || !Number.isFinite(s.spacing) ||
+       s.spacing<.01 || s.spacing>1e6) return false;
+  }
   const loops=rings(points,spec);
   for(const [i,l] of loops.entries()){
     if(!Number.isFinite(l.area) || l.area<=eps*eps) return false;

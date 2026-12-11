@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {makeHatch,hatchGeometry,validHatch} from "../src/cad/solidHatch.ts";
+import {displayPitch,lineSettings,makeHatch,hatchGeometry,validHatch} from "../src/cad/solidHatch.ts";
 import {createDrawingDocument,setDrawingUnits,updateDrawingFromStage,projectDrawing,editDrawingLayers,modifyDrawing,undoDrawing,redoDrawing} from "../src/cad/drawingDocument.ts";
 import {encodeDrawingSnapshot,decodeDrawingSnapshot} from "../src/cad/drawingSnapshot.ts";
 import {buildDraftPicking,pickDraft,windowDraft} from "../src/cad/draftPicking.ts";
@@ -15,6 +15,45 @@ const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-7,a+" vs "+b);
 const layer=editDrawingLayers(setDrawingUnits(createDrawingDocument("fills"),"cm"),{type:"add",id:"paint",name:"تعبئة"});
 const doc=updateDrawingFromStage(layer,"solid",()=>[hatch]);
 const save=document=>encodeDrawingSnapshot({document,sheet:{createdAt:"2026-12-11T00:00:00Z",measurementPins:[],markups:[]}});
+const linear={...hatch,hatch:{...hatch.hatch,lines:lineSettings(30,1.5,"cm")}};
+const striped=updateDrawingFromStage(layer,"stripe",()=>[linear]);
+test("parallel lines retain the solid mask, hole, exact area and unit-independent pitch",()=>{
+  assert.equal(geometry(linear).path,geometry(hatch).path);
+  assert.equal(geometry(linear).area,geometry(hatch).area);
+  assert(!geometry(linear).inside({x:500,y:350}));
+  assert.deepEqual(lineSettings(-150,.015,"m"),{angle:30,spacing:15});
+  assert.deepEqual(lineSettings(390,15,"mm"),linear.hatch.lines);
+  assert.equal(displayPitch(15,1),15);
+  assert.equal(displayPitch(15,.05),60);
+  assert.equal(setDrawingUnits(striped,"m").entities[0].hatch.lines.spacing,15);
+  for(const pitch of [0,-1,Infinity,NaN,1e8]) assert.equal(lineSettings(0,pitch,"mm"),null);
+});
+test("rotation, reflection and scale transform the pattern with the boundary",()=>{
+  const edit=(d,command)=>modifyDrawing(d,d.revision,new Set(["stripe:0"]),command,"edited");
+  const pivot={x:0,y:0};
+  const rotated=edit(striped,{type:"rotate",pivot,amount:45});
+  close(rotated.entities[0].hatch.lines.angle,75);
+  const mirrored=edit(rotated,{type:"mirror",start:pivot,end:{x:1,y:0}});
+  close(mirrored.entities[0].hatch.lines.angle,105);
+  const scaled=edit(mirrored,{type:"scale",pivot,amount:2});
+  close(scaled.entities[0].hatch.lines.spacing,30);
+  close(geometry(projectDrawing(scaled)[0]).area,4*geometry(linear).area);
+  assert.deepEqual(redoDrawing(undoDrawing(scaled)).entities,scaled.entities);
+  const copy=edit(scaled,{type:"copy",delta:{x:3,y:-2}});
+  assert.deepEqual(copy.entities[1].hatch,scaled.entities[0].hatch);
+});
+test("v13 stores line patterns, v12 stays solid and rejects invalid patterns",()=>{
+  assert.equal(JSON.parse(save(doc)).version,12);
+  const raw=save(striped);
+  assert.equal(JSON.parse(raw).version,13);
+  assert.deepEqual(decodeDrawingSnapshot(raw).document.entities[0].hatch,linear.hatch);
+  for(const bad of [{angle:-1},{angle:180},{spacing:0},{spacing:"15"}]){
+    const obj=JSON.parse(raw);
+    Object.assign(obj.document.entities[0].hatch.lines,bad);
+    assert.throws(()=>decodeDrawingSnapshot(JSON.stringify(obj)));
+  }
+  assert.throws(()=>decodeDrawingSnapshot(JSON.stringify({...JSON.parse(raw),version:12})));
+});
 test("exact circles, disjoint shells and alternating islands are independent of order",()=>{
   close(geometry(hatch).area,1440-64*Math.PI);
   close(geometry(hatch,"m").area,(1440-64*Math.PI)/10000);

@@ -5,7 +5,7 @@ import { editLineAtBoundary, offsetGeometry, type ConnectionEdit, type Precision
 import { breakLine, connectCorner, joinPaths } from "./lineConnections.ts";
 import { moveGrip } from "./gripEditing.ts";
 import {expandBlock,validBlocks,type BlockDefinition} from "./blocks.ts";
-import {validHatch,type HatchSpec} from "./solidHatch.ts";
+import {transformLines,validHatch,type HatchSpec} from "./solidHatch.ts";
 import {validAngular,type AngularSpec} from "./angularDimension.ts";
 import {validRadial,type RadialSpec} from "./radialDimension.ts";
 import { resolveDimensions, validDimension, type DimensionSpec } from "./linkedDimension.ts";
@@ -406,8 +406,14 @@ export function modifyDrawing(
     } else if (radial?.source && command.type==="mirror") {
       radial={...radial,position:1-radial.position};
     }
+    let hatch=entity.hatch;
+    if(hatch?.lines && command.type!=="copy" && command.type!=="move"){
+      const lines=transformLines(hatch.lines,a,b,c,d);
+      if(!lines) return document;
+      hatch={...hatch,lines};
+    }
     inserted.push({
-      ...entity, type, id: copyIds.get(entity.id) ?? entity.id,
+      ...(hatch?{...entity,hatch}:entity), type, id: copyIds.get(entity.id) ?? entity.id,
       ...(angular ? {angular} : {}),
       ...(radial ? {radial,missing:false} : {}),
       ...(dimension ? {dimension,missing:false} : {}),

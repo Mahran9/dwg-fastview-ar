@@ -51,3 +51,33 @@ for(const name of ["weight-6b","edited-page-6b"]){
     assert(Math.abs(length-.35-200)<.2);
   }finally{await task.destroy()}
 }
+
+const mixed=fs.readFileSync(".wrangler/mixed-6d.pdf");
+assert(mixed.length<250000,"cropped layers must stay compact on the reference drawing");
+const task=getDocument({data:new Uint8Array(mixed)});
+try{
+  const doc=await task.promise,page=await doc.getPage(1);
+  const text=await page.getTextContent();
+  assert(text.items.some(item=>item.str==="مخطط"),"Arabic search");
+  const ops=await page.getOperatorList();
+  assert.equal(ops.fnArray.filter(op=>op===OPS.paintImageXObject).length,3);
+  assert(ops.fnArray.includes(OPS.clip));
+  const viewport=page.getViewport({scale:4});
+  const target=doc.canvasFactory.create(Math.ceil(viewport.width),Math.ceil(viewport.height));
+  await page.render({canvasContext:target.context,viewport}).promise;
+  // Fixed reference is A4 landscape with 8 mm margins and a 700 mm high model.
+  const factor=4*72/25.4,scale=194/700,left=(297-1040*.8*scale)/2;
+  const pixel=(x,y)=>Array.from(target.context.getImageData(Math.floor((left+(x+20)*scale)*factor),Math.floor((8+y*scale)*factor),1,1).data).slice(0,3);
+  const check=(x,y,expected)=>{
+    const actual=pixel(x,y);
+    console.log(x,y,actual);
+    assert(actual.every((c,i)=>Math.abs(c-expected[i])<25));
+  };
+  check(550,350,[22,163,74]);
+  check(550,400,[22,163,74]);
+  check(550,450,[249,115,22]);
+  check(600,320,[190,208,249]);
+  check(830,350,[255,255,255]);
+  check(780,350,[220,38,38]);
+  console.log("PASS mixed ink at 4x, partial viewport, Arabic search, bytes",mixed.length);
+}finally{await task.destroy()}

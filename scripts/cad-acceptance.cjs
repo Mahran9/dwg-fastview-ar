@@ -261,6 +261,17 @@ async function run() {
     const text=await until(()=>evaluate("window.copyDxf"),"editable DXF export");
     assert.equal(text.split("\nLINE\n").length,3);
     await back();
+    const {mixed}=await import("./mixed-plot.mjs");
+    fs.writeFileSync(path.join(scratch,"mixed.cadstudio"),mixed);
+    await upload("mixed.cadstudio",mixed,"application/json");
+    await ready(query("[data-draft-geometry] [data-block]"));
+    await prepare();
+    await set("[data-plot-window]","window");
+    await set('[data-plot-field="window2"]',80);
+    await click(query("[data-plot-accept]"),"approve partial viewport");
+    await ready(query("[data-plot-submit]:enabled"));
+    await capturePdf("mixed-6d");
+    await back();
     await upload("page.pdf",samplePdf(true),"application/pdf");
     await ready(query("img[src^='data:image']"));await pause(450);
     await tab("View");await click(button("Line",ribbon),"PDF line");await pointer(.35,.35);await pointer(.65,.65);

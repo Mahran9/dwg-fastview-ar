@@ -30,11 +30,12 @@ export function selectionRuns(text:string) {
   });
 }
 
-import {numbers,takeForeground} from "./vectorPlot.ts";
+import {numbers} from "./vectorPlot.ts";
+import {deflate,splitInk,paintSvg,maskedInk,type InkLayer} from "./plotLayers.ts";
 
-export async function makePlotPdf(width:number,height:number,rgb:Uint8Array<ArrayBuffer>,labels:PdfLabel[],layout?:import("../../cad/plotLayout").PlotLayout,foreground="") {
+export async function makePlotPdf(width:number,height:number,rgb:Uint8Array<ArrayBuffer>,labels:PdfLabel[],layout?:import("../../cad/plotLayout").PlotLayout,foreground="",layers:InkLayer[]=[]) {
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width<=0 || height<=0 || rgb.length!==width*height*3) throw Error("Invalid page");
-  const compressed = await new Response(new Blob([rgb]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer();
+  const compressed = await deflate(rgb);
   const objects:Blob[] = [];
   const add = (...parts:BlobPart[]) => objects.push(new Blob(parts));
   const stream = (data:string|ArrayBuffer,extra="") => add(`<<${extra} /Length ${typeof data==="string"?data.length:data.byteLength}>>\nstream\n`,data,"\nendstream");
@@ -47,6 +48,12 @@ export async function makePlotPdf(width:number,height:number,rgb:Uint8Array<Arra
   add("<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
   add(""); // page references the fonts collected below
   stream(compressed,` /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode`);
+  const resources=layers.map(({width,height,rgb,alpha},index)=>{
+    const spec=` /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /BitsPerComponent 8 /Filter /FlateDecode`;
+    const mask=stream(alpha,spec+" /ColorSpace /DeviceGray");
+    const image=stream(rgb,spec+" /ColorSpace /DeviceRGB /SMask "+mask+" 0 R");
+    return "/Ink"+index+" "+image+" 0 R";
+  });
   const glyphs = new Map<number,number>();
   const content = [`q ${width*scale} 0 0 ${imageHeight} ${left} ${top-imageHeight} cm /Plot Do Q`];
   if(foreground)content.push("q "+numbers(left,top-imageHeight,width*scale,imageHeight)+" re W n "+
@@ -99,7 +106,7 @@ endbfchar endcmap CMapName currentdict /CMap defineresource pop end end`);
   }
   flush();
   const contents=stream(content.join("\n"));
-  objects[2]=new Blob([`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /Font << ${fonts.join(" ")} >> /XObject << /Plot 4 0 R >> >> /Contents ${contents} 0 R >>`]);
+  objects[2]=new Blob([`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /Font << ${fonts.join(" ")} >> /XObject << /Plot 4 0 R ${resources.join(" ")} >> >> /Contents ${contents} 0 R >>`]);
   const output:BlobPart[]=["%PDF-1.7\n"];
   let offset=9;
   const offsets=["0000000000 65535 f "];
@@ -122,6 +129,7 @@ export async function renderSearchableSheet(sheet:HTMLElement,layout:import("../
   context.fillStyle="#fff";
   context.fillRect(0,0,width,height);
   if(sheet.style.filter)context.filter=sheet.style.filter;
+  const layers:InkLayer[]=[];
   let foreground="";
   const labels:PdfLabel[]=[];
   for (const plane of sheet.querySelectorAll<HTMLImageElement|SVGSVGElement>(":scope > img,:scope > svg")) {
@@ -164,29 +172,42 @@ export async function renderSearchableSheet(sheet:HTMLElement,layout:import("../
     const v=plane as SVGSVGElement;
     const box=v.viewBox.baseVal;
     if(!(w>0 && h>0 && box.width>0 && box.height>0)) throw Error("Invalid plot viewport");
+    svg.setAttribute("viewBox",[box.x-x*box.width/w,box.y-y*box.height/h,width*box.width/w,height*box.height/h].join(" "));
+    svg.setAttribute("preserveAspectRatio","none");
+    svg.setAttribute("width",String(width));
+    svg.setAttribute("height",String(height));
     if(plane===sheet.lastElementChild){
-      const paths=takeForeground(svg,!!sheet.style.filter);
-      if(paths){
+      const runs=splitInk(svg,!!sheet.style.filter);
+      if(runs.length){
         const expanded=v.classList.contains("expanded-drawing");
         const sx=(expanded?layout.fullW:w*layout.width/(frame.width*ratio))/box.width;
         const sy=(expanded?layout.fullH:h*layout.height/(frame.height*ratio))/box.height;
         const dx=expanded?layout.offsetX:x*layout.width/(frame.width*ratio);
         const dy=expanded?layout.offsetY:y*layout.height/(frame.height*ratio);
-        foreground=numbers(sx,0,0,sy,dx-box.x*sx,dy-box.y*sy)+" cm\n"+paths;
+        const transform=numbers(sx,0,0,sy,dx-box.x*sx,dy-box.y*sy);
+        const commands:string[]=[];
+        let scratch:CanvasRenderingContext2D|undefined;
+        for(const run of runs){
+          if(typeof run==="string"){
+            commands.push("q "+transform+" cm\n"+run+"\nQ");
+            continue;
+          }
+          if(!scratch){
+            const layer=document.createElement("canvas");
+            layer.width=width;layer.height=height;
+            scratch=layer.getContext("2d",{willReadFrequently:true})!;
+            if(sheet.style.filter)scratch.filter=sheet.style.filter;
+          }
+          scratch.clearRect(0,0,width,height);
+          await paintSvg(run,scratch);
+          commands.push(await maskedInk(scratch,layers,layout.width,layout.height));
+        }
+        if(scratch)scratch.canvas.width=0;
+        foreground=commands.join("\n");
         if(!svg.childElementCount)continue;
       }
     }
-    svg.setAttribute("viewBox",[box.x-x*box.width/w,box.y-y*box.height/h,width*box.width/w,height*box.height/h].join(" "));
-    svg.setAttribute("preserveAspectRatio","none");
-    svg.setAttribute("width",String(width));
-    svg.setAttribute("height",String(height));
-    const image=new Image();
-    const url=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)],{type:"image/svg+xml"}));
-    try {
-      image.src=url;
-      await image.decode();
-      context.drawImage(image,0,0,width,height);
-    } finally { URL.revokeObjectURL(url); }
+    await paintSvg(svg,context);
   }
   const rgb = new Uint8Array(width*height*3);
   for (let y=0;y<height;y+=128) {
@@ -195,5 +216,5 @@ export async function renderSearchableSheet(sheet:HTMLElement,layout:import("../
       rgb[j++]=data[i]; rgb[j++]=data[i+1]; rgb[j++]=data[i+2];
     }
   }
-  return makePlotPdf(width,height,rgb,labels,layout,foreground);
+  return makePlotPdf(width,height,rgb,labels,layout,foreground,layers);
 }

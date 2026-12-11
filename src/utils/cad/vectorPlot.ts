@@ -18,7 +18,7 @@ export function arcPath(cx:number,cy:number,r:number,start:number,sweep:number){
   return path.join("\n");
 }
 
-function stroke(el:Element,mono:boolean){
+export function stroke(el:Element,mono:boolean){
   const attr=(key:string)=>el.getAttribute(key)??"";
   const color=attr("stroke"),width=Number(attr("stroke-width"));
   if(!/^#[0-9a-f]{6}$/i.test(color) || !(width>0) ||
@@ -48,18 +48,4 @@ function stroke(el:Element,mono:boolean){
   const [r,g,b]=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)/255);
   const ink=mono?decimal(.2126*r+.7152*g+.0722*b)+" G":numbers(r,g,b)+" RG";
   return ink+" "+decimal(width)+" w "+path+" S";
-}
-
-// Only lift a contiguous foreground from the print clone. Never move strokes
-// across text, hatches or blocks, or change the document's stacking order.
-export function takeForeground(svg:SVGSVGElement,mono:boolean){
-  if(!svg.hasAttribute("data-native-plot"))return "";
-  const paths:string[]=[];
-  while(svg.lastElementChild){
-    const el=svg.lastElementChild,op=stroke(el,mono);
-    if(!op)break;
-    paths.push(op);
-    el.remove();
-  }
-  return paths.reverse().join("\n");
 }

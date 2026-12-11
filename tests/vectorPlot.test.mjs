@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {arcPath,decimal,takeForeground} from "../src/utils/cad/vectorPlot.ts";
+import {arcPath,decimal} from "../src/utils/cad/vectorPlot.ts";
 
 test("PDF numbers never use exponential notation or invalid values",()=>{
   assert.equal(decimal(1e-8),"0.00000001");
@@ -28,9 +28,12 @@ test("CAD arcs preserve sweep, endpoints and radius across all quadrants",()=>{
   }
 });
 
-test("retain background order, vectorize only supported foreground strokes",()=>{
+import {splitInk} from "../src/utils/cad/plotLayers.ts";
+test("split vector runs on both sides of text, bound overlays without losing earlier ink",()=>{
   const children=[];
-  const svg={hasAttribute:()=>true,get lastElementChild(){return children.at(-1)}};
+  const svg={children,hasAttribute:()=>true,querySelector:()=>null,cloneNode:()=>({
+    nodes:[],append(el){this.nodes.push(el);assert.equal(children.pop(),el)}
+  })};
   function add(localName,attrs){
     const map={fill:"none",stroke:"#ff0000","stroke-width":"2",...attrs};
     children.push({localName,attributes:Object.keys(map).map(name=>({name})),getAttribute:k=>map[k],remove:()=>children.pop()});
@@ -38,9 +41,16 @@ test("retain background order, vectorize only supported foreground strokes",()=>
   add("rect",{width:20,height:30});add("text",{});
   add("polyline",{points:"1,2 3,4 5,6"});add("circle",{cx:3,cy:4,r:2});
   add("path",{"data-plot-arc":"0 0 10 0 1.5"});
-  const ops=takeForeground(svg,false);
+  const [rect,text,ops]=splitInk(svg,false);
+  assert.match(rect,/ re S/);
+  assert.equal(text.nodes[0].localName,"text");
   assert.match(ops,/1 0 0 RG 2 w 1 2 m 3 4 l 5 6 l S/);
   assert.equal(ops.split(" S").length,4);
-  assert.equal(children.length,2);
+  assert.equal(children.length,0);
+  for(let i=0;i<8;i++){add("rect",{width:10,height:10});add("text",{})}
+  const runs=splitInk(svg,true);
+  assert.equal(runs.length,6);
+  assert.equal(children.length,10);
+  assert.equal(children[0].localName,"rect");
   assert.equal(children[1].localName,"text");
 });

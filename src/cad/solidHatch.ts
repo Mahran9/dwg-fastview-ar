@@ -66,6 +66,11 @@ function rings(points:readonly P[],spec:HatchSpec){
     return {pts,r,area};
   });
 }
+// Use a boundary sample, since the center may lie inside a nested island.
+export function hatchDepths(points:readonly P[],spec:HatchSpec){
+  const loops=rings(points,spec);
+  return loops.map(l=>loops.filter(other=>other!==l && contains(other,l.pts[1])).length);
+}
 export function validHatch(value:unknown,points:readonly P[]):value is HatchSpec{
   const spec=value as HatchSpec;
   if(!spec || !Array.isArray(spec.loops) || !spec.loops.length || spec.loops.length>64 ||

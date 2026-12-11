@@ -1,3 +1,6 @@
+import {blockDxf} from "../src/cad/blockDxf.ts";
+import {makeHatch,hatchGeometry} from "../src/cad/solidHatch.ts";
+import {createDrawingDocument,setDrawingUnits,updateDrawingFromStage,projectDrawing,modifyDrawing} from "../src/cad/drawingDocument.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import Module from "node:module";
@@ -7,7 +10,8 @@ import { buildSync } from "esbuild";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { outputFiles } = buildSync({
   stdin: {
-    contents: `export { parseDxfContent } from "./src/utils/dxfParser.ts";
+    contents: `export { buildDisplayList } from "./src/utils/cad/displayList.ts";
+      export { computeHatchNetArea, parseDxfContent } from "./src/utils/dxfParser.ts";
       export { checkDxfSize, checkDxfText, checkDxfExpansion, DXF_MAX_BYTES } from "./src/utils/cad/dxfImportPolicy.ts";
       export { decodeDxfBuffer } from "./src/claude_merged/utils/dxfDecode.ts";`,
     resolveDir: root,
@@ -19,7 +23,7 @@ const { outputFiles } = buildSync({
 });
 const bundled = new Module(fileURLToPath(new URL("dxf-test-bundle.cjs", import.meta.url)));
 bundled._compile(outputFiles[0].text, bundled.filename ?? bundled.id);
-const { parseDxfContent, checkDxfSize, checkDxfText, checkDxfExpansion, DXF_MAX_BYTES, decodeDxfBuffer } = bundled.exports;
+const { buildDisplayList, computeHatchNetArea, parseDxfContent, checkDxfSize, checkDxfText, checkDxfExpansion, DXF_MAX_BYTES, decodeDxfBuffer } = bundled.exports;
 
 const line = [0, "LINE", 8, "0", 10, 0, 20, 0, 11, 1000, 21, 500];
 const circle = [0, "CIRCLE", 8, "0", 10, 250, 20, 250, 40, 100];
@@ -106,4 +110,74 @@ test("enforces byte, record and aggregate expansion budgets", () => {
     entities: [{ type: "INSERT", name: "grid", rowCount: 50, columnCount: 50 }],
     blocks: { grid: { entities: Array.from({ length: 5 }, () => ({ type: "CIRCLE" })) } },
   }), fails("complexity"));
+});
+
+const stage=(x,y)=>({x:x/1000,y:y/700});
+const paintLayers=[{id:"0",name:"0"},{id:"a",name:"تشطيب"}];
+const mask={...makeHatch([
+  {type:"circle",points:[stage(500,350),stage(530,350)]},
+  {type:"rect",points:[stage(200,200),stage(800,500)]},
+  {type:"rect",points:[stage(490,340),stage(510,360)]},
+  {type:"rect",points:[stage(300,300),stage(350,350)]}
+],"#2563eb",65),layerId:"a"};
+const closeTo=(a,b)=>assert(Math.abs(a-b)<1e-8,a+" vs "+b);
+for(const [unit,factor,code] of [["mm",1,4],["cm",10,5],["m",1000,6]]) {
+  test("HATCH round trip with unordered islands, color, opacity and pitch in "+unit,()=>{
+    const stripe={...mask,hatch:{...mask.hatch,lines:{angle:105,spacing:30}}};
+    const result=parseDxfContent(blockDxf([mask,stripe],[],paintLayers,unit)).parsedData;
+    assert.equal(result.header.$INSUNITS,code);
+    assert.equal(result.entities.length,2);
+    for(const e of result.entities){
+      assert.equal(e.layer,"تشطيب");
+      assert.equal(e.trueColor,0x2563eb);
+      assert.equal(Math.round(e.opacity*100),65);
+      const metrics=computeHatchNetArea(e.boundaryPaths);
+      assert.equal(metrics.holeCount,2);
+      closeTo(metrics.netArea,hatchGeometry(mask.points,mask.hatch,unit).area);
+      closeTo(metrics.netArea,(180000-900*Math.PI+400-2500)/factor**2);
+    }
+    const list=buildDisplayList(result);
+    assert.equal(list.prims.filter(p=>p.kind==="fill").length,4);
+    assert.equal(list.patterns[0].loops.length,4);
+    const [family]=list.patterns[0].lines;
+    closeTo(family.angle,105);
+    closeTo(family.base.x,0);
+    closeTo(family.base.y,0);
+    closeTo(Math.hypot(family.offset.x,family.offset.y),30/factor);
+    closeTo(family.offset.x*Math.cos(105*Math.PI/180)+family.offset.y*Math.sin(105*Math.PI/180),0);
+  });
+}
+test("independent DXF fixture with a full circular edge and polygon opening",()=>{
+  const text=dxf([0,"HATCH",8,"0",2,"SOLID",70,1,71,0,91,2,
+    92,1,93,1,72,2,10,0,20,0,40,10,50,0,51,360,73,1,97,0,
+    92,18,72,0,73,1,93,3,10,0,20,0,10,3,20,0,10,0,20,4,97,0,75,0,76,1,98,0]);
+  const [entity]=parseDxfContent(text).parsedData.entities;
+  const metrics=computeHatchNetArea(entity.boundaryPaths);
+  closeTo(metrics.netArea,100*Math.PI-6);
+  assert.equal(metrics.holeCount,1);
+});
+test("HATCH rejects invalid rings and excessive expanded geometry before serialization",()=>{
+  const write=elements=>blockDxf(elements,[],paintLayers,"mm");
+  assert.throws(()=>write([{...mask,hatch:{...mask.hatch,loops:[2]}}]),/hatch/);
+  assert.throws(()=>write([{...mask,points:Array(1025).fill(stage(1,2)),hatch:{loops:[1025],opacity:50}}]),/hatch/);
+  const circles=makeHatch(Array.from({length:64},(_,i)=>({type:"circle",points:[stage(i*10,1),stage(i*10+1,1)]})),"#ffffff",90);
+  assert.throws(()=>write(Array(123).fill(circles)),fails("complexity"));
+});
+
+test("transformed HATCH keeps its anchor, angle, pitch and net area in exported DXF",()=>{
+  const base=setDrawingUnits(createDrawingDocument("transforms"),"cm");
+  const stripe={...mask,layerId:"0",hatch:{...mask.hatch,lines:{angle:30,spacing:15}}};
+  let doc=updateDrawingFromStage(base,"stripe",()=>[stripe]);
+  const pivot={x:0,y:0};
+  for(const cmd of [{type:"rotate",pivot,amount:45},{type:"mirror",start:pivot,end:{x:1,y:0}},{type:"scale",pivot,amount:2},{type:"move",delta:{x:0.01,y:0.02}}]){
+    doc=modifyDrawing(doc,doc.revision,new Set(["stripe:0"]),cmd,"change");
+  }
+  const elements=projectDrawing(doc);
+  const [e]=parseDxfContent(blockDxf(elements,[],paintLayers,"cm")).parsedData.entities;
+  const [family]=e.definitionLines;
+  closeTo(family.angle,105);
+  closeTo(Math.hypot(family.offset.x,family.offset.y),3);
+  closeTo(family.base.x,(elements[0].points[0].x-.5)*100);
+  closeTo(family.base.y,(.5-elements[0].points[0].y)*70);
+  closeTo(computeHatchNetArea(e.boundaryPaths).netArea,4*hatchGeometry(mask.points,mask.hatch,"cm").area);
 });

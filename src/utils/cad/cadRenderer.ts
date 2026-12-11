@@ -57,7 +57,7 @@ export function layerStyle(table: Record<string, any>, name: string): LayerStyle
 }
 
 interface Chunk { path: Path2D; minX: number; minY: number; maxX: number; maxY: number; evenOdd?: boolean }
-interface Batch { layer: string; color: string; ltype: string; lw: number; ltScale: number; width: number; kind: DPrim["kind"]; chunks: Chunk[] }
+interface Batch { opacity?: number; layer: string; color: string; ltype: string; lw: number; ltScale: number; width: number; kind: DPrim["kind"]; chunks: Chunk[] }
 interface Prepared { ox: number; oy: number; batches: Batch[]; patternPaths: Map<DPattern, Path2D>; texts: DText[] }
 
 const prepared = new WeakMap<DisplayList, Prepared>();
@@ -105,7 +105,7 @@ function prepare(list: DisplayList): Prepared {
       path.closePath();
       minX = Math.min(minX, p.minX); minY = Math.min(minY, p.minY); maxX = Math.max(maxX, p.maxX); maxY = Math.max(maxY, p.maxY);
     }
-    batches.push({ layer: p0.layer, color: p0.color, ltype: "L", lw: p0.lw, ltScale: 1, width: 0, kind: "fill", chunks: [{ path, minX, minY, maxX, maxY, evenOdd: true }] });
+    batches.push({ opacity:p0.opacity, layer: p0.layer, color: p0.color, ltype: "L", lw: p0.lw, ltScale: 1, width: 0, kind: "fill", chunks: [{ path, minX, minY, maxX, maxY, evenOdd: true }] });
   }
   // fills first, then strokes (CAD draws solid fills beneath the linework they are hatched between)
   batches.sort((a, b) => (a.kind === "fill" ? 0 : 1) - (b.kind === "fill" ? 0 : 1));
@@ -192,7 +192,7 @@ export function renderDisplayList(
   for (const b of P.batches) {
     if (style.layerVisibility[b.layer] === false) continue;
     const isHl = !!hl && b.layer.trim().toUpperCase() === hl;
-    ctx.globalAlpha = hl && !isHl ? 0.2 : 1;
+    ctx.globalAlpha = (hl && !isHl ? 0.2 : 1) * (b.opacity ?? 1);
     const colour = isHl ? hlColour : resolveColor(b.layer, b.color);
     if (b.kind === "fill") {
       ctx.fillStyle = colour;
@@ -224,7 +224,7 @@ export function renderDisplayList(
     const path = P.patternPaths.get(pt);
     if (!path) continue;
     const isHl = !!hl && pt.layer.trim().toUpperCase() === hl;
-    ctx.globalAlpha = hl && !isHl ? 0.2 : 1;
+    ctx.globalAlpha = (hl && !isHl ? 0.2 : 1) * (pt.opacity ?? 1);
     const colour = isHl ? hlColour : resolveColor(pt.layer, pt.color);
     const rx0 = Math.max(pt.minX, wx0), rx1 = Math.min(pt.maxX, wx1), ry0 = Math.max(pt.minY, wy0), ry1 = Math.min(pt.maxY, wy1);
     if (rx1 <= rx0 || ry1 <= ry0) continue;
@@ -238,7 +238,7 @@ export function renderDisplayList(
       const spacing = Math.abs(L.offset.x * n.x + L.offset.y * n.y);
       if (!(spacing > 0) || spacing * k < 2.5) {
         // too dense to read on screen: a light tint instead of a smear of lines
-        ctx.globalAlpha = (hl && !isHl ? 0.2 : 1) * 0.22;
+        ctx.globalAlpha = (hl && !isHl ? 0.2 : 1) * 0.22 * (pt.opacity ?? 1);
         ctx.fillStyle = colour;
         ctx.fill(path, "evenodd");
         ctx.globalAlpha = hl && !isHl ? 0.2 : 1;

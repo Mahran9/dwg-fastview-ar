@@ -1,4 +1,5 @@
 import type {DrawingLayer,DrawnElement,DrawingPoint} from "./drawingDocument.ts";
+import {validHatch,hatchDepths} from "./solidHatch.ts";
 import {validBlocks,type BlockDefinition} from "./blocks.ts";
 import {ENGINEERING_UNITS,stageToEngineering,type EngineeringUnit} from "./engineeringCoordinates.ts";
 import {ellipseAxes,ellipsePrincipalAxes} from "./ellipseGeometry.ts";
@@ -15,8 +16,14 @@ export function blockDxf(elements:readonly DrawnElement[],defs:readonly BlockDef
   const handle=()=>(next++).toString(16).toUpperCase();
   for(const name of [model,paper,...defs.map(d=>d.name)]) records.set(name,handle());
   // Check repeated subtrees before allocating the DXF stream.
-  const cost=(m:DrawnElement)=>({type:m.type==="polyline" || m.type==="rect"?"LWPOLYLINE":m.type.toUpperCase(),
-    vertices:m.type==="rect"?[{}, {}, {}, {}]:m.points,name:m.block});
+  const cost=(m:DrawnElement)=>{
+    if(m.type==="hatch"){
+      if(!validHatch(m.hatch,m.points)) throw Error("hatch");
+      return {type:"HATCH",boundaryPaths:m.hatch.loops.map(n=>n===2?{edges:[{}]}:{vertices:Array(n).fill({})})};
+    }
+    return {type:m.type==="polyline" || m.type==="rect"?"LWPOLYLINE":m.type.toUpperCase(),
+    vertices:m.type==="rect"?[{}, {}, {}, {}]:m.points,name:m.block};
+  };
   checkDxfExpansion({entities:elements.map(cost),blocks:Object.fromEntries(defs.map(d=>[d.name,{entities:d.members.map(cost)}]))});
   const data:string[]=[];
   let chars=0,groups=0;
@@ -60,9 +67,38 @@ export function blockDxf(elements:readonly DrawnElement[],defs:readonly BlockDef
       put(0,type,5,handle(),330,owner,100,"AcDbEntity",8,layer);
       const hex=el.color.slice(1);
       if(el.type!=="insert") put(420,parseInt(hex.length<=4?hex.slice(0,3).split("").map(ch=>ch+ch).join(""):hex.slice(0,6),16));
+      if(el.hatch) put(440,0x02000000+Math.round(el.hatch.opacity*255/100));
       put(100,"AcDb"+subclass);
     }
     switch(el.type){
+      case "hatch":{
+        const spec=el.hatch!;
+        const {lines}=spec;
+        begin("HATCH","Hatch");
+        put(10,0,20,0,30,0,210,0,220,0,230,1,2,lines?"_USER":"SOLID",70,lines?0:1,71,0,91,spec.loops.length);
+        let start=0;
+        const depths=hatchDepths(el.points,spec);
+        const paths=spec.loops.map((count,i)=>({ring:pts.slice(start,start+=count),depth:depths[i]}));
+        for(const {ring,depth} of paths.sort((a,b)=>a.depth-b.depth)){
+          const flag=depth===0?1:depth===1?16:0;
+          if(ring.length===2){
+            const [o,r]=ring;
+            put(92,flag,93,1,72,2,10,o.x,20,o.y,40,Math.hypot(r.x-o.x,r.y-o.y),50,0,51,360,73,1);
+          }else{
+            put(92,flag|2,72,0,73,1,93,ring.length);
+            for(const p of ring) put(10,p.x,20,p.y);
+          }
+          put(97,0);
+        }
+        put(75,0,76,lines?0:1);
+        if(lines){
+          const pitch=lines.spacing/factor,rad=lines.angle*Math.PI/180;
+          put(52,lines.angle,41,pitch,77,0,78,1,53,lines.angle,43,a.x,44,a.y,
+            45,-Math.sin(rad)*pitch,46,Math.cos(rad)*pitch,79,0);
+        }
+        put(98,0);
+        break;
+      }
       case "insert":{
         // The stored second basis vector points down. DXF local Y points up.
         const x=(b.x-a.x)*factor,y=(b.y-a.y)*factor;

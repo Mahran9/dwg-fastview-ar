@@ -203,10 +203,12 @@ export function computeHatchNetArea(
 
   for (const p of boundaryPaths) {
     // Support explicit circle boundary inside HATCH (center + radius)
-    if (p?.center && typeof p?.radius === "number" && p.radius > 0) {
-      const cx = Number(p.center.x || 0);
-      const cy = Number(p.center.y || 0);
-      const r = Number(p.radius);
+    const arc=p?.edges?.length===1?p.edges[0]:null;
+    const circle=arc?.type===2 && Math.abs(Math.abs(arc.endAngle-arc.startAngle)-2*Math.PI)<1e-9?arc:p;
+    if (circle?.center && typeof circle.radius === "number" && circle.radius > 0) {
+      const cx = Number(circle.center.x || 0);
+      const cy = Number(circle.center.y || 0);
+      const r = Number(circle.radius);
       const area = Math.PI * r * r;
       const perimeter = 2 * Math.PI * r;
       // Approximate 12-gon for point-in-polygon nesting checks
@@ -229,12 +231,9 @@ export function computeHatchNetArea(
     const pts: PolylineVertex[] = p?.polylineVertices || p?.vertices || [];
     if (Array.isArray(pts) && pts.length >= 2) {
       const { length, area } = computePolylineGeometry(pts, true);
-      if (area > 0.01) {
+      if (area > 0) {
         const bbox = computeVerticesBBox(pts);
-        const samplePt = {
-          x: pts.reduce((s, v) => s + v.x, 0) / pts.length,
-          y: pts.reduce((s, v) => s + v.y, 0) / pts.length,
-        };
+        const samplePt = pts[0];
         loops.push({ pts, area, perimeter: length, samplePt, bbox });
       }
     }

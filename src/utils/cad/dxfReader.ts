@@ -147,6 +147,8 @@ function readLwPolyline(e: any, gs: G[]) {
 function readHatch(e: any, gs: G[]) {
   e.patternName = (first(gs, 2) || "").trim();
   e.solidFill = int(first(gs, 70));
+  const alpha=int(first(gs,440));
+  if((alpha>>>24)===2) e.opacity=(alpha&255)/255;
   const start = gs.findIndex((g) => g[0] === 91);
   const paths: any[] = [];
   let i = start + 1;

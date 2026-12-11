@@ -18,6 +18,7 @@ import { cadTextDirection, type CadTextDirection } from "./cadTextDirection";
 export type CadColor = string;
 
 export interface DPrim {
+  opacity?: number;
   /** x0,y0,x1,y1… */
   pts: number[];
   closed: boolean;
@@ -61,6 +62,7 @@ export interface DText {
 }
 
 export interface DPattern {
+  opacity?: number;
   /** Closed boundary loops. */
   loops: number[][];
   /** Families of parallel lines: angle (deg), base, offset, dashes, all in drawing units. */
@@ -306,9 +308,12 @@ function buildEntity(e: any, ctx: Ctx, m: M, depth: number, g: EntityGeom, block
       if (solid) {
         // all loops of a solid hatch go in one prim set; even-odd filling makes holes
         for (const lp of loops) pushPrim(g, e, ctx, depth, m, lp, true, "fill", blockName);
-        if (loops.length > 1) {
+        if (loops.length > 1 || e.opacity !== undefined) {
           const start = g.prims.length - loops.length;
-          for (let i = start; i < g.prims.length; i++) (g.prims[i] as any).group = `${ctx.src}:${start}`;
+          for (let i = start; i < g.prims.length; i++) {
+            (g.prims[i] as any).group = `${ctx.src}:${start}`;
+            g.prims[i].opacity=e.opacity;
+          }
         }
       } else {
         const flats = loops.map((lp) => flat(m, lp)).filter((f) => f.length >= 6);
@@ -317,7 +322,7 @@ function buildEntity(e: any, ctx: Ctx, m: M, depth: number, g: EntityGeom, block
           g.prims.push({ pts: f, closed: true, kind: "region", layer: String(e.layer ?? "0"), color: entityColor(e), ltype: "L", ltScale: 1, lw: entityLw(e), width: 0, entityType: "HATCH", src: ctx.src, blockName, depth, ...bboxOf(f) });
         }
         const all = flats.flat();
-        g.patterns.push({ loops: flats, lines: patternLines(e, m), layer: String(e.layer ?? "0"), color: entityColor(e), src: ctx.src, ...bboxOf(all) });
+        g.patterns.push({ opacity:e.opacity, loops: flats, lines: patternLines(e, m), layer: String(e.layer ?? "0"), color: entityColor(e), src: ctx.src, ...bboxOf(all) });
       }
       return;
     }

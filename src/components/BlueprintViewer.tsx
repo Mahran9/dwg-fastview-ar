@@ -2579,19 +2579,19 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
 
   const exportCadEntitiesDxf = async () => {
-    const unsupported=drawnElements.filter(({type})=>!["line","rect","circle","polyline","arc","ellipse","insert"].includes(type));
+    const unsupported=drawnElements.filter(({type})=>!["line","rect","circle","polyline","arc","ellipse","insert","hatch"].includes(type));
     if (isTemporaryDrawing && unsupported.length) {
       onNote?.(tr("توقف تصدير DXF. عناصر غير مدعومة ({0})، الأنواع {1}",[unsupported.length,[...new Set(unsupported.map(e=>e.type))].join(", ")]));
       return;
     }
     const layers = drawingLayers && drawingLayers.layers.length > 1 ? drawingLayers.layers : undefined;
-    if(isTemporaryDrawing && (definitions?.length || drawnElements.some(e=>e.type==="insert"))){
+    if(isTemporaryDrawing && (definitions?.length || drawnElements.some(e=>e.type==="insert" || e.type==="hatch"))){
       if(!engineeringUnit || !drawingLayers){onNote?.(tr("اختر وحدة الرسم أولاً"));return;}
       try {
         const {blockDxf}=await import("../cad/blockDxf");
         downloadDrawingDxf(blockDxf(drawnElements,definitions??[],drawingLayers.layers,engineeringUnit));
       } catch {
-        onNote?.(tr("تعذر تصدير البلوكات. تحقق من المراجع والهندسة وحدود حجم DXF."));
+        onNote?.(tr("تعذر تصدير الرسم. تحقق من المراجع والهندسة وحدود حجم DXF."));
       }
       return;
     }
@@ -3460,7 +3460,15 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={() => void exportSheet("png")} className={rbBtn(false)}><ImageDown className="w-4 h-4" />{tr("حفظ صورة")}</button>
               <button onClick={() => void exportSheet("print")} className={rbBtn(false)}><Printer className="w-4 h-4" />{tr("طباعة / حفظ PDF")}</button>
               <button onClick={() => void exportSheet("share")} className={rbBtn(false)}><Share2 className="w-4 h-4" />{tr("مشاركة")}</button>
-              <button onClick={() => sheet.dxfData && downloadDxf(sheet.dxfData, sheet.fileName || "drawing.dxf", dxfLayerState, drawnElements, sheet.measurementPins || [])} disabled={!sheet.dxfData} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-4 h-4" />{tr("تصدير DXF")}</button>
+              <button onClick={() => {
+                const data=sheet.dxfData;
+                if(!data) return;
+                if(data.entityCounts?.HATCH || data.parsedData?.entities?.some((e:{type:string})=>e.type==="HATCH")){
+                  onNote?.(tr("توقّف تصدير الملف المستورد لحماية التهشير من الفقد. احتفظ بملف DXF الأصلي أو صدّر نسخة PDF."));
+                  return;
+                }
+                downloadDxf(data, sheet.fileName || "drawing.dxf", dxfLayerState, drawnElements, sheet.measurementPins || []);
+              }} disabled={!sheet.dxfData} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-4 h-4" />{tr("تصدير DXF")}</button>
               <button onClick={exportCadEntitiesDxf} disabled={drawnElements.length === 0} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-4 h-4" />{tr("تصدير عناصر الرسم")}</button>
               <button onClick={onExportSheetState} disabled={!onExportSheetState} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-4 h-4" />{tr("تصدير الحالة")}</button>
               <button onClick={onImportSheetState} disabled={!onImportSheetState} className={`${rbBtn(false)} disabled:opacity-40`}><Upload className="w-4 h-4" />{tr("استيراد الحالة")}</button>

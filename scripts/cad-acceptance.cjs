@@ -168,6 +168,69 @@ async function run() {
   }
   assert.equal(await evaluate("document.documentElement.lang"), "en");
   assert.equal(await evaluate("document.documentElement.dir"), "ltr");
+  if(process.argv.includes("--plot-proof")){
+    const sample=[0,"SECTION",2,"HEADER",9,"$ACADVER",1,"AC1021",9,"$INSUNITS",70,4,0,"ENDSEC",
+      0,"SECTION",2,"ENTITIES",0,"HATCH",8,"0",420,0x2563eb,2,"SOLID",70,1,71,0,91,2,
+      92,3,72,0,73,1,93,4,10,0,20,0,10,480,20,0,10,480,20,300,10,0,20,300,97,0,
+      92,16,93,1,72,2,10,240,20,150,40,80,50,0,51,360,73,1,97,0,75,0,76,1,98,0,
+      0,"TEXT",8,"0",10,240,20,145,40,15,1,"مخطط",0,"ENDSEC",0,"EOF"].join("\n");
+    const submit=query("[data-plot-submit]:enabled");
+    const set=async (key,v)=>evaluate(`(()=>{const el=document.querySelector('[data-plot-${key}]');
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set.call(el,'${v}');
+      el.dispatchEvent(new Event(el.tagName==='INPUT'?'input':'change',{bubbles:true}));})()`);
+    const confirm=async()=>until(()=>evaluate("Boolean("+submit+")"),"valid plot setup");
+    const shot=async name=>{
+      await pause(350);
+      const result=await cdp("Page.captureScreenshot",{format:"png"});
+      fs.writeFileSync(path.join(scratch,name+".png"),Buffer.from(result.data,"base64"));
+    };
+    await upload("reference.dxf",sample,"application/dxf");
+    await until(()=>evaluate("Boolean(document.querySelector('[data-dxf-import-report]'))"),"reference loaded");
+    await tab("Export");
+    const state=()=>evaluate("document.querySelector('[data-draft-geometry]')?.innerHTML || ''");
+    const before=await state();
+    for(const [paper,direction,den] of [["A4","landscape","٣"],["A3","portrait","2"]]){
+      await evaluate(`(()=>{window.proofFile="";const orig=HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click=function(){HTMLAnchorElement.prototype.click=orig;
+          fetch(this.href).then(r=>r.blob()).then(b=>{const r=new FileReader();r.onload=()=>window.proofFile=r.result.split(",")[1];r.readAsDataURL(b)})}})()`);
+      await click(button("Export Searchable PDF",ribbon),"open plot dialog");
+      await confirm();
+      await set("paper",paper);await set("orientation",direction);
+      await set("scale","fixed");
+      await set('field="scale"',1);
+      assert(await evaluate("Boolean(document.querySelector('[data-plot-accept]')) && !"+submit));
+      await click(query("[data-plot-accept]"),"acknowledge clipping");
+      await confirm();
+      await set('field="margin"',-1);
+      assert(!await evaluate("Boolean("+submit+")"));
+      await set('field="margin"',10);
+      assert(!await evaluate("Boolean("+submit+")"));
+      await set('field="scale"',den);
+      await set("window","window");await set('field="window2"',80);
+      assert(!await evaluate("Boolean("+submit+")"));
+      await set("window","all");
+      await confirm();await shot("plot-"+paper);
+      await click(submit,"save scale proof");
+      const file=await until(()=>evaluate("window.proofFile"),"scaled PDF");
+      fs.writeFileSync(path.join(scratch,"plot-"+paper+".pdf"),Buffer.from(file,"base64"));
+      assert.equal(await state(),before);
+    }
+    await back();
+    await click(query('[aria-label="Change Language"]'),"Arabic");
+    await click(query('[role="menuitemradio"][lang="ar"]'),"RTL");
+    await size(390,844);
+    await click(button("إنشاء مخطط جديد",home),"no units");
+    await tab("تصدير");
+    await click(button("طباعة / حفظ PDF",ribbon),"Arabic preview");
+    await confirm();await shot("plot-phone");
+    assert(await evaluate("document.querySelector('[data-plot-scale] option[value=fixed]').disabled"));
+    assert(await evaluate("document.querySelector('[data-plot-dialog]').scrollWidth<=390"));
+    await key("Escape",27);
+    await until(()=>evaluate("!document.querySelector('[data-plot-dialog]')"),"cancel preview");
+    assert.deepEqual(errors,[]);
+    console.log("PASS A4/A3 viewport, clipping, scale, Arabic mobile, cancellation");
+    return;
+  }
   if(process.argv.includes("--ribbon-proof")){
     const shot=async name=>{
       await pause(450);
@@ -1089,6 +1152,7 @@ async function run() {
       };
     })()`);
     await click(button("Export Searchable PDF",ribbon),"direct PDF command");
+    await click(query("[data-plot-submit]:enabled"),"confirm PDF preview");
     await until(()=>evaluate("Boolean(window.directFile)"),"direct download");
     fs.writeFileSync(path.join(scratch,"direct-"+output),Buffer.from(await evaluate("window.directFile"),"base64"));
     const result=await searchPrinted("direct");
@@ -1118,6 +1182,7 @@ async function run() {
     }
     await evaluate("URL.revokeObjectURL(window.directUrl)");
     await click(button("Print / save PDF", ribbon), "actual application print command");
+    await click(query("[data-plot-submit]:enabled"),"confirm browser print");
     const frame = "document.querySelector('iframe[data-cad-print]')";
     await until(() => evaluate("Boolean(" + frame + "?.contentDocument?.querySelector('main>img')?.naturalWidth)"), "print frame image ready");
     const overlay = await evaluate("[..." + frame + ".contentDocument.querySelectorAll('main svg text')].map(node=>({text:node.textContent,direction:node.getAttribute('direction'),anchor:node.getAttribute('text-anchor')}))");

@@ -157,19 +157,16 @@ const svgBaselines: Record<CanvasTextBaseline, string> = {
   ideographic: "ideographic", bottom: "text-after-edge",
 };
 
-/** Print fit-to-page geometry with a separately rendered Unicode text layer. */
-export function printSheet(
-  blob: Blob, title: string, width: number, height: number, language: "ar" | "en",
-  textRuns: CanvasTextRun[], drawingOverlay?: SVGSVGElement, fitCadLabels = false,
-  direct?: {name:string; done:(success:boolean)=>void},
-  ink?: DOMRect,
-) {
-  const url = URL.createObjectURL(blob);
-  const f = document.createElement("iframe");
-  f.dataset.cadPrint = "";
-  f.title = title;
-  f.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
-  document.body.appendChild(f);
+export type PlotJob={
+  blob:Blob; title:string; width:number; height:number; language:"ar"|"en";
+  textRuns:CanvasTextRun[]; drawingOverlay?:SVGSVGElement; fitCadLabels:boolean;
+  directName?:string; ink?:DOMRect; native:boolean; mmPerPixel:number|null;
+};
+
+export function preparePlot(f:HTMLIFrameElement,job:PlotJob) {
+  const {blob,title,width,height,language,textRuns,fitCadLabels,ink}=job;
+  const drawingOverlay=job.drawingOverlay?.cloneNode(true) as SVGSVGElement|undefined;
+  const url=URL.createObjectURL(blob);
   const d = f.contentDocument!;
   d.open();
   d.write("<!doctype html><html><head></head><body></body></html>");
@@ -200,17 +197,8 @@ export function printSheet(
       drawingOverlay.setAttribute("viewBox", [view.x+left/sx,view.y+top/sy,(right-left)/sx,(bottom-top)/sy].join(" "));
     }
   }
-  const plotWidth = right - left, plotHeight = bottom - top;
-  const landscape = plotWidth >= plotHeight;
-  const paperWidth = landscape ? 280.5 : 193.5, paperHeight = landscape ? 193.5 : 280.5;
-  const frameWidth = Math.min(paperWidth, paperHeight * plotWidth / plotHeight);
+  let plotWidth = right - left, plotHeight = bottom - top;
   const style = d.createElement("style");
-  style.textContent = `@page{size:A4 ${landscape ? "landscape" : "portrait"};margin:8mm;background:white}
-    html,body{margin:0;background:white;color-scheme:only light}
-    main{position:relative;margin:0 auto;overflow:hidden;width:${frameWidth}mm;height:${frameWidth * plotHeight / plotWidth}mm}
-    main>img,main>svg{position:absolute;inset:0;display:block;width:100%;height:100%}
-    main>.drawing-plane{inset:auto;left:${-100 * left / plotWidth}%;top:${-100 * top / plotHeight}%;
-      width:${100 * width / plotWidth}%;height:${100 * height / plotHeight}%}`;
   d.head.append(style);
   const sheet = d.createElement("main");
   const img = d.createElement("img");
@@ -251,26 +239,33 @@ export function printSheet(
     sheet.append(drawing);
   }
   d.body.append(sheet);
-  const cleanup = () => { f.remove(); URL.revokeObjectURL(url); };
-  img.onerror = () => { cleanup(); direct?.done(false); };
-  img.onload = () => {
-    const win = f.contentWindow;
-    if (!win) { cleanup(); direct?.done(false); return; }
-    if (direct) {
-      void Promise.all([d.fonts.ready, import("./cad/searchablePdf")])
-        .then(([,pdf]) => pdf.renderSearchableSheet(sheet))
-        .then(file => { downloadBlob(file,direct.name); direct.done(true); })
-        .catch(error => { console.error("PDF export failed",error); direct.done(false); }).finally(cleanup);
-      return;
+  // SVG fallback glyph metrics can extend beyond Canvas ink bounds (notably Arabic marks).
+  const labels=sheet.querySelector<SVGSVGElement>("svg:not(.drawing-plane):not(.expanded-drawing)");
+  if(fitCadLabels && labels){
+    const b=labels.getBBox();
+    left=Math.min(left,b.x-12);top=Math.min(top,b.y-12);
+    right=Math.max(right,b.x+b.width+12);bottom=Math.max(bottom,b.y+b.height+12);
+    plotWidth=right-left;plotHeight=bottom-top;
+    labels.setAttribute("viewBox",[left,top,plotWidth,plotHeight].join(" "));
+  }
+  const view=drawingOverlay?.viewBox.baseVal;
+  const mmPerPixel=job.native && view ? view.width/(ink?plotWidth:width) : job.mmPerPixel;
+  const source={width:plotWidth,height:job.native && view && !ink ? plotWidth*view.height/view.width : plotHeight,mmPerPixel};
+  img.src=url;
+  return {
+    source,sheet,ready:img.decode().then(()=>d.fonts.ready),
+    dispose:()=>URL.revokeObjectURL(url),
+    apply(p:import("../cad/plotLayout").PlotLayout){
+      const {pageW,pageH,width:w,height:h,fullW,fullH,offsetX:x,offsetY:y}=p;
+      style.textContent=`@page{size:${pageW}mm ${pageH}mm;margin:0}
+        html,body{margin:0;background:white;color-scheme:only light}
+        main{position:absolute;overflow:hidden;left:${p.left}mm;top:${p.top}mm;width:${w}mm;height:${h}mm}
+        main>img,main>svg{position:absolute;display:block;left:${x}mm;top:${y}mm;width:${fullW}mm;height:${fullH}mm}
+        main>.drawing-plane{left:${x-left*fullW/plotWidth}mm;top:${y-top*fullH/plotHeight}mm;
+          width:${width*fullW/plotWidth}mm;height:${height*fullH/plotHeight}mm}
+        @media screen{body:after{content:"";position:absolute;inset:${p.margin}mm;border:1px dashed #0284c7;pointer-events:none}} `;
     }
-    // Chrome can use a system fallback Arabic font, so let text layout settle before printing.
-    void d.fonts.ready.then(() => {
-      win.focus();
-      win.print();
-      setTimeout(cleanup, 60_000);
-    });
   };
-  img.src = url;
 }
 
 /** Shares the image through the device's share sheet; falls back to saving it. Returns how it went. */

@@ -30,22 +30,23 @@ export function selectionRuns(text:string) {
   });
 }
 
-export async function makePlotPdf(width:number,height:number,rgb:Uint8Array<ArrayBuffer>,labels:PdfLabel[]) {
+export async function makePlotPdf(width:number,height:number,rgb:Uint8Array<ArrayBuffer>,labels:PdfLabel[],layout?:import("../../cad/plotLayout").PlotLayout) {
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width<=0 || height<=0 || rgb.length!==width*height*3) throw Error("Invalid page");
   const compressed = await new Response(new Blob([rgb]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer();
   const objects:Blob[] = [];
   const add = (...parts:BlobPart[]) => objects.push(new Blob(parts));
   const stream = (data:string|ArrayBuffer,extra="") => add(`<<${extra} /Length ${typeof data==="string"?data.length:data.byteLength}>>\nstream\n`,data,"\nendstream");
   const mm = 72/25.4;
-  const [pw,ph] = (width>=height ? [297,210] : [210,297]).map(v=>v*mm);
-  const scale = Math.min((pw-16.5*mm)/width,(ph-16.5*mm)/height);
-  const left = (pw-width*scale)/2, top = ph-8*mm;
+  const [pw,ph] = (layout?[layout.pageW,layout.pageH]:width>=height ? [297,210] : [210,297]).map(v=>v*mm);
+  const scale = layout ? layout.width*mm/width : Math.min((pw-16.5*mm)/width,(ph-16.5*mm)/height);
+  const left = layout?layout.left*mm:(pw-width*scale)/2, top = ph-(layout?.top??8)*mm;
+  const imageHeight=layout?layout.height*mm:height*scale;
   add("<< /Type /Catalog /Pages 2 0 R >>");
   add("<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
   add(""); // page references the fonts collected below
   stream(compressed,` /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode`);
   const glyphs = new Map<number,number>();
-  const content = [`q ${width*scale} 0 0 ${height*scale} ${left} ${top-height*scale} cm /Plot Do Q`];
+  const content = [`q ${width*scale} 0 0 ${imageHeight} ${left} ${top-imageHeight} cm /Plot Do Q`];
   const fonts:string[] = [];
   const codes = new Map<string,{id:number;run:string;units:number}>();
   function flush() {
@@ -107,7 +108,7 @@ endbfchar endcmap CMapName currentdict /CMap defineresource pop end end`);
   return new Blob(output,{type:"application/pdf"});
 }
 
-export async function renderSearchableSheet(sheet:HTMLElement) {
+export async function renderSearchableSheet(sheet:HTMLElement,layout:import("../../cad/plotLayout").PlotLayout) {
   const frame = sheet.getBoundingClientRect();
   const ratio = 3508 / Math.max(frame.width,frame.height);
   const canvas = document.createElement("canvas");
@@ -129,6 +130,8 @@ export async function renderSearchableSheet(sheet:HTMLElement) {
     for (const node of plane.querySelectorAll<SVGTextElement>("text")) {
       const matrix=node.getScreenCTM();
       if (!matrix || !node.textContent) continue;
+      const bounds=node.getBoundingClientRect();
+      if((layout.clipped || layout.partial) && (bounds.left<frame.left-.1 || bounds.top<frame.top-.1 || bounds.right>frame.right+.1 || bounds.bottom>frame.bottom+.1)) continue;
       const box=node.getBBox();
       const base=new DOMPoint(box.x,box.y+box.height*.8).matrixTransform(matrix);
       // Mixed RTL/LTR runs need their visual positions, not their logical offsets.
@@ -151,14 +154,20 @@ export async function renderSearchableSheet(sheet:HTMLElement) {
         angle:Math.atan2(matrix.b,matrix.a)});
     }
     const svg=plane.cloneNode(true) as SVGSVGElement;
-    svg.setAttribute("width",String(w));
-    svg.setAttribute("height",String(h));
+    // Rasterize only the visible viewport, even for large fixed-scale drawings.
+    const v=plane as SVGSVGElement;
+    const box=v.viewBox.baseVal;
+    if(!(w>0 && h>0 && box.width>0 && box.height>0)) throw Error("Invalid plot viewport");
+    svg.setAttribute("viewBox",[box.x-x*box.width/w,box.y-y*box.height/h,width*box.width/w,height*box.height/h].join(" "));
+    svg.setAttribute("preserveAspectRatio","none");
+    svg.setAttribute("width",String(width));
+    svg.setAttribute("height",String(height));
     const image=new Image();
     const url=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)],{type:"image/svg+xml"}));
     try {
       image.src=url;
       await image.decode();
-      context.drawImage(image,x,y,w,h);
+      context.drawImage(image,0,0,width,height);
     } finally { URL.revokeObjectURL(url); }
   }
   const rgb = new Uint8Array(width*height*3);
@@ -168,5 +177,5 @@ export async function renderSearchableSheet(sheet:HTMLElement) {
       rgb[j++]=data[i]; rgb[j++]=data[i+1]; rgb[j++]=data[i+2];
     }
   }
-  return makePlotPdf(width,height,rgb,labels);
+  return makePlotPdf(width,height,rgb,labels,layout);
 }

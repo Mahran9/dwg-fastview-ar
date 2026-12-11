@@ -1,0 +1,20 @@
+.cad-plot{margin:auto;width:min(960px,96vw);max-height:94dvh;background:#162333;color:#e4edf7;border:1px solid #405268;border-radius:12px;font:14px/1.5 system-ui;box-shadow:0 18px 64px #0007;overflow:auto}
+.cad-plot::backdrop{background:#050d19a6}
+.cad-plot header,.cad-plot footer,.cad-plot button{display:flex;align-items:center;gap:10px}
+.cad-plot header,.cad-plot footer{padding:12px 18px;background:#101b29;justify-content:space-between}
+.cad-plot button{padding:7px 12px;border-radius:6px;background:#25384e;cursor:pointer}
+.cad-plot button[data-plot-submit]{background:#50dfcf;color:#102435;font-weight:bold}
+.cad-plot button:disabled{opacity:.48;cursor:default}
+.cad-plot section{display:grid;grid-template-columns:280px 1fr}
+.cad-plot fieldset{display:grid;align-content:start;gap:12px;padding:18px;min-width:0}
+.cad-plot fieldset label{display:grid;gap:4px;min-width:0}
+.cad-plot fieldset :is(select,input){min-width:0;width:100%;border:1px solid #42566d;background:#0e1b2b;color:inherit;padding:6px;border-radius:5px}
+.cad-plot :focus-visible{outline:2px solid #50dfcf;outline-offset:2px}
+.cad-plot small{color:#bccadd}
+.plot-pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.plot-preview{position:relative;overflow:hidden;min-height:min(54dvh,500px);background:#26394e;padding-bottom:30px}
+.plot-preview iframe{position:absolute;top:50%;left:50%;max-width:none;max-height:none;border:none;background:white;pointer-events:none;box-shadow:0 6px 28px #0004}
+.plot-preview output{position:absolute;bottom:1px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:12px;background:#0f1f32;padding:2px 10px;border-radius:8px}
+.cad-plot p{margin:0;padding:10px 18px;background:#493719;color:#ffe4ab}
+@media(max-width:700px){.cad-plot section{grid-template-columns:1fr}.plot-preview{grid-row:1;min-height:32dvh}.cad-plot fieldset{gap:8px;padding:12px}.cad-plot footer{position:sticky;bottom:0}}
+@media(prefers-reduced-motion:no-preference){.cad-plot[open]{animation:plot-enter .16s ease-out}@keyframes plot-enter{from{opacity:0;transform:translateY(5px)}}}

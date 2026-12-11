@@ -1,4 +1,5 @@
 import "./cadWorkspace.css";
+import {PlotDialog} from "./PlotDialog";
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
   Boxes, Box, Scissors, CornerUpRight, Combine, Slash, Spline, Scaling, SquareSplitHorizontal, Terminal,
@@ -82,7 +83,7 @@ import { closedShapeAt, similarLines, similarSymbols, textMatches } from "../uti
 import { buildDxfToolData, sameBlockInserts, pickPrim } from "../utils/dxfGeometry";
 import { buildSnapIndex, snapAt } from "../utils/snap";
 import { MARKUP_COLOURS, markupPath, markupAt, thinStroke } from "../utils/markups";
-import { renderSheetForExport, canvasToBlob, downloadBlob, printSheet, shareBlob } from "../utils/viewerExport";
+import { renderSheetForExport, canvasToBlob, downloadBlob, type PlotJob, shareBlob } from "../utils/viewerExport";
 import { cadTextDirection } from "../utils/cad/cadTextDirection";
 import { DrawingTextEditor } from "./SingleTextEditor";
 import { DrawingDimension } from "./DrawingDimension";
@@ -2793,7 +2794,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       }
   };
   useEffect(() => {
-    const on = (e: KeyboardEvent) => keyRef.current(e);
+    const on = (e: KeyboardEvent) => { if (!document.querySelector("[data-plot-dialog][open]")) keyRef.current(e); };
     window.addEventListener("keydown", on, true);
     return () => window.removeEventListener("keydown", on, true);
   }, []);
@@ -2826,7 +2827,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   useEffect(() => { setSearchIdx(0); if (searchHits.length) goToHit(0); }, [searchHits]);
 
   // Export: a sharp picture of the sheet with its measurements and markups.
-  const [savingPdf,setSavingPdf] = useState(false);
+  const [plotJob,setPlotJob] = useState<PlotJob>();
   const exportSheet = async (how: "png" | "print" | "share" | "pdf") => {
     const printing = how === "print" || how === "pdf";
     const image = imgRef.current;
@@ -2867,12 +2868,14 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const name = `${(sheet.code || "sheet").replace(/[\\/:*?"<>|]/g, "-")}.png`;
     if (how === "png") { downloadBlob(blob, name); setNote(tr("حُفظت صورة اللوحة")); }
     else if (printing) {
-      if (how === "pdf") setSavingPdf(true);
-      printSheet(blob, sheet.title, c.width, c.height, isRtl ? "ar" : "en", textRuns, drawingOverlay, dxfView,
-        how === "pdf" ? {name:name.replace(/\.png$/, ".pdf"), done:success=>{
-          setSavingPdf(false);
-          setNote(tr(success ? "تم تجهيز ملف PDF" : "تعذر إنشاء ملف PDF"));
-        }} : undefined, ink);
+      const view=drawingOverlay?.viewBox.baseVal;
+      const native=Boolean(engineeringUnit && view && view.width>0 && view.height>0);
+      const pixelM=dxfView && !dxfSummary?.unitInfo?.guessed && dxfSummary?.unitInfo?.code===Number(dxfSummary?.parsedData?.header?.$INSUNITS)?dxfMetersPerCanvasPixel(dxfSummary,STAGE_W,STAGE_H):0;
+      setPlotJob({blob,title:sheet.title,width:c.width,
+        height:native && view?c.width*view.height/view.width:c.height,
+        language:isRtl?"ar":"en",textRuns,drawingOverlay,fitCadLabels:dxfView,ink,native,
+        mmPerPixel:pixelM>0 && Number.isFinite(pixelM)?pixelM*1000*STAGE_W/c.width:null,
+        directName:how==="pdf"?name.replace(/\.png$/, ".pdf"):undefined});
     }
     else { const r = await shareBlob(blob, name, sheet.title); setNote(r === "saved" ? tr("المشاركة غير متاحة هنا: حُفظت الصورة بدلاً منها") : r === "shared" ? tr("تمت المشاركة") : ""); }
   };
@@ -3456,7 +3459,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           ]}
           {ribbon === "export" && [
             rbGroup(tr("المخرجات"), <>
-              {(isTemporaryDrawing || dxfView) && <button disabled={savingPdf} onClick={() => void exportSheet("pdf")} className={rbBtn(savingPdf)}><Download className="w-4 h-4" />{tr(savingPdf ? "جارٍ تجهيز PDF" : "تصدير PDF قابل للبحث")}</button>}
+              {(isTemporaryDrawing || dxfView) && <button onClick={() => void exportSheet("pdf")} className={rbBtn(false)}><Download className="w-4 h-4" />{tr("تصدير PDF قابل للبحث")}</button>}
               <button onClick={() => void exportSheet("png")} className={rbBtn(false)}><ImageDown className="w-4 h-4" />{tr("حفظ صورة")}</button>
               <button onClick={() => void exportSheet("print")} className={rbBtn(false)}><Printer className="w-4 h-4" />{tr("طباعة / حفظ PDF")}</button>
               <button onClick={() => void exportSheet("share")} className={rbBtn(false)}><Share2 className="w-4 h-4" />{tr("مشاركة")}</button>
@@ -4595,6 +4598,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       )}
 
       {/* Command Line Panel */}
+      {plotJob && <PlotDialog job={plotJob} close={()=>setPlotJob(undefined)}/>}
       {transformMode && <DrawingTransformDialog mode={transformMode} unit={engineeringUnit ?? "mm"}
         unitLabel={engineeringUnit ? unitLabel(engineeringUnit) : tr("وحدات اللوحة")}
         onApply={transformSelection} onClose={() => setTransformMode(null)} />}

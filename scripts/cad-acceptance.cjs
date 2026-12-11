@@ -74,6 +74,11 @@ let chrome, socket;
 async function run() {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = "http://127.0.0.1:" + server.address().port + "/";
+  // Keep Chrome from downloading and locking a spellcheck dictionary in the disposable profile.
+  fs.mkdirSync(path.join(profile, "Default"));
+  fs.writeFileSync(path.join(profile, "Default", "Preferences"), JSON.stringify({
+    browser: { enable_spellchecking: false }, spellcheck: { dictionaries: [] },
+  }));
   chrome = spawn("C:/Program Files/Google/Chrome/Application/chrome.exe", [
     "--headless", "--disable-gpu", "--no-first-run", "--disable-background-networking",
     "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank",
@@ -91,6 +96,7 @@ async function run() {
     const event = JSON.parse(data);
     if (event.id) {
       const request = pending.get(event.id);
+      if (!request) return;
       pending.delete(event.id);
       if (event.error) request.reject(event.error);
       else request.resolve(event.result);
@@ -886,6 +892,37 @@ async function run() {
   await until(async () => (await shapeCount("line")) === 2, "two saved lines");
   assert.deepEqual(await readGrip(),gripResult);
   console.log("PASS rotated zoomed grips, quadrant, polar tracking, undo, redo and reopening");
+  const openCommands = async (text) => {
+    await click(button("Command line", ribbon), "open command palette");
+    await until(() => evaluate("document.activeElement.matches('input[aria-label=\"Command line\"]')"), "command input focused");
+    const aliases = await evaluate("[...document.querySelectorAll('[data-cad-command] kbd')].map(k=>k.textContent)");
+    assert.equal(new Set(aliases).size,19);
+    await cdp("Input.insertText",{text});
+  };
+  await openCommands("tR");
+  await until(() => evaluate("document.querySelectorAll('[data-cad-command]').length===1"), "filtered trim");
+  await key("Escape",27);
+  assert.equal(await evaluate(button("Trim Line",ribbon)+".getAttribute('aria-pressed')"),"false");
+  await openCommands("O");
+  await key("Enter",13);
+  await until(() => evaluate(button("Offset",ribbon)+".getAttribute('aria-pressed')==='true'"), "offset pending");
+  await key("Escape",27);
+  await until(() => evaluate(button("Offset",ribbon)+".getAttribute('aria-pressed')==='false'"), "offset canceled");
+  for (const [input,label] of [["tR","Trim Line"],["EX","Extend Line"],["F","Fillet"],["CHA","Chamfer"],["BR","Break Line"],["J","Join Lines"],["قص خط","Trim Line"],["L","Line"]]) {
+    await openCommands(input);
+    await key("Enter",13);
+    await until(() => evaluate(button(label,ribbon)+".getAttribute('aria-pressed')==='true'"), "command activates " + label);
+    await key("Escape",27);
+  }
+  await openCommands("L");
+  await click(query('[data-cad-command="line"]'), "pick line suggestion");
+  await until(() => evaluate(`Boolean(${numericForm})`),"coordinates after suggestion");
+  await evaluate(`${numericForm}.querySelector('input').focus()`);
+  await cdp("Input.insertText",{text:"TR"});
+  assert.equal(await evaluate("document.activeElement.value.includes('TR')"),true);
+  assert.equal(await evaluate(button("Trim Line",ribbon)+".getAttribute('aria-pressed')"),"false");
+  assert.deepEqual(await readGrip(),gripResult);
+  console.log("PASS 19 distinct aliases, English and Arabic commands, cancellation, suggestions and field isolation");
 
   await back();
   await evaluate("window.arabicCanvasCalls=[];window.originalCadFillText=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){if(text.includes('CAD-42')) window.arabicCanvasCalls.push({text,direction:this.direction,anchor:this.textAlign});return window.originalCadFillText.call(this,text,...args)};");
@@ -982,12 +1019,16 @@ async function run() {
   console.log("PASS native Arabic text survives the application print path without a DXF background");
 }
 
-run().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => {
+run().catch((error) => { console.error(error); process.exitCode = 1; }).finally(async () => {
+  if (socket?.readyState === WebSocket.OPEN && chrome?.exitCode === null) {
+    socket.send(JSON.stringify({id: 999999, method: "Browser.close"}));
+    await Promise.race([new Promise(resolve => chrome.once("exit", resolve)), pause(4000)]);
+  }
   socket?.close();
-  if (chrome?.pid) spawnSync("taskkill.exe", ["/pid", String(chrome.pid), "/t", "/f"], {stdio:"ignore", windowsHide:true});
+  if (chrome?.pid && chrome.exitCode === null) spawnSync("taskkill.exe", ["/pid", String(chrome.pid), "/t", "/f"], {stdio:"ignore", windowsHide:true});
   server.close();
   const resolved = fs.realpathSync(profile);
   assert.equal(path.dirname(resolved).toLowerCase(), profileRoot.toLowerCase());
   assert(path.basename(resolved).startsWith("cad-browser-"));
-  fs.rmSync(resolved, {recursive:true, force:true, maxRetries:6, retryDelay:150});
+  await fs.promises.rm(resolved, {recursive:true, force:true, maxRetries:8, retryDelay:250});
 });

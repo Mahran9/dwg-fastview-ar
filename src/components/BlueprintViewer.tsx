@@ -234,6 +234,27 @@ type PickedEntity = DrawingEntityProperties & { d: string };
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point", "dimLinear", "dimAligned", "dimRadius", "dimDiameter", "dimArc", "mtext", "leader"];
 const DRAFT_POINT_MODES: readonly ToolMode[] = ["drawLine", "drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline", "mirror"];
 const connectionLabel = { fillet: "تدوير الزاوية", chamfer: "شطف الزاوية", break: "تقسيم خط", join: "ضم الخطوط" } as const;
+const cadCommands = [
+  ["line","L","خط","إنشاء عنصر","drawLine"],
+  ["rectang","REC","مستطيل","إنشاء عنصر","drawRect"],
+  ["circle","C","دائرة","إنشاء عنصر","drawCircle"],
+  ["arc","A","قوس","إنشاء عنصر","drawArc"],
+  ["ellipse","EL","ناقص","إنشاء عنصر","drawEllipse"],
+  ["pline","PL","متعدد","إنشاء عنصر","drawPolyline"],
+  ["move","M","نقل التحديد","عناصر محددة"],
+  ["copy","CO","نسخ التحديد","عناصر محددة"],
+  ["rotate","RO","تدوير التحديد","عناصر محددة"],
+  ["scale","SC","تحجيم التحديد","عناصر محددة"],
+  ["mirror","MI","عكس التحديد","عناصر محددة"],
+  ["erase","E","حذف العناصر المحددة","عناصر محددة"],
+  ["trim","TR","قص خط","خط وحد مستقيم"],
+  ["extend","EX","تمديد خط","خط وحد مستقيم"],
+  ["offset","O","الإزاحة الموازية","خط أو دائرة أو قوس"],
+  ["fillet","F",connectionLabel.fillet,"خطان متقاطعان على طبقة واحدة"],
+  ["chamfer","CHA",connectionLabel.chamfer,"خطان متقاطعان على طبقة واحدة"],
+  ["break","BR",connectionLabel.break,"داخل خط مستقيم"],
+  ["join","J",connectionLabel.join,"خطان أو مساران مفتوحان بطرف مشترك على طبقة واحدة"],
+] as const;
 const isConnectionTool = (mode: string): mode is ConnectionOperation => Object.hasOwn(connectionLabel, mode);
 const numericShapeByTool: Partial<Record<ToolMode, NumericShape>> = {
   drawRect: "rect", drawCircle: "circle", drawArc: "arc", drawEllipse: "ellipse", drawPolyline: "polyline",
@@ -2387,11 +2408,24 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (mode !== "select") setPendingModify(null);
   };
 
+  const commandMatches = (query: string, exact = false) => {
+    const term = query.toLowerCase().trim();
+    return cadCommands.filter(([name, alias, label]) =>
+      [name, alias, label, tr(label), name === "rectang" ? "rectangle" : name === "pline" ? "polyline" : name]
+        .some(value => exact ? value.toLowerCase() === term : value.toLowerCase().startsWith(term)));
+  };
   const executeCommand = (cmd: string) => {
-    const lower = cmd.toLowerCase().trim();
+    const entry = isTemporaryDrawing && commandMatches(cmd, true)[0];
+    const lower = entry ? entry[0] : cmd.toLowerCase().trim();
     const addHist = (c: string) => setCommandHistory((h) => [...h.filter((x) => x !== c), c]);
     const addOut = (msg: string) => setCommandOutput((o) => [...o.slice(-99), msg]);
     addHist(cmd);
+    if (entry) {
+      setShowCommandLine(false);
+      setCommandInput("");
+      setRibbon("view");
+      if (entry[4]) { pickTool(entry[4]); return; }
+    }
     if (isTemporaryDrawing && isConnectionTool(lower)) {
       setRibbon("view");
       pickTool(lower);
@@ -2451,13 +2485,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   // point, Ctrl+F finds text, F1 help, Ctrl+1 properties, Ctrl+2 measurements, Ctrl+~ command line. Listened in the capture phase so the app's own Ctrl+Z (project undo) waits its turn.
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keyRef.current = (e: KeyboardEvent) => {
+    if (e.isComposing || (e.target as HTMLElement | null)?.closest('input,textarea,select,[contenteditable=true]')) return;
     if (e.key === "Escape" && activeGrip) { setActiveGrip(undefined); setHover(null); return; }
     if (e.key === "Escape" && isConnectionTool(toolMode)) { setSelectedDrawnIndex(null); pickTool("select"); return; }
     if (e.key === "Escape" && showOffsetDialog) { setShowOffsetDialog(false); return; }
+    if (e.key === "Escape" && pendingModify) { setPendingModify(null); pickTool("select"); return; }
     if (e.key === "Escape" && (toolMode === "trim" || toolMode === "extend")) { setSelectedDrawnIndex(null); pickTool("select"); return; }
     if (transformMode) return;
-    const t = e.target as HTMLElement | null;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
     const k = e.key.toLowerCase();
     const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
     if ((e.ctrlKey || e.metaKey) && k === "s" && onSaveNativeFile) { stop(); onSaveNativeFile(); }
@@ -2486,8 +2520,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         setActivePoints([]);
         return;
       }
-      if (showCommandLine && commandInput.trim()) { executeCommand(commandInput.trim()); setCommandInput(""); }
-      else finishMeasure();
+      finishMeasure();
     }
     else if (((e.ctrlKey || e.metaKey) && k === "z" && !e.shiftKey) || e.key === "Backspace") {
       if (activePoints.length) { stop(); setActivePoints((p) => p.slice(0, -1)); }
@@ -4276,20 +4309,33 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             <span className="text-[12px] font-bold text-slate-900">{tr("سطر الأوامر")}</span>
             <div className="flex items-center gap-1">
               <button onClick={() => setCommandOutput([])} className="h-7 w-7 grid place-items-center rounded-lg text-slate-500 hover:bg-slate-100" title={tr("مسح")}><Trash2 className="w-3.5 h-3.5" /></button>
-              <button onClick={() => setShowCommandLine(false)} className="h-7 w-7 grid place-items-center rounded-lg text-slate-600 hover:bg-slate-100"><PanelClose className="w-3.5 h-3.5" /></button>
+              <button aria-label={tr("إغلاق")} onClick={() => { setShowCommandLine(false); setCommandInput(""); }} className="h-7 w-7 grid place-items-center rounded-lg text-slate-600 hover:bg-slate-100"><PanelClose className="w-3.5 h-3.5" /></button>
             </div>
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2 space-y-1 text-[11px] font-mono">
-            {commandOutput.map((line, i) => (
+            {(!isTemporaryDrawing || !commandInput.trim()) && [...commandOutput].reverse().map((line, i) => (
               <div key={i} className="text-slate-700">{line}</div>
             ))}
+            {isTemporaryDrawing && <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
+              {commandMatches(commandInput).map(([name, alias, label, scope]) => (
+                <button key={name} data-cad-command={name} onClick={() => executeCommand(name)}
+                  className="flex items-center gap-2 rounded border border-slate-600 bg-slate-800 px-2 py-1 text-start text-slate-100 hover:bg-slate-700 focus-visible:ring-2 focus-visible:ring-teal-400">
+                  <kbd dir="ltr" className="min-w-8 rounded bg-teal-950 p-1 text-center font-bold text-teal-200">{alias}</kbd>
+                  <span className="font-sans"><b>{tr(label)}</b> <bdi className="text-teal-200">{name.toUpperCase()}</bdi>
+                    <span className="block text-slate-300">{tr(scope)}</span></span>
+                </button>
+              ))}
+            </div>}
           </div>
           <div className="flex items-center gap-2 border-t border-slate-200 px-3 py-2">
             <kbd className="text-[10px] text-slate-400 px-1.5 py-0.5 rounded bg-slate-100">:</kbd>
             <input
               value={commandInput}
+              aria-label={tr("سطر الأوامر")}
+              dir="auto"
               onChange={(e) => setCommandInput(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
                 if (e.key === "ArrowUp") { const h = commandHistory; if (h.length) setCommandInput(h[h.length - 1]); }
                 else if (e.key === "ArrowDown") setCommandInput("");
                 else if (e.key === "Enter" && commandInput.trim()) { e.preventDefault(); executeCommand(commandInput.trim()); setCommandInput(""); }

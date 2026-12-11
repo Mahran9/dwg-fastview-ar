@@ -64,5 +64,12 @@ test("rotated and reflected ellipse survives v4 storage with both semiaxes and i
   assert.deepEqual(external.entities.map(({ type }) => type), ["ELLIPSE", "ARC", "LWPOLYLINE"]);
   assert.deepEqual(point(external.entities[0].majorAxisEndPoint), [2, 3.46410162]);
   assert.equal(round(external.entities[0].axisRatio), 0.5);
+  for (const reader of [parsed, external]) {
+    const arc = reader.entities[1];
+    assert.deepEqual(point(arc.center), [10, 10]);
+    assert.equal(arc.radius, 2);
+    assert.equal(round(arc.startAngle), round(1.5 * Math.PI));
+    assert.equal(round(arc.endAngle), round(Math.PI));
+  }
   assert.equal(external.header.$INSUNITS, 5);
 });

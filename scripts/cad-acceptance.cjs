@@ -17,6 +17,7 @@ const proofResources = new Map(Object.entries({
   "/proof/pdf.worker.mjs": "node_modules/pdfjs-dist/build/pdf.worker.mjs",
   "/proof/pdf_viewer.mjs": "node_modules/pdfjs-dist/web/pdf_viewer.mjs",
   "/proof/arabic.pdf": "output/pdf/arabic-cad-plot-proof.pdf",
+  "/proof/native.pdf": ".wrangler/cad-app-arabic-native.pdf",
 }));
 const server = http.createServer((request, response) => {
   const url = new URL(request.url, "http://127.0.0.1");
@@ -896,7 +897,7 @@ async function run() {
     await click(button("Command line", ribbon), "open command palette");
     await until(() => evaluate("document.activeElement.matches('input[aria-label=\"Command line\"]')"), "command input focused");
     const aliases = await evaluate("[...document.querySelectorAll('[data-cad-command] kbd')].map(k=>k.textContent)");
-    assert.equal(new Set(aliases).size,19);
+    assert.equal(new Set(aliases).size,20);
     await cdp("Input.insertText",{text});
   };
   await openCommands("tR");
@@ -922,7 +923,7 @@ async function run() {
   assert.equal(await evaluate("document.activeElement.value.includes('TR')"),true);
   assert.equal(await evaluate(button("Trim Line",ribbon)+".getAttribute('aria-pressed')"),"false");
   assert.deepEqual(await readGrip(),gripResult);
-  console.log("PASS 19 distinct aliases, English and Arabic commands, cancellation, suggestions and field isolation");
+  console.log("PASS 20 distinct aliases, English and Arabic commands, cancellation, suggestions and field isolation");
 
   await back();
   await evaluate("window.arabicCanvasCalls=[];window.originalCadFillText=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){if(text.includes('CAD-42')) window.arabicCanvasCalls.push({text,direction:this.direction,anchor:this.textAlign});return window.originalCadFillText.call(this,text,...args)};");
@@ -943,13 +944,13 @@ async function run() {
   await evaluate("CanvasRenderingContext2D.prototype.fillText=window.originalCadFillText");
   console.log("PASS production Canvas paints RTL and LTR mixed DXF labels with independent physical anchors");
 
-  const pdfSearch = await evaluate(`(async()=>{
+  const searchPrinted = (file) => evaluate(`(async()=>{
     const lib=await import('/proof/pdf.mjs');
     lib.GlobalWorkerOptions.workerSrc='/proof/pdf.worker.mjs';
     const old=globalThis.pdfjsLib;
     globalThis.pdfjsLib=lib;
     const {EventBus,PDFFindController,FindState}=await import('/proof/pdf_viewer.mjs');
-    const loading=lib.getDocument({url:new URL('/proof/arabic.pdf',location.href).href});
+    const loading=lib.getDocument({url:new URL('/proof/${file}.pdf',location.href).href});
     const pdf=await loading.promise;
     const page=await pdf.getPage(1);
     const text=(await page.getTextContent()).items.map(x=>x.str);
@@ -968,6 +969,7 @@ async function run() {
     try {return {text,arabic:await query('مقطع عربي'),latin:await query('CAD-42'),unit:await query('100 mm')};}
     finally {await loading.destroy();globalThis.pdfjsLib=old;}
   })()`);
+  const pdfSearch = await searchPrinted("arabic");
   console.log("PDF.js search:", JSON.stringify({arabic:pdfSearch.arabic,latin:pdfSearch.latin,unit:pdfSearch.unit}));
   assert(pdfSearch.text.some((entry)=>typeof entry==="string"&&/[\u0600-\u06ff\ufb50-\ufdff\ufe70-\ufeff]/u.test(entry)));
   assert.equal(pdfSearch.latin, true);
@@ -1009,12 +1011,59 @@ async function run() {
   await until(() => evaluate("Boolean(" + home + ")"), "reload for native print");
   await click(button("New Drawing", home), "create native drawing for PDF");
   await until(() => evaluate("Boolean(" + stage + ")"), "native drawing canvas ready");
+  await openCommands("DT");
+  await key("Enter",13);
+  await pause(250);
+  await pointer(.5,.65);
+  const editor = query("[data-text-editor]");
+  const single = query("[data-single-text]");
+  await until(() => evaluate(`Boolean(${editor}?.open)`),"text properties dialog");
+  const fillText = (name,value) => evaluate(`(()=>{const field=${editor}.querySelector('[name="${name}"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,${JSON.stringify(value)});field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await fillText("text","CAD-17 تجريبي");
+  await fillText("height","٠");
+  assert(await evaluate(`${editor}.querySelector('button[type=submit]').disabled`));
+  await fillText("height","٢٢");
+  await click(button("Apply",editor),"insert text");
+  await until(() => evaluate(`${single}?.getAttribute('direction')==='ltr'`),"Latin first text");
+  await saved();
+  const selectLabel = async () => {
+    await clickPoint(await evaluate(`(()=>{const r=${single}.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`));
+    await click(button("Text Properties"),"edit existing text");
+  };
+  await selectLabel();
+  await fillText("text","cancel this");
+  await key("Escape",27);
+  await until(() => evaluate(`!${editor}`),"cancel text changes");
+  assert.equal(await evaluate(`${single}.textContent`),"CAD-17 تجريبي");
+  await selectLabel();
+  const arabicLine = "مِقْطَعٌ عَرَبِيّ (CAD-57) ١٢";
+  await fillText("text",arabicLine);
+  await fillText("angle","١٥");
+  await click(query('[data-align="center"]'),"center label");
+  await click(button("Apply",editor),"edit label");
+  await saved();
+  await click(button("Undo Drawing Edit",ribbon),"undo text");
+  await until(() => evaluate(`${single}?.textContent==='CAD-17 تجريبي'`),"previous text");
+  await click(button("Redo Drawing Edit",ribbon),"redo text");
+  await saved();
+  await evaluate("window.textDownload='';const origText=URL.createObjectURL.bind(URL);URL.createObjectURL=blob=>{if(blob.type==='application/json')blob.text().then(v=>window.textDownload=v);return origText(blob)}");
+  await click(button("Save Drawing File"),"download styled label");
+  const textFile = JSON.parse(await until(()=>evaluate("window.textDownload"),"text snapshot"));
+  assert.equal(textFile.version,5);
+  assert.deepEqual(textFile.document.entities[0].textStyle,{height:22,angle:15,align:"center"});
+  await reloadHome();
+  await click(nameSelector(textFile.document.id),"reopen styled text");
+  await until(() => evaluate(`Boolean(${single})`),"saved text");
+  assert.equal(await evaluate(`${single}.textContent`),arabicLine);
+  assert.match(await evaluate(`${single}.getAttribute('transform')`),/^rotate\(-15 /);
+  console.log("PASS single TEXT direction, Arabic numbers, size, alignment, rotation, cancellation, undo, redo, v5 and reopening");
   await tab("Markup");
   await click(button("Multiline Text", ribbon), "native multiline text");
   await evaluate(`(()=>{const field=document.querySelector('.qto-measurement-dock input');if(!field)throw Error('native text field missing');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'مِقْطَعٌ عَرَبِيّ (CAD-42)');field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await pointer(0.32,0.40);
   await until(() => evaluate("Boolean([...document.querySelectorAll('svg text')].find(node=>node.textContent.includes('مِقْطَعٌ')))"), "native Arabic text assigned");
-  await printPdf("cad-app-arabic-native.pdf", [{text:"مِقْطَعٌ", direction:"rtl", anchor:"end"}]);
+  await printPdf("cad-app-arabic-native.pdf", [{text:"مِقْطَعٌ", direction:"rtl", anchor:"end"},{text:"CAD-57",direction:"rtl",anchor:"middle"}]);
+  console.log("Native PDF extraction and search",JSON.stringify(await searchPrinted("native")));
   assert.deepEqual(errors, []);
   console.log("PASS native Arabic text survives the application print path without a DXF background");
 }

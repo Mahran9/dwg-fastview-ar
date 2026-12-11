@@ -14,6 +14,7 @@ export type DrawnElement = Readonly<{
   points: DrawingPoint[];
   color: string;
   text?: string;
+  textStyle?: Readonly<{ height: number; angle: number; align: "left" | "center" | "right" }>;
   oriented?: true;
 }>;
 
@@ -79,7 +80,17 @@ export function projectDrawing(document: DrawingDocument): DrawnElement[] {
   }));
 }
 
+export function validTextStyle(style: unknown, type: unknown, text: unknown): style is NonNullable<DrawnElement["textStyle"]> {
+  if (!style || typeof style !== "object" || type !== "mtext" || typeof text !== "string" ||
+      !text.trim() || text.length > 4096 || /[\r\n\u2028\u2029]/.test(text)) return false;
+  const {height, angle, align} = style as Record<string, unknown>;
+  return typeof height === "number" && height >= 0.1 && height <= 1000 &&
+    typeof angle === "number" && Math.abs(angle) <= 360 &&
+    (align === "left" || align === "center" || align === "right");
+}
+
 function validEntity(entity: DrawingEntity): boolean {
+  if (entity.textStyle !== undefined && !validTextStyle(entity.textStyle, entity.type, entity.text)) return false;
   if (!entity.id || !entity.points.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))) return false;
   if (entity.oriented && (entity.type !== "ellipse" || !validOrientedEllipse(entity.points))) return false;
   if (entity.type !== "line") return true;
@@ -277,8 +288,17 @@ export function modifyDrawing(
     }));
     if (!transformed.every((point) => isDrawingCoordinate(point, unit))) return document;
     if (type === "arc" && command.type === "mirror") [transformed[1], transformed[2]] = [transformed[2], transformed[1]];
+    let textStyle = entity.textStyle;
+    if (textStyle && (command.type === "rotate" || command.type === "scale" || command.type === "mirror")) {
+      const radians = textStyle.angle * Math.PI / 180;
+      const x = Math.cos(radians), y = Math.sin(radians);
+      textStyle = { ...textStyle, height: textStyle.height * Math.hypot(a, b),
+        angle: Math.atan2(b*x + d*y, a*x + c*y) * 180 / Math.PI };
+      if (!validTextStyle(textStyle, type, entity.text)) return document;
+    }
     inserted.push({
       ...entity, type, id: command.type === "copy" ? `${transactionId}:${inserted.length}` : entity.id,
+      ...(textStyle ? {textStyle} : {}),
       ...(type === "ellipse" ? { oriented: true } : {}),
       points: transformed.map((point) => reflectY(engineeringToStage(point, unit))),
     });

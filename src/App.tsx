@@ -21,6 +21,7 @@ import {
   applyPrecisionEdit,
   createDrawingDocument,
   createDrawingLine,
+  defineBlock,
   editDrawingLayers,
   modifyDrawing,
   projectDrawing,
@@ -1144,6 +1145,13 @@ export default function App() {
                   canUndoDrawing={!!activeDrawing?.undo.length}
                   drawingUnits={activeDrawing?.units ?? "unitless"}
                   drawingLayers={activeDrawing}
+                  onDefineBlock={(definition)=>{
+                    if(!activeDrawing) return false;
+                    const next=defineBlock(activeDrawing,definition);
+                    if(next===activeDrawing) return false;
+                    updateActiveDrawing(doc=>doc===activeDrawing?next:doc);
+                    return true;
+                  }}
                   onPrecisionEdit={(command) => {
                     if (!activeDrawing) return false;
                     const revision = activeDrawing.revision;

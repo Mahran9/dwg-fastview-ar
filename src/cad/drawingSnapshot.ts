@@ -4,6 +4,7 @@ import { createDrawingDocument, MAX_DRAWING_LAYERS, validDrawingLayerName, valid
 import { isEngineeringUnit } from "./engineeringCoordinates.ts";
 import { validOrientedEllipse } from "./ellipseGeometry.ts";
 import { validDimension } from "./linkedDimension.ts";
+import {validBlocks} from "./blocks.ts";
 import {validAngular} from "./angularDimension.ts";
 import { validRadial } from "./radialDimension.ts";
 
@@ -17,7 +18,7 @@ const entityId = /^[a-zA-Z0-9][a-zA-Z0-9_:-]{0,127}$/;
 const color = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i;
 
 const pointCounts = {
-  line: 2, rect: 2, circle: 2, arc: 3, ellipse: 3, polyline: 2,
+  insert: 3, line: 2, rect: 2, circle: 2, arc: 3, ellipse: 3, polyline: 2,
   dimLinear: 2, dimAligned: 2, dimRadius: 2, dimDiameter: 2, dimAngular: 4, dimArc: 3,
   mtext: 1, leader: 2,
 } satisfies Record<DrawingDocument["entities"][number]["type"], number>;
@@ -83,6 +84,7 @@ function validateEntities(value: unknown, layerIds: ReadonlySet<string>, version
     if (style !== undefined && (version < 5 || !validTextStyle(style, type, entity.text))) invalid();
     const paragraph = style?.paragraph;
     const dim=entity.dimension;
+    if(type==="insert" ? version<10 || typeof entity.block!=="string" : entity.block!==undefined) invalid();
     const angular=entity.angular;
     if ((angular!==undefined || type==="dimAngular") && (version<9 || !validAngular(angular,type,points) || angular.refs.includes(entity.id))) invalid();
     const radial=entity.radial;
@@ -90,6 +92,7 @@ function validateEntities(value: unknown, layerIds: ReadonlySet<string>, version
     if (dim!==undefined && (version<7 || !validDimension(dim,type,points.length))) invalid();
     if (paragraph && version < 6) invalid();
     return { id: entity.id, layerId: entity.layerId, type, points, color: entity.color, text: entity.text,
+      ...(type==="insert"?{block:entity.block as string}:{}),
       ...(angular ? {angular:{refs:angular.refs,precision:angular.precision,style:angular.style}} : {}),
       ...(radial ? {radial:{source:radial.source,curve:radial.curve,position:radial.position,precision:radial.precision,style:radial.style}} : {}),
       ...(dim ? {dimension:{axis:dim.axis,offset:dim.offset,precision:dim.precision,style:dim.style,
@@ -102,11 +105,11 @@ function validateEntities(value: unknown, layerIds: ReadonlySet<string>, version
 
 export function encodeDrawingSnapshot({ document, sheet }: DrawingDraft): string {
   const { id, revision, units, layers, activeLayerId, entities } = document;
-  const version = entities.some(e=>e.angular) ? 9 : entities.some(e=>e.radial) ? 8 : entities.some(e=>e.dimension) ? 7 : entities.some(e => e.textStyle?.paragraph) ? 6 : entities.some(e => e.textStyle) ? 5 : entities.some(({ oriented }) => oriented) ? 4 : layers.length > 1 ? 3 : units === "unitless" ? 1 : 2;
+  const version = document.blocks?.length ? 10 : entities.some(e=>e.angular) ? 9 : entities.some(e=>e.radial) ? 8 : entities.some(e=>e.dimension) ? 7 : entities.some(e => e.textStyle?.paragraph) ? 6 : entities.some(e => e.textStyle) ? 5 : entities.some(({ oriented }) => oriented) ? 4 : layers.length > 1 ? 3 : units === "unitless" ? 1 : 2;
   const { createdAt, measurementPins, markups, calibration } = sheet;
   const text = JSON.stringify({
     format: FORMAT, version,
-    document: { id, revision, units, layers, ...(version >= 3 ? { activeLayerId } : {}), entities },
+    document: { id, revision, units, layers, ...(version===10?{blocks:document.blocks}:{}), ...(version >= 3 ? { activeLayerId } : {}), entities },
     sheet: { createdAt, measurementPins, markups: markups ?? [], calibration },
   });
   // Validate before offering a download or replacing the last recoverable revision.
@@ -121,7 +124,7 @@ export function decodeDrawingSnapshot(text: string): DrawingDraft {
   try { input = JSON.parse(text); } catch { invalid(); }
   if (!isRecord(input) || input.format !== FORMAT) invalid();
   const version = input.version;
-  if (typeof version!=="number" || !Number.isInteger(version) || version<1 || version>9) throw new DrawingSnapshotError("version");
+  if (typeof version!=="number" || !Number.isInteger(version) || version<1 || version>10) throw new DrawingSnapshotError("version");
   if (!isRecord(input.document) || !isRecord(input.sheet)) invalid();
   const { id, revision, units, layers, entities } = input.document;
   if (typeof id !== "string" || !documentId.test(id) || !finite(revision) || !Number.isSafeInteger(revision) || revision < 0
@@ -145,8 +148,12 @@ export function decodeDrawingSnapshot(text: string): DrawingDraft {
     || !Array.isArray(measurementPins) || !measurementPins.every(validPin)
     || !Array.isArray(markups) || !markups.every(validMarkup)
     || (calibration !== undefined && !isCalibration(calibration))) invalid();
+  const parsed=validateEntities(entities,layerIds,version);
+  const blocks=input.document.blocks;
+  if(version===10 ? !Array.isArray(blocks) || !blocks.length || !validBlocks(blocks,parsed) : blocks!==undefined) invalid();
   return {
-    document: { ...createDrawingDocument(id), revision, units, layers: parsedLayers, activeLayerId, entities: validateEntities(entities, layerIds, version) },
+    document: { ...createDrawingDocument(id), revision, units, layers: parsedLayers, activeLayerId, entities: parsed,
+      ...(Array.isArray(blocks)?{blocks}:{}) },
     sheet: { createdAt, measurementPins, markups, calibration },
   };
 }

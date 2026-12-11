@@ -36,11 +36,22 @@ export function draftArc(center: DrawingPoint, start: DrawingPoint, end: Drawing
   };
 }
 
-export function buildDraftPicking(elements: readonly DrawnElement[], hidden: ReadonlySet<string>, width: number, height: number, physical: boolean) {
+export function buildDraftPicking(elements: readonly DrawnElement[], hidden: ReadonlySet<string>, width: number, height: number, physical: boolean, blocks?:ReadonlyMap<number,DrawnElement[]>) {
   const snaps: Snap[] = [];
   const shapes: Shape[] = [];
   elements.forEach((element, index) => {
     if (hidden.has(element.layerId ?? "0")) return;
+    if(element.type==="insert"){
+      const parts=buildDraftPicking(blocks?.get(index)??[],hidden,width,height,physical);
+      const bounds={minX:Infinity,minY:Infinity,maxX:-Infinity,maxY:-Infinity};
+      for(const s of parts.shapes){
+        bounds.minX=Math.min(bounds.minX,s.bounds.minX);bounds.maxX=Math.max(bounds.maxX,s.bounds.maxX);
+        bounds.minY=Math.min(bounds.minY,s.bounds.minY);bounds.maxY=Math.max(bounds.maxY,s.bounds.maxY);
+      }
+      for(const s of parts.shapes) shapes.push({...s,index,bounds});
+      for(const snap of parts.snaps) snaps.push(snap);
+      return;
+    }
     const vertices = element.points.map(({ x, y }) => ({ x: x * width, y: y * height }));
     const [a, b, c] = vertices;
     if (!a) return;
@@ -244,6 +255,6 @@ export function pickDraft({ shapes }: ReturnType<typeof buildDraftPicking>, at: 
 export function windowDraft({ shapes }: ReturnType<typeof buildDraftPicking>, a: DrawingPoint, b: DrawingPoint): number[] {
   const minX = Math.min(a.x, b.x), maxX = Math.max(a.x, b.x);
   const minY = Math.min(a.y, b.y), maxY = Math.max(a.y, b.y);
-  return shapes.filter(({ bounds }) => bounds.minX >= minX && bounds.maxX <= maxX && bounds.minY >= minY && bounds.maxY <= maxY)
-    .map(({ index }) => index);
+  return [...new Set(shapes.filter(({ bounds }) => bounds.minX >= minX && bounds.maxX <= maxX && bounds.minY >= minY && bounds.maxY <= maxY)
+    .map(({ index }) => index))];
 }

@@ -84,6 +84,8 @@ import { renderSheetForExport, canvasToBlob, downloadBlob, printSheet, shareBlob
 import { cadTextDirection } from "../utils/cad/cadTextDirection";
 import { DrawingTextEditor } from "./SingleTextEditor";
 import { DrawingDimension } from "./DrawingDimension";
+import {blockInstance,expandBlock,makeBlock,validBlocks,type BlockDefinition} from "../cad/blocks";
+import {BlockGraphics} from "./BlockGraphics";
 import {placeAngular} from "../cad/angularDimension";
 import {placeRadial} from "../cad/radialDimension";
 import { placeDimension, type DimensionPoint, type DimensionSpec } from "../cad/linkedDimension";
@@ -217,7 +219,8 @@ interface BlueprintViewerProps {
   initialDrawingTool?: NewDrawingTool;
   onDrawingToolActivated: () => void;
   drawnElements: DrawnElement[];
-  drawingLayers?: DrawingLayers;
+  drawingLayers?: DrawingLayers & {blocks?:readonly BlockDefinition[]};
+  onDefineBlock:(definition:BlockDefinition)=>boolean;
   onPrecisionEdit: (command: PrecisionEdit) => boolean;
   onModifyDrawing: (ids: ReadonlySet<string>, command: DrawingTransform) => boolean;
   onEditDrawingLayers: (action: Parameters<typeof editDrawingLayers>[1]) => void;
@@ -234,13 +237,15 @@ interface BlueprintViewerProps {
   onSaveNativeFile?: () => void;
 }
 
-type ToolMode = "singleText" | "select" | "windowSelect" | BoundaryOperation | ConnectionOperation | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular" | "dimArc" | "mtext" | "leader" | "info" | "move" | "copy" | "offset" | SmartMode;
+type ToolMode = "block" | "insert" | "singleText" | "select" | "windowSelect" | BoundaryOperation | ConnectionOperation | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular" | "dimArc" | "mtext" | "leader" | "info" | "move" | "copy" | "offset" | SmartMode;
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point", "dimLinear", "dimAligned", "dimRadius", "dimDiameter", "dimAngular", "dimArc", "mtext", "leader"];
-const DRAFT_POINT_MODES: readonly ToolMode[] = ["dimLinear","dimAligned","singleText", "mtext", "drawLine", "drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline", "mirror"];
+const DRAFT_POINT_MODES: readonly ToolMode[] = ["block","insert","dimLinear","dimAligned","singleText", "mtext", "drawLine", "drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline", "mirror"];
 const connectionLabel = { fillet: "تدوير الزاوية", chamfer: "شطف الزاوية", break: "تقسيم خط", join: "ضم الخطوط" } as const;
 const cadCommands = [
+  ["block","B","تعريف بلوك","تحديد ثم نقطة أساس","block"],
+  ["insert","I","إدراج بلوك","موضع ودوران ومقياس","insert"],
   ["dimradius","DRA","نصف القطر","دائرة أو قوس ثم موضع النص","dimRadius"],
   ["dimangular","DAN","بعد زاوي","خطّان أو قوس ثم موضع النص","dimAngular"],
   ["dimdiameter","DDI","القطر","دائرة أو قوس ثم موضع النص","dimDiameter"],
@@ -382,6 +387,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   drawingLayers,
   onPrecisionEdit,
   onModifyDrawing,
+  onDefineBlock,
   onEditDrawingLayers,
   onDrawnElementsChange: setDrawnElements,
   onCreateLine,
@@ -434,6 +440,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [activeGrip, setActiveGrip] = useState<{ id: string; index: number }>();
   const [windowIds, setWindowIds] = useState<ReadonlySet<string>>(new Set());
   const [transformMode, setTransformMode] = useState<Exclude<DrawingTransformMode, "erase"> | null>(null);
+  const [blockName,setBlockName]=useState("");
+  const [blockChoice,setBlockChoice]=useState("");
+  const [blockScale,setBlockScale]=useState("1");
+  const [blockRotation,setBlockRotation]=useState("0");
+  const blockTool=isTemporaryDrawing && (toolMode==="block" || toolMode==="insert");
+  const definitions=drawingLayers?.blocks;
+  const chosenBlock=definitions?.find(d=>d.name===blockChoice)??definitions?.[0];
   const [layerName, setLayerName] = useState("");
   const [layerNameError, setLayerNameError] = useState(false);
   const changeDraftLayer = (action: Parameters<typeof editDrawingLayers>[1]) => {
@@ -833,9 +846,20 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const angleReady=angleSources.length===2 || angleSources[0]?.type==="arc";
   const radialSource=useMemo(()=>radialTool && activePoints[0]?.curveId
     ? visibleDrawnElements.find(el=>el.id===activePoints[0].curveId) : undefined,[radialTool,visibleDrawnElements,activePoints]);
+  const blockParts=useMemo(()=>{
+    const parts=new Map<number,DrawnElement[]>();
+    if(definitions?.length){
+      const defs=new Map(definitions.map(d=>[d.name,d]));
+      drawnElements.forEach((el,i)=>{
+        const def=el.block && defs.get(el.block);
+        if(def) parts.set(i,expandBlock(def,el));
+      });
+    }
+    return parts;
+  },[definitions,drawnElements]);
   const draftPicking = useMemo(() => drawingLayers && draftWidth > 0 && draftHeight > 0
-    ? buildDraftPicking(drawnElements, hiddenDraftLayers, draftWidth, draftHeight, Boolean(engineeringUnit)) : null,
-    [Boolean(drawingLayers), drawnElements, hiddenDraftLayers, draftWidth, draftHeight, Boolean(engineeringUnit)]);
+    ? buildDraftPicking(drawnElements, hiddenDraftLayers, draftWidth, draftHeight, Boolean(engineeringUnit),blockParts) : null,
+    [Boolean(drawingLayers),blockParts, drawnElements, hiddenDraftLayers, draftWidth, draftHeight, Boolean(engineeringUnit)]);
   const windowCount = windowIds.size ? visibleDrawnElements.filter(({ id }) => id && windowIds.has(id)).length : 0;
   const engineeringOverlayStyle = engineeringUnit ? {
     overflow: "visible", transformOrigin: "0 0",
@@ -1774,6 +1798,22 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     // 0..1 of the stage
     const normX = engineeringUnit ? p.x / STAGE_W : Math.max(0, Math.min(1, p.x / STAGE_W));
     const normY = engineeringUnit ? p.y / STAGE_H : Math.max(0, Math.min(1, p.y / STAGE_H));
+    if(blockTool){
+      if(!engineeringUnit){setNote(tr("اختر وحدة الرسم أولاً"));return;}
+      const base={x:normX,y:normY};
+      if(toolMode==="block"){
+        const selected=visibleDrawnElements.filter(el=>windowIds.size?el.id && windowIds.has(el.id):el===drawnElements[selectedDrawnIndex??-1]);
+        const def=makeBlock(blockName,selected,base);
+        if(!def || !onDefineBlock(def)){setNote(tr("تحقق من الاسم والتحديد ونوع العناصر"));return;}
+        setBlockChoice(def.name);setBlockName("");setSelectedDrawnIndex(null);
+        pickTool("insert");return;
+      }
+      const item=chosenBlock && blockInstance(chosenBlock.name,base,Number(blockScale),Number(blockRotation));
+      if(!item || !blockRotation.trim() || !validBlocks(definitions??[],[...drawnElements,item])){
+        setNote(tr("تحقق من البلوك والمقياس والدوران وحدود الرسم"));return;
+      }
+      setDrawnElements(prev=>[...prev,item]);pickTool("select");setSelectedDrawnIndex(null);return;
+    }
     if (dimensionTool) {
       if (!engineeringUnit) { setNote(tr("حدد وحدة الرسم لاستخدام الإدخال الرقمي.")); return; }
       const at={x:normX,y:normY,endpoint:p.endpoint};
@@ -2508,7 +2548,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (isConnectionTool(mode)) setSelectedDrawnIndex(null);
     setBoundaryId(undefined);
     setBoundaryError(false);
-    setWindowIds(new Set());
+    if(mode!=="block") setWindowIds(new Set());
     if (mode === "windowSelect") setSelectedDrawnIndex(null);
     setToolMode(mode); setActivePoints([]); setActiveBulges([]); setDraft(null); setSelectedPinId(null); setSmart(null); setSmartMsg(""); setPicked(null);
     setHover(null); setTextDraft(null); setPreviewPt(null); setZoomWindow(null); setWindowSelect(null);
@@ -2829,6 +2869,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   );
   const cursor=(loupe ?? hover)?.p;
   const placement=cursor && {x:cursor.x/STAGE_W,y:cursor.y/STAGE_H};
+  const insertPreview=toolMode==="insert" && chosenBlock && engineeringUnit && placement && blockRotation.trim()
+    ? blockInstance(chosenBlock.name,placement,Number(blockScale),Number(blockRotation)):null;
   const dimensionPreview=!placement || !dimensionTool ? null :
     dimensionTool==="dimAngular" ? placeAngular(angleSources,placement,dimPrecision,dimStyle) :
     dimensionTool==="dimRadius" || dimensionTool==="dimDiameter"
@@ -2838,6 +2880,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const draftGeometry = useMemo(() => drawnElements.map((el, i) => {
     if (hiddenDraftLayers.has(el.layerId ?? "0")) return null;
     const isSelected = i === selectedDrawnIndex || (el.id && windowIds.has(el.id));
+    if(el.type==="insert") return <g key={i} data-block={el.block}><BlockGraphics members={blockParts.get(i)??[]} width={draftWidth} height={draftHeight} highlight={isSelected?"#f59e0b":undefined}/></g>;
     const sw = isSelected ? 4 : 2;
     const color = isSelected ? "#f59e0b" : el.color;
     if ((el.dimension || el.radial || el.angular) && engineeringUnit) return <DrawingDimension key={i} element={el} unit={engineeringUnit} color={color}/>;
@@ -3042,7 +3085,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       );
     }
     return null;
-  }), [drawnElements, hiddenDraftLayers, selectedDrawnIndex, windowIds, draftWidth, draftHeight, engineeringUnit, zoom]);
+  }), [blockParts,drawnElements, hiddenDraftLayers, selectedDrawnIndex, windowIds, draftWidth, draftHeight, engineeringUnit, zoom]);
   const svgContent = "";
 
   return (
@@ -3153,6 +3196,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             </>, "nav"),
             rbGroup(tr("رسم"), <>
               {isTemporaryDrawing && <button onClick={() => pickTool("mtext")} className={rbBtn(toolMode==="mtext")} aria-pressed={toolMode==="mtext"} title="MTEXT · MT"><ListTodo className="w-4 h-4"/>{tr("نص متعدد الأسطر")}</button>}
+              {isTemporaryDrawing && <>
+                <button onClick={()=>pickTool("block")} className={rbBtn(toolMode==="block")} title="BLOCK · B"><Copy className="w-4 h-4"/>{tr("تعريف بلوك")}</button>
+                <button onClick={()=>pickTool("insert")} className={rbBtn(toolMode==="insert")} title="INSERT · I"><Square className="w-4 h-4"/>{tr("إدراج بلوك")}</button>
+              </>}
               {isTemporaryDrawing && <button onClick={() => pickTool("singleText")} className={rbBtn(toolMode === "singleText")} aria-pressed={toolMode === "singleText"} title="TEXT · DT"><b aria-hidden="true" className="text-base">T</b><span>{tr("نص مفرد")}</span></button>}
               <button disabled={!canUndoDrawing} onClick={undoDraw} className={`${rbBtn(false)} disabled:opacity-40`}><Undo2 className="w-4 h-4" />{tr("تراجع عن الرسم")}</button>
               <button disabled={!canRedoDrawing} onClick={redoDraw} className={`${rbBtn(false)} disabled:opacity-40`}><Redo2 className="w-4 h-4" />{tr("إعادة الرسم")}</button>
@@ -3305,6 +3352,22 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       )}
 
       {(toolMode === "singleText" || (isTemporaryDrawing && toolMode==="mtext")) && <div role="status" className="bg-slate-800 px-4 py-2 text-xs text-teal-100">{tr("اضغط مكان وضع النص على اللوحة")}</div>}
+      {blockTool && <div data-block-controls className="flex flex-wrap items-center gap-3 bg-slate-800 px-4 py-2 text-xs text-slate-100 [&_input]:rounded [&_input]:bg-slate-700 [&_input]:p-1">
+        <b className="text-teal-300">{toolMode==="block"?"BLOCK":"INSERT"}</b>
+        {!engineeringUnit ? tr("اختر وحدة الرسم أولاً") : toolMode==="block"?<>
+          <input data-block-name aria-label={tr("اسم البلوك")} placeholder={tr("اسم البلوك")} maxLength={80} value={blockName} onChange={e=>setBlockName(e.target.value)}/>
+          <span role="status">{tr(windowCount || selectedDrawnIndex!==null?"سمّ البلوك ثم انقر نقطة الأساس":"حدّد العناصر أولاً ثم شغّل BLOCK")}</span>
+          <span className="text-slate-300">{tr("خطوط ومسارات ومستطيلات ودوائر وأقواس")}</span>
+        </>:chosenBlock?<>
+          <select className="rounded bg-slate-700 p-1" aria-label={tr("اسم البلوك")} value={chosenBlock.name} onChange={e=>setBlockChoice(e.target.value)}>
+            {definitions?.map(d=><option key={d.name}>{d.name}</option>)}
+          </select>
+          <label>{tr("المقياس")} <input data-block-scale className="w-20" type="number" min=".001" max="1000" step="any" value={blockScale} onChange={e=>setBlockScale(e.target.value)}/></label>
+          <label>{tr("الدوران")} ° <input data-block-angle className="w-20" type="number" step="any" value={blockRotation} onChange={e=>setBlockRotation(e.target.value)}/></label>
+          <span role="status">{tr("انقر موضع الإدراج على الطبقة النشطة")}</span>
+        </>:tr("عرّف بلوكاً أولاً")}
+        <button className="ms-auto rounded px-2 py-1 hover:bg-slate-700" onClick={()=>pickTool("select")}>{tr("إلغاء")}</button>
+      </div>}
       {dimensionTool && <div data-dimension-controls className="flex flex-wrap items-center gap-3 bg-slate-800 px-4 py-2 text-xs text-slate-100">
         <b className="text-teal-300">{{dimLinear:"DLI",dimAligned:"DAL",dimRadius:"DRA",dimDiameter:"DDI",dimAngular:"DAN"}[dimensionTool]}</b>
         <span role="status">{tr(!engineeringUnit?"اختر وحدة الرسم أولاً":angularTool?(angleReady?"حدد قطاع الزاوية وموضع النص":angleSources.length?"اختر خطاً ثانياً غير موازٍ":"اختر خطاً أو قوساً ظاهراً"):radialTool?(activePoints.length?"حدد موضع القائد والنص":"اختر محيط دائرة أو قوس ظاهر"):activePoints.length===0?"حدد نقطة القياس الأولى":activePoints.length===1?"حدد نقطة القياس الثانية":"حدد موضع خط البعد")}</span>
@@ -3502,6 +3565,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             {draftGeometry}
           </svg>
         )}
+        {insertPreview && chosenBlock && <svg data-block-preview className="absolute inset-0 pointer-events-none" style={{width:"100%",height:"100%",...engineeringOverlayStyle}}>
+          <BlockGraphics members={expandBlock(chosenBlock,insertPreview)} width={draftWidth} height={draftHeight} highlight="#0284c7"/>
+        </svg>}
         {dimensionTool && engineeringUnit && activePoints.length>0 &&
           <svg className="absolute inset-0 pointer-events-none" style={{width:"100%",height:"100%",...engineeringOverlayStyle}}>
             {activePoints.map((p,i)=><circle key={i} cx={p.x*STAGE_W} cy={p.y*STAGE_H} r={4/zoom} fill={p.endpoint?"#0d9488":"#f59e0b"}/>)}
@@ -4180,7 +4246,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 </div>
               );
             }
-            if (isTemporaryDrawing && (toolMode==="mtext" || dimensionTool)) return null;
+            if (isTemporaryDrawing && (toolMode==="mtext" || dimensionTool || blockTool)) return null;
             const n = activePoints.length;
             return (
               <div className={`${card} flex flex-col items-stretch gap-2 sm:flex-row sm:items-center`} style={{ background: "var(--surface)" }}>

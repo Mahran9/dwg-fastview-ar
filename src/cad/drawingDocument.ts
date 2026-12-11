@@ -4,6 +4,7 @@ import { validOrientedEllipse } from "./ellipseGeometry.ts";
 import { editLineAtBoundary, offsetGeometry, type ConnectionEdit, type PrecisionEdit } from "./precisionEdit.ts";
 import { breakLine, connectCorner, joinPaths } from "./lineConnections.ts";
 import { moveGrip } from "./gripEditing.ts";
+import {validBlocks,type BlockDefinition} from "./blocks.ts";
 import {validAngular,type AngularSpec} from "./angularDimension.ts";
 import {validRadial,type RadialSpec} from "./radialDimension.ts";
 import { resolveDimensions, validDimension, type DimensionSpec } from "./linkedDimension.ts";
@@ -13,7 +14,8 @@ export type DrawingPoint = Readonly<{ x: number; y: number }>;
 export type DrawnElement = Readonly<{
   id?: string;
   layerId?: string;
-  type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimAngular" | "dimDiameter" | "dimArc" | "mtext" | "leader";
+  block?:string;
+  type: "insert" | "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimAngular" | "dimDiameter" | "dimArc" | "mtext" | "leader";
   points: DrawingPoint[];
   color: string;
   text?: string;
@@ -40,6 +42,7 @@ type DrawingEdit = Readonly<{
   removed: readonly DrawingEntity[];
   inserted: readonly DrawingEntity[];
   units?: Readonly<{ before: DrawingUnit; after: DrawingUnit }>;
+  library?: {before:readonly BlockDefinition[];after:readonly BlockDefinition[]};
   layerState?: Readonly<{ before: DrawingLayers; after: DrawingLayers }>;
 }>;
 
@@ -50,6 +53,7 @@ type DrawingChange = DrawingEdit & Readonly<{
 }>;
 
 export type DrawingDocument = DrawingLayers & Readonly<{
+  blocks?:readonly BlockDefinition[];
   id: string;
   revision: number;
   units: DrawingUnit;
@@ -126,6 +130,7 @@ function applyEdit(document: DrawingDocument, edit: DrawingEdit): DrawingDocumen
   return {
     ...document,
     ...edit.layerState?.after,
+    ...(edit.library ? {blocks:edit.library.after} : {}),
     revision,
     units: edit.units?.after ?? document.units,
     entities: resolveDimensions(entities),
@@ -134,7 +139,12 @@ function applyEdit(document: DrawingDocument, edit: DrawingEdit): DrawingDocumen
 }
 
 function commit(document: DrawingDocument, baseRevision: number, edit: DrawingEdit): DrawingDocument {
-  if (baseRevision !== document.revision || (!edit.removed.length && !edit.inserted.length && !edit.units && !edit.layerState)) return document;
+  if (baseRevision !== document.revision || (!edit.removed.length && !edit.inserted.length && !edit.units && !edit.layerState && !edit.library)) return document;
+  if(edit.inserted.some(e=>e.type==="insert" || e.block!==undefined)){
+    const next=document.entities.slice();
+    next.splice(edit.index,edit.removed.length,...edit.inserted);
+    if(!validBlocks(document.blocks??[],next)) return document;
+  }
   const replacedIds = new Set(edit.removed.map(({ id }) => id));
   const insertedIds = new Set(edit.inserted.map(({ id }) => id));
   if (insertedIds.size !== edit.inserted.length || !edit.inserted.every(validEntity)) return document;
@@ -144,6 +154,12 @@ function commit(document: DrawingDocument, baseRevision: number, edit: DrawingEd
     undo: [...document.undo.slice(1 - HISTORY_LIMIT), edit],
     redo: [],
   };
+}
+
+export function defineBlock(document:DrawingDocument,definition:BlockDefinition){
+  const before=document.blocks??[],after=[...before,definition];
+  if(!validBlocks(after,document.entities)) return document;
+  return commit(document,document.revision,{index:0,removed:[],inserted:[],library:{before,after}});
 }
 
 export function createDrawingLine(id: string, start: DrawingPoint, end: DrawingPoint): DrawingEntity | null {
@@ -397,6 +413,7 @@ export function undoDrawing(document: DrawingDocument): DrawingDocument {
   if (!edit) return document;
   return {
     ...applyEdit(document, { index: edit.index, removed: edit.inserted, inserted: edit.removed,
+      library: edit.library && {before:edit.library.after,after:edit.library.before},
       layerState: edit.layerState && { before: edit.layerState.after, after: edit.layerState.before },
       units: edit.units ? { before: edit.units.after, after: edit.units.before } : undefined }),
     undo: document.undo.slice(0, -1),

@@ -1,6 +1,7 @@
 import {createDrawingDocument,updateDrawingFromStage,defineBlock,setDrawingUnits} from "../src/cad/drawingDocument.ts";
 import {makeBlock,blockInstance} from "../src/cad/blocks.ts";
 import {encodeDrawingSnapshot} from "../src/cad/drawingSnapshot.ts";
+import {placeDimension} from "../src/cad/linkedDimension.ts";
 const p=(x,y)=>({x:x/1000,y:y/700});
 const line=(a,b,color)=>({type:"line",points:[a,b],color});
 const doc=setDrawingUnits(createDrawingDocument("mixedCAD"),"mm");
@@ -17,3 +18,10 @@ const document=updateDrawingFromStage(defineBlock(doc,def),"sample",()=>[
   line(p(100,450),p(970,450),"#f97316")
 ]);
 export const mixed=encodeDrawingSnapshot({document,sheet:{createdAt:"2026-12-11T00:00:00Z",measurementPins:[],markups:[]}});
+const linked=placeDimension("dimLinear",[
+  {...p(0,350),endpoint:{id:document.entities[1].id,end:0}},
+  {...p(1000,350),endpoint:{id:document.entities[1].id,end:1}},
+],p(0,650),2,"ticks","x");
+if(!linked)throw Error("Invalid mixed DXF reference");
+const exchange=updateDrawingFromStage({...document,id:"mixedExchange"},"dimension",items=>[...items,linked]);
+export const mixedExchange=encodeDrawingSnapshot({document:exchange,sheet:{createdAt:"2026-12-11T00:00:00Z",measurementPins:[],markups:[]}});

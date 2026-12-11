@@ -74,7 +74,7 @@ import {
   DrawingEntityProperties,
 } from "../types";
 // No sample drawings in standalone viewer
-import { renderDxfToCanvas, dxfMetersPerCanvasPixel, ParsedDxfResult, DXF_DARK_BG, getLayerColor, dxfUnitSymbol } from "../utils/dxfParser";
+import { renderDxfToCanvas, dxfMetersPerCanvasPixel, ParsedDxfResult, DXF_DARK_BG, MODEL_LIGHT_BG, getLayerColor, dxfUnitSymbol } from "../utils/dxfParser";
 
 import { ptToMetres, stagePxPerPt } from "../utils/pdfPlan";
 import { pdfScaleDenominator, staleScale } from "../utils/sheetScale";
@@ -2938,7 +2938,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     c.width = LOUPE * dpr; c.height = LOUPE * dpr;
     const ctx = c.getContext("2d")!;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = cadDark ? DXF_DARK_BG : "#ffffff";
+    ctx.fillStyle = cadDark ? DXF_DARK_BG : MODEL_LIGHT_BG;
     ctx.fillRect(0, 0, c.width, c.height);
     const at = screenOf(loupe.p);
     const src = dxfCanvasRef.current;
@@ -3388,7 +3388,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={() => setShowCommandLine(!showCommandLine)} className={rbBtn(showCommandLine)}><Calculator className="w-4 h-4" />{tr("سطر الأوامر")}</button>
               {dxfStats && <button onClick={() => setShowStatistics(!showStatistics)} className={rbBtn(showStatistics)}><BarChart3 className="w-4 h-4" />{tr("الإحصائيات")}</button>}
               <button onClick={() => setShowMiniMap(!showMiniMap)} className={rbBtn(showMiniMap)}><MiniMapIcon className="w-4 h-4" />{tr("مصغرة")}</button>
-              <button onClick={() => setCadDark((v) => !v)} className={rbBtn(false)} title={tr("خلفية الرسم: داكنة كبرامج الأوتوكاد أو ورق أبيض")}><Contrast className="w-4 h-4" />{cadDark ? tr("خلفية داكنة") : tr("ورق أبيض")}</button>
+              <button onClick={() => setCadDark((v) => !v)} className={rbBtn(false)} title={tr("تبديل خلفية الرسم")}><Contrast className="w-4 h-4" />{cadDark ? tr("خلفية داكنة") : tr("خلفية فاتحة")}</button>
               <button onClick={() => setSearchOpen((v) => !v)} className={rbBtn(searchOpen)}><Search className="w-4 h-4" />{tr("بحث نص")}</button>
               <button onClick={regenView} className={rbBtn(false)}><RotateCw className="w-4 h-4" />{tr("إعادة توليد")}</button>
               <button onClick={() => { const el = picked || (selectedDrawnIndex !== null ? drawnElements[selectedDrawnIndex] : null); setEntityData(el ? [JSON.stringify(el, null, 2)] : [tr("لا يوجد عنصر محدد")]); setShowEntityInspector(true); }} className={rbBtn(false)}><Info className="w-4 h-4" />{tr("فحص العنصر")}</button>
@@ -3720,7 +3720,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         onClick={handleContainerClick}
         // The zoomed drawing overflows this box; focusing a field inside it (layer search) must not scroll it sideways.
         onScroll={(e) => { e.currentTarget.scrollLeft = 0; e.currentTarget.scrollTop = 0; }}
-        style={{ touchAction: "none", backgroundColor: cadDark ? DXF_DARK_BG : dxfView || isTemporaryDrawing ? "#ffffff" : undefined }}
+        style={{ touchAction: "none", backgroundColor: cadDark ? DXF_DARK_BG : dxfView || isTemporaryDrawing ? MODEL_LIGHT_BG : undefined }}
         className={`flex-1 relative w-full h-full overflow-hidden select-none ${
           toolMode === "select" ? (isDragging ? "cursor-grabbing" : "cursor-grab")
           : toolMode === "zoomWindow" ? "cursor-crosshair"

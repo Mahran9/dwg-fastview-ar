@@ -1976,6 +1976,7 @@ export interface DxfRenderOptions {
 
 /** Model-space background of the dark (CAD) view. */
 export const DXF_DARK_BG = DARK_BG;
+export const MODEL_LIGHT_BG = "#e0e5e9";
 
 /**
  * Draws the drawing like a CAD program (see utils/cad/cadRenderer): every entity type, block, dimension and hatch,
@@ -1999,7 +2000,7 @@ export function renderDxfToCanvas(
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
-  ctx.fillStyle = dark ? DXF_DARK_BG : "#ffffff";
+  ctx.fillStyle = dark ? DXF_DARK_BG : view ? MODEL_LIGHT_BG : "#ffffff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   let vis = { x0: 0, y0: 0, x1: width, y1: height };
   if (view) {

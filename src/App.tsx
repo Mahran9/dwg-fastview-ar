@@ -934,13 +934,13 @@ export default function App() {
                 <Globe className="h-4 w-4" aria-hidden="true" />
               </button>
               {languageMenuOpen && (
-                <div role="menu" aria-label={tr("اللغة")} className="absolute end-0 top-full z-[100] mt-2 min-w-40 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
+                <div role="menu" aria-label={tr("اللغة")} className="language-menu absolute end-0 top-full z-[100] mt-2 min-w-40 overflow-hidden rounded-xl border p-1 shadow-xl">
                   <button
                     type="button"
                     role="menuitemradio"
                     aria-checked={langEn}
                     onClick={() => handleLanguageSelect("en")}
-                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm ${langEn ? "bg-teal-50 font-bold text-teal-800" : "text-slate-700 hover:bg-slate-50"}`}
+                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm"
                     dir="ltr"
                   >
                     <span>English</span>
@@ -951,7 +951,7 @@ export default function App() {
                     role="menuitemradio"
                     aria-checked={!langEn}
                     onClick={() => handleLanguageSelect("ar")}
-                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm ${!langEn ? "bg-teal-50 font-bold text-teal-800" : "text-slate-700 hover:bg-slate-50"}`}
+                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm"
                     dir="rtl"
                     lang="ar"
                   >

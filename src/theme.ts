@@ -14,7 +14,7 @@ export function applyTheme(animate = false) {
   const root = document.documentElement;
   if (animate) { root.classList.add("theme-fade"); window.setTimeout(() => root.classList.remove("theme-fade"), 450); }
   root.setAttribute("data-theme", t);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t === "dark" ? "#0a1418" : "#eef3f2");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t === "dark" ? "#131314" : "#dce2e7");
   document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", t);
   window.dispatchEvent(new Event("dwg-theme"));
 }

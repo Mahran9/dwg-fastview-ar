@@ -220,6 +220,8 @@ export const EN: Record<string, string> = {
   "تدوير": "Rotate",
   "خلفية داكنة": "Dark BG",
   "ورق أبيض": "White Paper",
+  "خلفية فاتحة": "Light Background",
+  "تبديل خلفية الرسم": "Toggle Drawing Background",
   "بحث نص": "Text Search",
   "ملء الشاشة": "Full Screen",
   "خروج": "Exit",

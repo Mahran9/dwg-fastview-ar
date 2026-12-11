@@ -5,6 +5,21 @@
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
+.language-menu {
+  background: var(--surface-elevated);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+.language-menu button:hover { background: var(--surface-hover); }
+.language-menu button[aria-checked="true"] {
+  background: var(--surface-active);
+  font-weight: 700;
+}
+.language-menu button:focus-visible {
+  outline: 2px solid var(--border-accent);
+  outline-offset: -2px;
+}
+
 /* ========================================
    GEMINI-INSPIRED COLOR SYSTEM
    ======================================== */
@@ -12,21 +27,21 @@
 /* Light Theme - Soft, clean, professional */
 :root {
   /* Surfaces */
-  --surface-base: #FFFFFF;
-  --surface-panel: #F0F4F9;
-  --surface-elevated: #FFFFFF;
-  --surface-hover: #E8EEF5;
-  --surface-active: #DCE4F0;
+  --surface-base: #DCE2E7;
+  --surface-panel: #E4E9EE;
+  --surface-elevated: #E9EDF1;
+  --surface-hover: #D9E1E9;
+  --surface-active: #CFDAE6;
 
   /* Borders */
-  --border-subtle: #D1D9E6;
+  --border-subtle: #BBC8D4;
   --border-accent: #4A6FA5;
   --border-focus: #8AB4F8;
 
   /* Text */
   --text-primary: #1A1F2E;
   --text-secondary: #4A5568;
-  --text-muted: #718096;
+  --text-muted: #526277;
   --text-inverse: #FFFFFF;
 
   /* Brand Accents - Blue/Purple gradient family */
@@ -34,7 +49,7 @@
   --accent-secondary: #6B5B95;
   --accent-tertiary: #8AB4F8;
   --accent-hover: #3D5A8A;
-  --accent-bg: #EBF1FA;
+  --accent-bg: #D9E3EF;
   --accent-glow: rgba(74, 111, 165, 0.15);
   --accent-gradient: linear-gradient(135deg, #4A6FA5 0%, #6B5B95 100%);
   --accent-gradient-soft: linear-gradient(135deg, rgba(74, 111, 165, 0.08) 0%, rgba(107, 91, 149, 0.08) 100%);
@@ -73,11 +88,10 @@
   --ease-out: ease-out;
 
   /* Legacy compat */
-  --surface: #FFFFFF;
+  --surface: var(--surface-base);
   --surface-dark: #131314;
-  --border: #D1D9E6;
+  --border: var(--border-subtle);
   --text: #1A1F2E;
-  --text-muted: #718096;
   --accent: #4A6FA5;
 }
 
@@ -98,7 +112,7 @@
   /* Text */
   --text-primary: #E3E3E3;
   --text-secondary: #B0B0B0;
-  --text-muted: #888888;
+  --text-muted: #A2ACB8;
   --text-inverse: #131314;
 
   /* Brand Accents - Blue/Purple gradient family */
@@ -135,7 +149,6 @@
   --surface-dark: #131314;
   --border: #2D2E2F;
   --text: #E3E3E3;
-  --text-muted: #888888;
   --accent: #8AB4F8;
 }
 

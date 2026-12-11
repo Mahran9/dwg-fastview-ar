@@ -1596,11 +1596,14 @@ async function run() {
   await click(nameSelector(angleFile.document.id),"open DXF test drawing");
   await until(async()=>await shapeCount("line")===3,"three lines for DXF");
   await pause(350);
+  await evaluate("window.dimensionDxf='';const captureDXF=URL.createObjectURL.bind(URL);URL.createObjectURL=b=>{if(b.type==='application/dxf')b.text().then(t=>window.dimensionDxf=t);return captureDXF(b)}");
   await tab("Export");
-  await click(button("Export Drawing Entities",ribbon),"reject mixed annotation export");
-  await until(()=>evaluate("document.body.innerText.includes('dimAngular')"),"identify unsupported annotation");
+  await click(button("Export Drawing Entities",ribbon),"export angular dimensions");
+  const dimensionDxf=await until(()=>evaluate("window.dimensionDxf"),"angular dimension DXF");
+  assert.equal(dimensionDxf.split("\n0\nDIMENSION\n").length-1,2);
+  fs.writeFileSync(path.join(scratch,"angular-6h.dxf"),dimensionDxf);
   await tab("View");
-  // Remove annotations from this test drawing. Engineering DXF accepts geometry only.
+  // Remove dimensions to isolate the subsequent block exchange test.
   for(const [x,y] of [[380,295],[780,270]]){
     await clickPoint(await svgPoint(x,y));
     await key("Delete",46);

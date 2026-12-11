@@ -3,6 +3,8 @@ import {validHatch,hatchDepths} from "./solidHatch.ts";
 import {validBlocks,type BlockDefinition} from "./blocks.ts";
 import {ENGINEERING_UNITS,isEngineeringUnit,stageToEngineering,type EngineeringUnit} from "./engineeringCoordinates.ts";
 import {ellipseAxes,ellipsePrincipalAxes} from "./ellipseGeometry.ts";
+import {dimensionDxf,isDxfDimension} from "./dimensionDxf.ts";
+import {resolveDimensions} from "./linkedDimension.ts";
 import {checkDxfExpansion,checkDxfSize,checkDxfText,DXF_MAX_BYTES} from "../utils/cad/dxfImportPolicy.ts";
 
 // AC1021 stores names as UTF-8. Definition points already have the base subtracted.
@@ -13,11 +15,28 @@ export function blockDxf(elements:readonly DrawnElement[],defs:readonly BlockDef
   const factor=ENGINEERING_UNITS[unit];
   const model="*Model_Space",paper="*Paper_Space";
   const records=new Map<string,string>();
+  const dimensions=new Map<DrawnElement,{name:string;plot:ReturnType<typeof dimensionDxf>}>();
+  const dimensionStyles=new Map<string,ReturnType<typeof dimensionDxf>>();
+  const styleName=(plot:ReturnType<typeof dimensionDxf>)=>`CAD_${plot.kind===5?"ANGLE":unit}_${plot.precision}_${plot.style}`;
+  if(elements.some(el=>isDxfDimension(el.type))){
+    const canonical=elements.map(el=>({...el,points:el.points.map(p=>({x:p.x,y:-p.y}))}));
+    const resolved=resolveDimensions(canonical);
+    elements.forEach((el,index)=>{
+      if(!isDxfDimension(el.type))return;
+      const actual=resolved[index];
+      if(actual.missing || canonical[index].points.some((p,i)=>Math.hypot((p.x-actual.points[i].x)*1000,(p.y-actual.points[i].y)*700)>1e-8))throw Error("dxf-dimension");
+      const plot=dimensionDxf(el,unit);
+      dimensions.set(el,{name:"*D"+(dimensions.size+1),plot});
+      dimensionStyles.set(styleName(plot),plot);
+    });
+  }
   let next=256;
   const handle=()=>(next++).toString(16).toUpperCase();
-  for(const name of [model,paper,...defs.map(d=>d.name)]) records.set(name,handle());
+  for(const name of [model,paper,...defs.map(d=>d.name),...Array.from(dimensions.values(),d=>d.name)]) records.set(name,handle());
   // Check repeated subtrees before allocating the DXF stream.
   const cost=(m:DrawnElement)=>{
+    const dim=dimensions.get(m);
+    if(dim)return {type:"DIMENSION",block:dim.name};
     if(m.type==="hatch"){
       if(!validHatch(m.hatch,m.points)) throw Error("hatch");
       return {type:"HATCH",boundaryPaths:m.hatch.loops.map(n=>n===2?{edges:[{}]}:{vertices:Array(n).fill({})})};
@@ -25,7 +44,12 @@ export function blockDxf(elements:readonly DrawnElement[],defs:readonly BlockDef
     return {type:m.type==="polyline" || m.type==="rect"?"LWPOLYLINE":m.type.toUpperCase(),
     vertices:m.type==="rect"?[{}, {}, {}, {}]:m.points,name:m.block};
   };
-  checkDxfExpansion({entities:elements.map(cost),blocks:Object.fromEntries(defs.map(d=>[d.name,{entities:d.members.map(cost)}]))});
+  const costs=defs.map(d=>[d.name,{entities:d.members.map(cost)}] as const);
+  const dimCosts=Array.from(dimensions.values(),({name,plot})=>[name,{entities:[
+    ...plot.paths.flatMap(p=>p.slice(1).map(()=>({type:"LINE"}))),
+    ...plot.markers.map(()=>({type:"SOLID"})),{type:"TEXT"},...(plot.arc?[{type:"ARC"}]:[]),
+  ]}] as const);
+  checkDxfExpansion({entities:elements.map(cost),blocks:Object.fromEntries([...costs,...dimCosts])});
   const data:string[]=[];
   let chars=0,groups=0;
   function put(...values:(string|number)[]){
@@ -53,17 +77,60 @@ export function blockDxf(elements:readonly DrawnElement[],defs:readonly BlockDef
   const layerTable=table("LAYER",layers.length);
   for(const l of layers) put(0,"LAYER",5,handle(),330,layerTable,100,"AcDbSymbolTableRecord",100,"AcDbLayerTableRecord",2,l.name,70,0,62,l.visible===false?-7:7,6,"CONTINUOUS");
   put(0,"ENDTAB");
-  const hasText=elements.some(el=>el.type==="mtext");
+  const hasText=elements.some(el=>el.type==="mtext") || dimensions.size>0;
+  let fontHandle="";
   if(hasText){
     const styles=table("STYLE",1);
-    put(0,"STYLE",5,handle(),330,styles,100,"AcDbSymbolTableRecord",100,"AcDbTextStyleTableRecord",
+    fontHandle=handle();
+    put(0,"STYLE",5,fontHandle,330,styles,100,"AcDbSymbolTableRecord",100,"AcDbTextStyleTableRecord",
       2,"CAD_STUDIO_TEXT",70,0,40,0,41,1,50,0,71,0,42,1,3,"arial.ttf",4,"",0,"ENDTAB");
+  }
+  if(dimensionStyles.size){
+    const styles=handle();
+    put(0,"TABLE",2,"DIMSTYLE",5,styles,330,0,100,"AcDbSymbolTable",70,dimensionStyles.size,100,"AcDbDimStyleTable",71,dimensionStyles.size);
+    for(const [name,d] of dimensionStyles){
+      put(0,"DIMSTYLE",105,handle(),330,styles,100,"AcDbSymbolTableRecord",100,"AcDbDimStyleTableRecord",
+        2,name,70,0,3,d.kind===5?"":"<> "+unit,40,1,41,6/factor,78,0,140,12/factor,
+        142,d.style==="ticks"?4/factor:0,144,1,179,d.precision,271,d.precision,277,2,278,46,340,fontHandle);
+    }
+    put(0,"ENDTAB");
   }
   const tableId=table("BLOCK_RECORD",records.size);
   for(const [name,id] of records) put(0,"BLOCK_RECORD",5,id,330,tableId,100,"AcDbSymbolTableRecord",100,"AcDbBlockTableRecord",2,name,70,{mm:4,cm:5,m:6}[unit],280,1,281,0);
   put(0,"ENDTAB");
   finish();
   const point=(p:DrawingPoint,i=0)=>put(10+i,p.x,20+i,p.y,30+i,0);
+  const world=(p:DrawingPoint)=>stageToEngineering({x:p.x/1000,y:p.y/700},unit);
+  const dimensionBlocks=new Map(Array.from(dimensions,([el,d])=>[d.name,{el,...d}]));
+  function writeDimensionBlock(entry:NonNullable<ReturnType<typeof dimensionBlocks.get>>,owner:string){
+    const {plot,el}=entry;
+    const begin=(type:string,subclass:string)=>put(0,type,5,handle(),330,owner,100,"AcDbEntity",8,0,
+      420,parseInt(el.color.slice(1).length===3?el.color.slice(1).replace(/./g,"$&$&"):el.color.slice(1,7),16),100,"AcDb"+subclass);
+    function line(a:DrawingPoint,b:DrawingPoint){
+      if(a.x===b.x && a.y===b.y)return;
+      begin("LINE","Line");point(world(a));point(world(b),1);
+    }
+    for(const path of plot.paths)for(let i=1;i<path.length;i++)line(path[i-1],path[i]);
+    for(const marker of plot.markers){
+      const c=Math.cos(marker.angle),s=Math.sin(marker.angle),p=marker.point;
+      const at=(x:number,y:number)=>({x:p.x+x*c-y*s,y:p.y+x*s+y*c});
+      if(plot.style==="ticks")line(at(-4,4),at(4,-4));
+      else{
+        begin("SOLID","Trace");
+        point(world(p));point(world(at(marker.size,-1.8)),1);
+        const back=world(at(marker.size,1.8));point(back,2);point(back,3);
+      }
+    }
+    if(plot.arc){
+      const {center,radius,first,last}=plot.arc;
+      begin("ARC","Circle");point(world(center));put(40,radius/factor,100,"AcDbArc",50,(first%360+360)%360,51,(last%360+360)%360);
+    }
+    const {point:anchor,angle,value,align}=plot.text;
+    begin("TEXT","Text");point(world(anchor));
+    put(40,12/factor,1,value,50,angle,7,"CAD_STUDIO_TEXT",72,align);
+    if(align)point(world(anchor),1);
+    put(100,"AcDbText",73,0);
+  }
   function write(el:DrawnElement,owner:string,local:boolean){
     const layer=local?"0":names.get(el.layerId??"0");
     if(!layer) throw Error("layer");
@@ -76,6 +143,22 @@ export function blockDxf(elements:readonly DrawnElement[],defs:readonly BlockDef
       if(el.type!=="insert") put(420,parseInt(hex.length<=4?hex.slice(0,3).split("").map(ch=>ch+ch).join(""):hex.slice(0,6),16));
       if(el.hatch) put(440,0x02000000+Math.round(el.hatch.opacity*255/100));
       put(100,"AcDb"+subclass);
+    }
+    const dimension=dimensions.get(el);
+    if(dimension){
+      const {name,plot}=dimension;
+      begin("DIMENSION","Dimension");
+      put(2,name,3,styleName(plot),70,plot.kind|32|128,1,"<>",42,plot.value,53,plot.text.angle,71,5);
+      point(world(plot.text.point),1);
+      for(const [group,p] of plot.definition)if(group===0)point(p);
+      if(plot.kind<=1)put(100,"AcDbAlignedDimension");
+      if(plot.kind===3)put(100,"AcDbDiametricDimension");
+      if(plot.kind===4)put(100,"AcDbRadialDimension");
+      if(plot.kind===5)put(100,"AcDb3PointAngularDimension");
+      for(const [group,p] of plot.definition)if(group!==0)point(p,group);
+      if(plot.kind===0)put(50,plot.lineAngle!,100,"AcDbRotatedDimension");
+      if(plot.kind===3 || plot.kind===4)put(40,0);
+      return;
     }
     switch(el.type){
       case "mtext":{
@@ -177,7 +260,9 @@ export function blockDxf(elements:readonly DrawnElement[],defs:readonly BlockDef
   section("BLOCKS");
   const library=new Map(defs.map(d=>[d.name,d]));
   for(const [name,id] of records){
-    put(0,"BLOCK",5,handle(),330,id,100,"AcDbEntity",8,0,100,"AcDbBlockBegin",2,name,70,0,10,0,20,0,30,0,3,name,1,"");
+    const dimension=dimensionBlocks.get(name);
+    put(0,"BLOCK",5,handle(),330,id,100,"AcDbEntity",8,0,100,"AcDbBlockBegin",2,name,70,dimension?1:0,10,0,20,0,30,0,3,name,1,"");
+    if(dimension)writeDimensionBlock(dimension,id);
     for(const member of library.get(name)?.members??[]) write(member,id,true);
     put(0,"ENDBLK",5,handle(),330,id,100,"AcDbEntity",8,0,100,"AcDbBlockEnd");
   }

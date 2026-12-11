@@ -4,6 +4,7 @@ import { createDrawingDocument, MAX_DRAWING_LAYERS, validDrawingLayerName, valid
 import { isEngineeringUnit } from "./engineeringCoordinates.ts";
 import { validOrientedEllipse } from "./ellipseGeometry.ts";
 import { validDimension } from "./linkedDimension.ts";
+import {validAngular} from "./angularDimension.ts";
 import { validRadial } from "./radialDimension.ts";
 
 export const DRAWING_EXTENSION = ".cadstudio";
@@ -17,7 +18,7 @@ const color = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i;
 
 const pointCounts = {
   line: 2, rect: 2, circle: 2, arc: 3, ellipse: 3, polyline: 2,
-  dimLinear: 2, dimAligned: 2, dimRadius: 2, dimDiameter: 2, dimArc: 3,
+  dimLinear: 2, dimAligned: 2, dimRadius: 2, dimDiameter: 2, dimAngular: 4, dimArc: 3,
   mtext: 1, leader: 2,
 } satisfies Record<DrawingDocument["entities"][number]["type"], number>;
 
@@ -82,11 +83,14 @@ function validateEntities(value: unknown, layerIds: ReadonlySet<string>, version
     if (style !== undefined && (version < 5 || !validTextStyle(style, type, entity.text))) invalid();
     const paragraph = style?.paragraph;
     const dim=entity.dimension;
+    const angular=entity.angular;
+    if ((angular!==undefined || type==="dimAngular") && (version<9 || !validAngular(angular,type,points) || angular.refs.includes(entity.id))) invalid();
     const radial=entity.radial;
     if (radial!==undefined && (version<8 || !validRadial(radial,type,points) || radial.source===entity.id)) invalid();
     if (dim!==undefined && (version<7 || !validDimension(dim,type,points.length))) invalid();
     if (paragraph && version < 6) invalid();
     return { id: entity.id, layerId: entity.layerId, type, points, color: entity.color, text: entity.text,
+      ...(angular ? {angular:{refs:angular.refs,precision:angular.precision,style:angular.style}} : {}),
       ...(radial ? {radial:{source:radial.source,curve:radial.curve,position:radial.position,precision:radial.precision,style:radial.style}} : {}),
       ...(dim ? {dimension:{axis:dim.axis,offset:dim.offset,precision:dim.precision,style:dim.style,
         refs:dim.refs.map(ref=>ref && {id:ref.id,end:ref.end})}} : {}),
@@ -98,7 +102,7 @@ function validateEntities(value: unknown, layerIds: ReadonlySet<string>, version
 
 export function encodeDrawingSnapshot({ document, sheet }: DrawingDraft): string {
   const { id, revision, units, layers, activeLayerId, entities } = document;
-  const version = entities.some(e=>e.radial) ? 8 : entities.some(e=>e.dimension) ? 7 : entities.some(e => e.textStyle?.paragraph) ? 6 : entities.some(e => e.textStyle) ? 5 : entities.some(({ oriented }) => oriented) ? 4 : layers.length > 1 ? 3 : units === "unitless" ? 1 : 2;
+  const version = entities.some(e=>e.angular) ? 9 : entities.some(e=>e.radial) ? 8 : entities.some(e=>e.dimension) ? 7 : entities.some(e => e.textStyle?.paragraph) ? 6 : entities.some(e => e.textStyle) ? 5 : entities.some(({ oriented }) => oriented) ? 4 : layers.length > 1 ? 3 : units === "unitless" ? 1 : 2;
   const { createdAt, measurementPins, markups, calibration } = sheet;
   const text = JSON.stringify({
     format: FORMAT, version,
@@ -117,7 +121,7 @@ export function decodeDrawingSnapshot(text: string): DrawingDraft {
   try { input = JSON.parse(text); } catch { invalid(); }
   if (!isRecord(input) || input.format !== FORMAT) invalid();
   const version = input.version;
-  if (typeof version!=="number" || !Number.isInteger(version) || version<1 || version>8) throw new DrawingSnapshotError("version");
+  if (typeof version!=="number" || !Number.isInteger(version) || version<1 || version>9) throw new DrawingSnapshotError("version");
   if (!isRecord(input.document) || !isRecord(input.sheet)) invalid();
   const { id, revision, units, layers, entities } = input.document;
   if (typeof id !== "string" || !documentId.test(id) || !finite(revision) || !Number.isSafeInteger(revision) || revision < 0

@@ -84,6 +84,7 @@ import { renderSheetForExport, canvasToBlob, downloadBlob, printSheet, shareBlob
 import { cadTextDirection } from "../utils/cad/cadTextDirection";
 import { DrawingTextEditor } from "./SingleTextEditor";
 import { DrawingDimension } from "./DrawingDimension";
+import {placeAngular} from "../cad/angularDimension";
 import {placeRadial} from "../cad/radialDimension";
 import { placeDimension, type DimensionPoint, type DimensionSpec } from "../cad/linkedDimension";
 import { paragraphRows, paragraphFont } from "../cad/paragraphLayout";
@@ -233,14 +234,15 @@ interface BlueprintViewerProps {
   onSaveNativeFile?: () => void;
 }
 
-type ToolMode = "singleText" | "select" | "windowSelect" | BoundaryOperation | ConnectionOperation | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader" | "info" | "move" | "copy" | "offset" | SmartMode;
+type ToolMode = "singleText" | "select" | "windowSelect" | BoundaryOperation | ConnectionOperation | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular" | "dimArc" | "mtext" | "leader" | "info" | "move" | "copy" | "offset" | SmartMode;
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
-const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point", "dimLinear", "dimAligned", "dimRadius", "dimDiameter", "dimArc", "mtext", "leader"];
+const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point", "dimLinear", "dimAligned", "dimRadius", "dimDiameter", "dimAngular", "dimArc", "mtext", "leader"];
 const DRAFT_POINT_MODES: readonly ToolMode[] = ["dimLinear","dimAligned","singleText", "mtext", "drawLine", "drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline", "mirror"];
 const connectionLabel = { fillet: "تدوير الزاوية", chamfer: "شطف الزاوية", break: "تقسيم خط", join: "ضم الخطوط" } as const;
 const cadCommands = [
   ["dimradius","DRA","نصف القطر","دائرة أو قوس ثم موضع النص","dimRadius"],
+  ["dimangular","DAN","بعد زاوي","خطّان أو قوس ثم موضع النص","dimAngular"],
   ["dimdiameter","DDI","القطر","دائرة أو قوس ثم موضع النص","dimDiameter"],
   ["dimlinear","DLI","البعد الخطي","نقطتان ثم موضع البعد","dimLinear"],
   ["dimaligned","DAL","البعد المائل","نقطتان ثم موضع البعد","dimAligned"],
@@ -470,8 +472,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [dimPrecision, setDimPrecision] = useState(2);
   const [dimAxis,setDimAxis]=useState<"x"|"y">("x");
   const [dimStyle,setDimStyle]=useState<DimensionSpec["style"]>("arrows");
+  const angularTool=isTemporaryDrawing && toolMode==="dimAngular";
   const radialTool=isTemporaryDrawing && (toolMode==="dimRadius" || toolMode==="dimDiameter") ? toolMode : null;
-  const dimensionTool=isTemporaryDrawing && (toolMode==="dimLinear" || toolMode==="dimAligned") ? toolMode : radialTool;
+  const dimensionTool=angularTool?"dimAngular":isTemporaryDrawing && (toolMode==="dimLinear" || toolMode==="dimAligned") ? toolMode : radialTool;
   const [dimUnit, setDimUnit] = useState("m");
   const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle" | "radius"; value: number; unit: string; points: { x: number; y: number }[]; bulges?: number[] } | null>(null);
   const [dimText, setDimText] = useState("");
@@ -823,6 +826,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const draftHeight = engineeringUnit ? STAGE_H : size.h;
   const hiddenDraftLayers = useMemo(() => new Set(drawingLayers?.layers.filter(({ visible }) => visible === false).map(({ id }) => id)), [drawingLayers?.layers]);
   const visibleDrawnElements = useMemo(() => drawnElements.filter(({ layerId }) => !hiddenDraftLayers.has(layerId ?? "0")), [drawnElements, hiddenDraftLayers]);
+  const angleSources=useMemo(()=>angularTool ? activePoints.flatMap(p=>{
+    const source=visibleDrawnElements.find(el=>el.id===p.curveId);
+    return source?[source]:[];
+  }):[],[angularTool,activePoints,visibleDrawnElements]);
+  const angleReady=angleSources.length===2 || angleSources[0]?.type==="arc";
   const radialSource=useMemo(()=>radialTool && activePoints[0]?.curveId
     ? visibleDrawnElements.find(el=>el.id===activePoints[0].curveId) : undefined,[radialTool,visibleDrawnElements,activePoints]);
   const draftPicking = useMemo(() => drawingLayers && draftWidth > 0 && draftHeight > 0
@@ -1572,7 +1580,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
 
   const resolvePoint = (sp: DrawingPoint, draftPoint?: DrawingPoint): { p: DimensionPoint; kind: string | null } => {
-    if (radialTool && draftPoint) return {p:draftPoint,kind:null};
+    if ((angularTool || radialTool) && draftPoint) return {p:draftPoint,kind:null};
     if (draftPicking && draftPoint && snapOn) {
       const hit = snapDraft(draftPicking, draftPoint, 12 / (engineeringUnit ? viewRef.current.zoom : 1), snapModes);
       if (hit) return { p: { x: hit.p.x / draftWidth * STAGE_W, y: hit.p.y / draftHeight * STAGE_H, endpoint:hit.endpoint }, kind: hit.kind };
@@ -1769,6 +1777,26 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (dimensionTool) {
       if (!engineeringUnit) { setNote(tr("حدد وحدة الرسم لاستخدام الإدخال الرقمي.")); return; }
       const at={x:normX,y:normY,endpoint:p.endpoint};
+      if (dimensionTool==="dimAngular") {
+        if(angleReady){
+          const item=placeAngular(angleSources,at,dimPrecision,dimStyle);
+          if(!item){setNote(tr("اختر موضعاً بعيداً عن الرأس"));return;}
+          setDrawnElements(prev=>[...prev,item]);
+          setActivePoints([]);setHover(null);setPreviewPt(null);return;
+        }
+        const index=draftPicking?pickDraft(draftPicking,p,8/viewRef.current.zoom,false,i=>{
+          const el=drawnElements[i];
+          return el.type==="line" ? el.id!==angleSources[0]?.id : !angleSources.length && el.type==="arc";
+        }):-1;
+        const source=drawnElements[index];
+        if(!source?.id){setNote(tr(angleSources.length?"اختر خطاً ثانياً غير موازٍ":"اختر خطاً أو قوساً ظاهراً"));return;}
+        const candidates=[...angleSources,source];
+        if((source.type==="arc" || angleSources.length) &&
+          ![at,{x:at.x+.01,y:at.y}].some(pos=>placeAngular(candidates,pos,dimPrecision,dimStyle))){
+          setNote(tr("تعذر قياس الزاوية، تحقق من المراجع"));return;
+        }
+        setActivePoints([...activePoints,{...at,curveId:source.id}]);setHover(null);return;
+      }
       if (dimensionTool==="dimRadius" || dimensionTool==="dimDiameter") {
         if (!activePoints.length) {
           const index=draftPicking ? pickDraft(draftPicking,p,8/viewRef.current.zoom,true) : -1;
@@ -2802,6 +2830,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const cursor=(loupe ?? hover)?.p;
   const placement=cursor && {x:cursor.x/STAGE_W,y:cursor.y/STAGE_H};
   const dimensionPreview=!placement || !dimensionTool ? null :
+    dimensionTool==="dimAngular" ? placeAngular(angleSources,placement,dimPrecision,dimStyle) :
     dimensionTool==="dimRadius" || dimensionTool==="dimDiameter"
       ? (activePoints.length ? placeRadial(dimensionTool,radialSource,activePoints[0],placement,dimPrecision,dimStyle) : null)
       : activePoints.length===2 ? placeDimension(dimensionTool,activePoints,placement,dimPrecision,dimStyle,dimAxis) : null;
@@ -2811,7 +2840,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const isSelected = i === selectedDrawnIndex || (el.id && windowIds.has(el.id));
     const sw = isSelected ? 4 : 2;
     const color = isSelected ? "#f59e0b" : el.color;
-    if ((el.dimension || el.radial) && engineeringUnit) return <DrawingDimension key={i} element={el} unit={engineeringUnit} color={color}/>;
+    if ((el.dimension || el.radial || el.angular) && engineeringUnit) return <DrawingDimension key={i} element={el} unit={engineeringUnit} color={color}/>;
     if (el.type === "line") {
       return <line key={i} x1={el.points[0].x * draftWidth} y1={el.points[0].y * draftHeight} x2={el.points[1].x * draftWidth} y2={el.points[1].y * draftHeight} stroke={color} strokeWidth={sw} />;
     }
@@ -3202,6 +3231,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button key="dimsettings" onClick={() => pickTool("dimsettings")} className={rbBtn(toolMode === "dimsettings")} aria-pressed={toolMode === "dimsettings"}><SlidersHorizontal className="w-4 h-4" />{tr("إعدادات الأبعاد")}</button>
               <button onClick={() => pickTool("dimLinear")} className={rbBtn(toolMode === "dimLinear")} aria-pressed={toolMode === "dimLinear"}><Ruler className="w-4 h-4" />{tr("البعد الخطي")}</button>
               <button onClick={() => pickTool("dimAligned")} className={rbBtn(toolMode === "dimAligned")} aria-pressed={toolMode === "dimAligned"}><Ruler className="w-4 h-4" />{tr("البعد المائل")}</button>
+              {isTemporaryDrawing && <button onClick={()=>pickTool("dimAngular")} className={rbBtn(angularTool)} aria-pressed={angularTool}><Triangle className="w-4 h-4"/>{tr("بعد زاوي")}</button>}
               <button onClick={() => pickTool("dimRadius")} className={rbBtn(toolMode === "dimRadius")} aria-pressed={toolMode === "dimRadius"}><Circle className="w-4 h-4" />{tr("نصف القطر")}</button>
               <button onClick={() => pickTool("dimDiameter")} className={rbBtn(toolMode === "dimDiameter")} aria-pressed={toolMode === "dimDiameter"}><Circle className="w-4 h-4" />{tr("القطر")}</button>
               <button onClick={() => pickTool("dimArc")} className={rbBtn(toolMode === "dimArc")} aria-pressed={toolMode === "dimArc"}><Activity className="w-4 h-4" />{tr("طول القوس")}</button>
@@ -3276,9 +3306,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
       {(toolMode === "singleText" || (isTemporaryDrawing && toolMode==="mtext")) && <div role="status" className="bg-slate-800 px-4 py-2 text-xs text-teal-100">{tr("اضغط مكان وضع النص على اللوحة")}</div>}
       {dimensionTool && <div data-dimension-controls className="flex flex-wrap items-center gap-3 bg-slate-800 px-4 py-2 text-xs text-slate-100">
-        <b className="text-teal-300">{{dimLinear:"DLI",dimAligned:"DAL",dimRadius:"DRA",dimDiameter:"DDI"}[dimensionTool]}</b>
-        <span role="status">{tr(!engineeringUnit?"اختر وحدة الرسم أولاً":radialTool?(activePoints.length?"حدد موضع القائد والنص":"اختر محيط دائرة أو قوس ظاهر"):activePoints.length===0?"حدد نقطة القياس الأولى":activePoints.length===1?"حدد نقطة القياس الثانية":"حدد موضع خط البعد")}</span>
-        {!radialTool && <>
+        <b className="text-teal-300">{{dimLinear:"DLI",dimAligned:"DAL",dimRadius:"DRA",dimDiameter:"DDI",dimAngular:"DAN"}[dimensionTool]}</b>
+        <span role="status">{tr(!engineeringUnit?"اختر وحدة الرسم أولاً":angularTool?(angleReady?"حدد قطاع الزاوية وموضع النص":angleSources.length?"اختر خطاً ثانياً غير موازٍ":"اختر خطاً أو قوساً ظاهراً"):radialTool?(activePoints.length?"حدد موضع القائد والنص":"اختر محيط دائرة أو قوس ظاهر"):activePoints.length===0?"حدد نقطة القياس الأولى":activePoints.length===1?"حدد نقطة القياس الثانية":"حدد موضع خط البعد")}</span>
+        {!radialTool && !angularTool && <>
         <button type="button" aria-pressed={snapModes.end} className="rounded bg-slate-700 px-2 py-1 aria-pressed:bg-teal-700"
           onClick={()=>setSnapModes(s=>({...s,end:!s.end}))}>{tr("التقاط النهاية")}</button>
         <span>{tr("نقاط مرتبطة")} {activePoints.filter(p=>p.endpoint).length}/2</span>

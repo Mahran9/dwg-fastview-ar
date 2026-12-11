@@ -10,7 +10,7 @@ function num(v: number): string {
   return Number(v.toFixed(6)).toString();
 }
 
-export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string }[], pins?: { id: string; type: string; points: { x: number; y: number }[]; bulges?: number[]; color?: string }[]): string {
+export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimAngular" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string }[], pins?: { id: string; type: string; points: { x: number; y: number }[]; bulges?: number[]; color?: string }[]): string {
   const lines: string[] = [];
   const push = (code: number, value: string | number) => {
     lines.push(String(code));
@@ -297,7 +297,7 @@ export function generateDxf(parsed: ParsedDxfResult, layerState?: Record<string,
   return lines.join("\n");
 }
 
-export function downloadDxf(parsed: ParsedDxfResult, fileName: string, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string }[], pins?: { id: string; type: string; points: { x: number; y: number }[]; bulges?: number[]; color?: string }[]) {
+export function downloadDxf(parsed: ParsedDxfResult, fileName: string, layerState?: Record<string, boolean>, drawnElements?: { type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimAngular" | "dimDiameter" | "dimArc" | "mtext" | "leader"; points: { x: number; y: number }[]; color: string; text?: string }[], pins?: { id: string; type: string; points: { x: number; y: number }[]; bulges?: number[]; color?: string }[]) {
   const content = generateDxf(parsed, layerState, drawnElements, pins);
   const blob = new Blob([content], { type: "application/dxf" });
   const url = URL.createObjectURL(blob);

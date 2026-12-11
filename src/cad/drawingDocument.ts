@@ -4,6 +4,7 @@ import { validOrientedEllipse } from "./ellipseGeometry.ts";
 import { editLineAtBoundary, offsetGeometry, type ConnectionEdit, type PrecisionEdit } from "./precisionEdit.ts";
 import { breakLine, connectCorner, joinPaths } from "./lineConnections.ts";
 import { moveGrip } from "./gripEditing.ts";
+import {validAngular,type AngularSpec} from "./angularDimension.ts";
 import {validRadial,type RadialSpec} from "./radialDimension.ts";
 import { resolveDimensions, validDimension, type DimensionSpec } from "./linkedDimension.ts";
 
@@ -12,11 +13,12 @@ export type DrawingPoint = Readonly<{ x: number; y: number }>;
 export type DrawnElement = Readonly<{
   id?: string;
   layerId?: string;
-  type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimArc" | "mtext" | "leader";
+  type: "line" | "rect" | "circle" | "arc" | "ellipse" | "polyline" | "dimLinear" | "dimAligned" | "dimRadius" | "dimAngular" | "dimDiameter" | "dimArc" | "mtext" | "leader";
   points: DrawingPoint[];
   color: string;
   text?: string;
   dimension?: DimensionSpec;
+  angular?: AngularSpec;
   radial?: RadialSpec;
   missing?: boolean;
   textStyle?: Readonly<{ height: number; angle: number; align: "left" | "center" | "right";
@@ -105,6 +107,7 @@ export function validTextStyle(style: unknown, type: unknown, text: unknown): st
 }
 
 function validEntity(entity: DrawingEntity): boolean {
+  if ((entity.angular!==undefined || entity.type==="dimAngular") && !validAngular(entity.angular,entity.type,entity.points)) return false;
   if (entity.radial!==undefined && !validRadial(entity.radial,entity.type,entity.points)) return false;
   if (entity.dimension!==undefined && !validDimension(entity.dimension,entity.type,entity.points.length)) return false;
   if (entity.textStyle !== undefined && !validTextStyle(entity.textStyle, entity.type, entity.text)) return false;
@@ -329,6 +332,15 @@ export function modifyDrawing(
       } else if (command.type==="scale") dimension={...dimension,offset:dimension.offset*command.amount};
       else if (command.type==="mirror" && dimension.axis==="aligned") dimension={...dimension,offset:-dimension.offset};
     }
+    let angular=entity.angular;
+    if(angular?.refs.length){
+      if(command.type==="copy"){
+        const refs=angular.refs.map(id=>copyIds.get(id));
+        angular={...angular,refs:refs.every(Boolean)?refs as string[]:[]};
+      } else if(!angular.refs.every(id=>ids.has(id))){
+        for(let i=0;i<world.length-1;i++) transformed[i]=world[i];
+      }
+    }
     let radial=entity.radial;
     if (radial && command.type==="copy") {
       radial={...radial,source:radial.source ? copyIds.get(radial.source) ?? null : null};
@@ -341,6 +353,7 @@ export function modifyDrawing(
     }
     inserted.push({
       ...entity, type, id: copyIds.get(entity.id) ?? entity.id,
+      ...(angular ? {angular} : {}),
       ...(radial ? {radial,missing:false} : {}),
       ...(dimension ? {dimension,missing:false} : {}),
       ...(textStyle ? {textStyle} : {}),

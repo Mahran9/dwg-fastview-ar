@@ -1,4 +1,5 @@
 import type { DrawingPoint, DrawnElement } from "./drawingDocument.ts";
+import {resolveAngular} from "./angularDimension.ts";
 import {resolveRadial} from "./radialDimension.ts";
 import { ENGINEERING_UNITS, type EngineeringUnit } from "./engineeringCoordinates.ts";
 
@@ -23,9 +24,10 @@ export function validDimension(value:unknown,type:string,count:number):value is 
 }
 
 export function resolveDimensions<T extends Omit<DrawnElement,"points"> & {points:readonly DrawingPoint[]}>(elements:readonly T[]):readonly T[] {
-  if (!elements.some(e=>e.dimension || e.radial)) return elements;
+  if (!elements.some(e=>e.dimension || e.radial || e.angular)) return elements;
   const byId=new Map(elements.map(e=>[e.id,e]));
   return elements.map(el=>{
+    if (el.angular) return resolveAngular(el,byId);
     if (el.radial) return resolveRadial(el,byId);
     if (!el.dimension) return el;
     let missing=false;

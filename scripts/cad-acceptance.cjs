@@ -924,7 +924,7 @@ async function run() {
     await click(button("Command line", ribbon), "open command palette");
     await until(() => evaluate("document.activeElement.matches('input[aria-label=\"Command line\"]')"), "command input focused");
     const aliases = await evaluate("[...document.querySelectorAll('[data-cad-command] kbd')].map(k=>k.textContent)");
-    assert.equal(new Set(aliases).size,25);
+    assert.equal(new Set(aliases).size,26);
     await cdp("Input.insertText",{text});
   };
   await openCommands("tR");
@@ -950,7 +950,7 @@ async function run() {
   assert.equal(await evaluate("document.activeElement.value.includes('TR')"),true);
   assert.equal(await evaluate(button("Trim Line",ribbon)+".getAttribute('aria-pressed')"),"false");
   assert.deepEqual(await readGrip(),gripResult);
-  console.log("PASS 25 distinct aliases, English and Arabic commands, cancellation, suggestions and field isolation");
+  console.log("PASS 26 distinct aliases, English and Arabic commands, cancellation, suggestions and field isolation");
 
   await back();
   await evaluate("window.arabicCanvasCalls=[];window.originalCadFillText=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){if(text.includes('CAD-42')) window.arabicCanvasCalls.push({text,direction:this.direction,anchor:this.textAlign});return window.originalCadFillText.call(this,text,...args)};");
@@ -1043,7 +1043,9 @@ async function run() {
     if (!output.includes("dimensions")) assert(result.arabic && result.marked && result.latin);
     const copied=result.text.join("");
     assert.equal(result.selection.replace(/[\r\n]/g,""),copied);
-    if (output.includes("radial")) {
+    if (output.includes("angular")) {
+      assert(copied.includes("45.00°") && copied.includes("90.00°"));
+    } else if (output.includes("radial")) {
       assert(copied.includes("R5.00 cm") && copied.includes("Ø12.0 cm"));
     } else if (output.includes("dimensions")) {
       assert(copied.includes("30.00 cm") && copied.includes("50.0 cm"));
@@ -1194,6 +1196,40 @@ async function run() {
   assert.deepEqual(await labels(),["R5.00 cm","Ø12.0 cm"]);
   await printPdf("cad-radial-dimensions.pdf",[{text:"R5.00 cm",direction:"ltr",anchor:"end"},{text:"Ø12.0 cm",direction:"ltr",anchor:"start"}]);
   console.log("PASS radial dimensions v8 and PDF");
+  await cdp("Page.navigate",{url});
+  await until(()=>evaluate("Boolean("+home+")"),"angular home");
+  await click(button("Line",home),"angular drawing");
+  await until(()=>evaluate("Boolean("+numericForm+")"),"line form");
+  await setUnits("cm");
+  await enterLine("-25,0","-5,0");
+  await enterLine("-25,0","-10,15");
+  await click(button("Arc",ribbon),"angular arc");
+  await enterShape("Arc",["20,0","6","0,90"]);
+  await saved();
+  for(const {picks,pos} of [{picks:[[400,350],[350,250]],pos:[380,295]},{picks:[[742,308]],pos:[780,270]}]){
+    await openCommands("DAN");
+    await key("Enter",13);
+    await until(()=>evaluate("Boolean(document.querySelector('[data-dimension-controls]'))"),"DAN controls");
+    await pause(350);
+    for(const pick of picks) await clickPoint(await svgPoint(...pick));
+    const location=await svgPoint(...pos);
+    await mouse("mouseMoved",location);
+    await until(()=>evaluate("Boolean(document.querySelector('svg:not([data-draft-geometry]) [data-dimension=angular]'))"),"angular preview");
+    await clickPoint(location);
+    await saved();
+  }
+  const angles=["45.00°","90.00°"];
+  assert.deepEqual(await labels(),angles);
+  await evaluate("window.angleFile='';const origAngle=URL.createObjectURL.bind(URL);URL.createObjectURL=blob=>{if(blob.type==='application/json')blob.text().then(v=>window.angleFile=v);return origAngle(blob)}");
+  await click(button("Save Drawing File"),"save angular");
+  const angleFile=JSON.parse(await until(()=>evaluate("window.angleFile"),"angular archive"));
+  assert.equal(angleFile.version,9);
+  await reloadHome();
+  await click(nameSelector(angleFile.document.id),"reopen angles");
+  await until(()=>evaluate(dims+".length===2"),"angular reload");
+  assert.deepEqual(await labels(),angles);
+  await printPdf("cad-angular-dimensions.pdf",angles.map(text=>({text,direction:"ltr",anchor:"middle"})));
+  console.log("PASS angular line and arc measurements, v9 and PDF");
   await cdp("Page.navigate",{url});
   await until(() => evaluate("Boolean(" + home + ")"), "reload for native print");
   await click(button("New Drawing", home), "create native drawing for PDF");

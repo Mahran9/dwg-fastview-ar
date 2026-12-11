@@ -2,9 +2,27 @@ import {dimensionGeometry} from "../cad/linkedDimension";
 import type {DrawnElement} from "../cad/drawingDocument";
 import type {EngineeringUnit} from "../cad/engineeringCoordinates";
 import {t as tr} from "../i18n";
+import {angularGeometry} from "../cad/angularDimension";
 import {radialGeometry} from "../cad/radialDimension";
 
 export function DrawingDimension({element,unit,color}:{element:DrawnElement;unit:EngineeringUnit;color:string}) {
+  if (element.angular) {
+    const g=angularGeometry(element.points,element.angular.precision);
+    if(!g) return null;
+    const {start,end,center,radius,span,first,textPoint}=g;
+    const ink=element.missing?"#dc2626":color;
+    const value=element.missing?tr("مرجع البعد مفقود"):g.text;
+    const pos=(p:{x:number;y:number})=>p.x+" "+p.y;
+    return <g data-dimension="angular" data-linked={element.angular.refs.length} data-missing={!!element.missing}>
+      <path d={"M"+pos(start)+" L"+pos(center)+" L"+pos(end)+" M"+pos(start)+" A"+radius+" "+radius+" 0 "+(span>Math.PI?1:0)+" 1 "+pos(end)}
+        stroke={ink} fill="none" strokeWidth={1} strokeDasharray={element.missing?"4 3":undefined}/>
+      {!element.missing && [start,end].map((p,i)=><g key={i} transform={"translate("+pos(p)+") rotate("+((first+i*span)*180/Math.PI+180*i-90)+")"}>
+        {element.angular!.style==="ticks"?<path d="M-4 4L4 -4" stroke={ink} strokeWidth={1.5}/>:
+          <path d={"M0 0L-"+Math.min(6,radius*span/3)+" -2v4Z"} fill={ink}/>}
+      </g>)}
+      <text x={textPoint.x} y={textPoint.y+4} textAnchor="middle" fontSize={12} direction={/[\u0600-\u06ff]/.test(value)?"rtl":"ltr"} fill={ink}>{value}</text>
+    </g>;
+  }
   if (element.radial) {
     const {start,tip,label,landing,side,diameter,length,text}=radialGeometry(element,unit);
     const ink=element.missing?"#dc2626":color;

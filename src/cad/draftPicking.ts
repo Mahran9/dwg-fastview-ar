@@ -1,5 +1,6 @@
 import type { DrawingPoint, DrawnElement } from "./drawingDocument";
 import {dimensionGeometry,type Endpoint} from "./linkedDimension.ts";
+import {angularGeometry} from "./angularDimension.ts";
 import {radialGeometry} from "./radialDimension.ts";
 import { ellipseAxes, ellipsePrincipalAxes } from "./ellipseGeometry.ts";
 
@@ -88,6 +89,13 @@ export function buildDraftPicking(elements: readonly DrawnElement[], hidden: Rea
             (i===0 || i===vertices.length-1) && (a.x!==last.x || a.y!==last.y);
           snaps.push({p,kind:"end",...(linked ? {endpoint:{id:element.id!,end:i===0?0:1}} : {})});
         });
+      } else if (element.angular) {
+        const g=angularGeometry(element.points,element.angular.precision);
+        if(!g) return;
+        vertices.splice(0,vertices.length,g.center,g.label,g.textPoint,g.start,g.end);
+        segments.push([g.center,g.start],[g.center,g.end]);
+        arc=draftArc(g.center,g.end,g.start,1);
+        vertices.push(...QUADRANTS.filter(q=>angleDelta(arc!.angle,q)<=arc!.sweep).map(q=>polarPoint(g.center,g.radius,q)));
       } else if (element.radial) {
         const {start,tip,label,landing}=radialGeometry(element,"mm");
         vertices.splice(0,vertices.length,start,tip,label,landing);
@@ -105,7 +113,7 @@ export function buildDraftPicking(elements: readonly DrawnElement[], hidden: Rea
     }
     if (circle) Object.assign(bounds, { minX: a.x - circle.radius, maxX: a.x + circle.radius, minY: a.y - circle.radius, maxY: a.y + circle.radius });
     if (ellipse) Object.assign(bounds, { minX: a.x - ellipse.extentX, maxX: a.x + ellipse.extentX, minY: a.y - ellipse.extentY, maxY: a.y + ellipse.extentY });
-    shapes.push({ index, vertices, segments, circle, arc, ellipse, bounds, annotation:!!(element.dimension || element.radial) });
+    shapes.push({ index, vertices, segments, circle, arc, ellipse, bounds, annotation:!!(element.dimension || element.radial || element.angular) });
   });
   return { snaps, shapes };
 }
@@ -203,10 +211,12 @@ export function snapDraft({ snaps, shapes }: ReturnType<typeof buildDraftPicking
   return best;
 }
 
-export function pickDraft({ shapes }: ReturnType<typeof buildDraftPicking>, at: DrawingPoint, tolerance: number,roundOnly=false): number {
+export function pickDraft({ shapes }: ReturnType<typeof buildDraftPicking>, at: DrawingPoint, tolerance: number,roundOnly=false, accept?:(index:number)=>boolean): number {
   for (let i = shapes.length - 1; i >= 0; i--) {
     const { index, segments, circle, arc, ellipse, vertices, bounds } = shapes[i];
-    if (roundOnly && !circle && !arc) continue;
+    if (accept && !accept(index)) continue;
+    if (roundOnly && (shapes[i].annotation || !circle && !arc)) continue;
+
     if (at.x < bounds.minX - tolerance || at.x > bounds.maxX + tolerance || at.y < bounds.minY - tolerance || at.y > bounds.maxY + tolerance) continue;
     if (circle) {
       if (Math.abs(Math.hypot(at.x - circle.center.x, at.y - circle.center.y) - circle.radius) <= tolerance) return index;

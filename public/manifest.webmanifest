@@ -1,0 +1,25 @@
+{
+  "name": "CAD Studio",
+  "short_name": "CAD Studio",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#101a29",
+  "theme_color": "#101a29",
+  "icons": [
+    {
+      "src": "/cad-180.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/cad-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/cad-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

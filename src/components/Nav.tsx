@@ -44,7 +44,7 @@ interface SideProps extends NavProps {
 export const SideNav: React.FC<SideProps> = ({ tab, onTab, counts }) => (
   <aside className="hidden md:flex fixed inset-y-0 start-0 w-64 flex-col bg-white border-e border-slate-200 p-4 gap-5 z-30 print:hidden">
     <div className="flex items-center gap-2.5 px-1 pt-1">
-      <img src="/icon.svg" alt="" width={36} height={36} className="w-9 h-9 rounded-xl" />
+      <img src="/icon.svg?v=13" alt="" width={36} height={36} className="w-9 h-9 rounded-xl" />
       <div className="leading-tight">
         <div className="font-extrabold text-slate-900">{getLang() === "ar" ? "مُصمّم المخططات" : "CAD Studio"}</div>
         <div className="text-[11px] text-slate-500 font-semibold">{tr("عارض المخططات الهندسية")}</div>

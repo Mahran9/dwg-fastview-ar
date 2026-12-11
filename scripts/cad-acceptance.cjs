@@ -169,6 +169,8 @@ async function run() {
   }
   assert.equal(await evaluate("document.documentElement.lang"), "en");
   assert.equal(await evaluate("document.documentElement.dir"), "ltr");
+  assert.equal(await evaluate("document.title"),"CAD Studio");
+  assert(await evaluate("document.querySelector('link[rel=icon]').href.includes('/icon.svg?v=13')"));
   if(process.argv.includes("--layout-proof") || process.argv.includes("--dwg-proof")){
     const ready=async expr=>until(()=>evaluate("Boolean("+expr+")"),expr,120);
     const set=async (css,v)=>evaluate(`(()=>{const el=document.querySelector('${css}');
@@ -482,6 +484,7 @@ async function run() {
   await size(390, 844);
   await cdp("Emulation.setEmulatedMedia", {features:[{name:"prefers-reduced-motion",value:"reduce"}]});
   assert.equal(await evaluate("document.documentElement.lang"), "ar");
+  assert.equal(await evaluate("document.title"),"CAD Studio — مُصمّم المخططات");
   const narrow = await evaluate("(()=>{const home=document.querySelector('.studio-home');const tools=document.querySelector('.studio-tools');return {noOverflow:home.scrollWidth<=home.clientWidth+1,columns:getComputedStyle(tools).gridTemplateColumns.split(' ').length,animation:getComputedStyle(document.querySelector('.studio-hero')).animationName}})()");
   assert.deepEqual(narrow, {noOverflow:true,columns:1,animation:"none"});
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.sidebar-panels')).visibility"), "hidden");

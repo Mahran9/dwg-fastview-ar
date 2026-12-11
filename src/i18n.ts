@@ -61,7 +61,7 @@ export function applyLang() {
   if (typeof document === "undefined") return;
   document.documentElement.setAttribute("lang", lang);
   document.documentElement.setAttribute("dir", dir());
-  document.title = lang === "en" ? "CAD Studio" : "مُصمّم المخططات";
+  document.title = lang === "en" ? "CAD Studio" : "CAD Studio — مُصمّم المخططات";
   document.querySelector<HTMLMetaElement>('meta[name="description"]')?.setAttribute(
     "content",
     lang === "en"

@@ -364,7 +364,7 @@ export default function App() {
 
   useEffect(() => {
     const updateTitle = () => {
-      document.title = getLang() === "ar" ? "مُصمّم المخططات" : "CAD Studio";
+      document.title = getLang() === "ar" ? "CAD Studio — مُصمّم المخططات" : "CAD Studio";
     };
     updateTitle();
     window.addEventListener(LANGUAGE_CHANGE_EVENT, updateTitle);
@@ -1025,10 +1025,10 @@ export default function App() {
             <div className="flex items-center justify-between w-full min-w-0 gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="brand-icon">
-                  <LayoutDashboard className="w-5 h-5" />
+                  <img src="/icon.svg?v=13" width="36" height="36" alt="" />
                 </div>
                 <div className="brand-text min-w-0">
-                  <h1 className="brand-title truncate">{getLang() === "ar" ? "مُصمّم المخططات" : "CAD Studio"}</h1>
+                  <h1 className="brand-title truncate"><span dir="ltr">CAD <span className="brand-studio">Studio</span></span></h1>
                   <p className="brand-subtitle text-xs">{tr("عارض المخططات الهندسية")}</p>
                 </div>
               </div>

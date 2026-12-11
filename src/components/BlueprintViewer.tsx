@@ -3024,7 +3024,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (el.type === "arc") {
       const [center, start, end] = el.points.map(({ x, y }) => ({ x: x * draftWidth, y: y * draftHeight }));
       const arc = draftArc(center, start, end, engineeringUnit ? 1 : draftWidth / draftHeight);
-      return <path key={i} d={`M ${arc.start.x} ${arc.start.y} A ${arc.radius} ${arc.radius} 0 ${arc.sweep > Math.PI ? 1 : 0} 0 ${arc.end.x} ${arc.end.y}`} stroke={color} fill="none" strokeWidth={sw} />;
+      return <path key={i} data-plot-arc={[center.x,center.y,arc.radius,arc.angle,arc.sweep].join(" ")} d={`M ${arc.start.x} ${arc.start.y} A ${arc.radius} ${arc.radius} 0 ${arc.sweep > Math.PI ? 1 : 0} 0 ${arc.end.x} ${arc.end.y}`} stroke={color} fill="none" strokeWidth={sw} />;
     }
     if (el.type === "ellipse") {
       if (el.oriented) {

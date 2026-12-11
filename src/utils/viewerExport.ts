@@ -235,6 +235,7 @@ export function preparePlot(f:HTMLIFrameElement,job:PlotJob) {
   if (drawingOverlay) {
     const drawing = d.importNode(drawingOverlay, true);
     drawing.removeAttribute("style");
+    if(job.native) drawing.setAttribute("data-native-plot","");
     drawing.setAttribute("class", ink ? "expanded-drawing" : "drawing-plane");
     sheet.append(drawing);
   }

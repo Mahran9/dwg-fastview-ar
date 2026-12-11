@@ -11,7 +11,20 @@ for(const name of ["weight-6b","edited-page-6b"]){
     const ops=await page.getOperatorList();
     const [sx,,,sy]=ops.argsArray[ops.fnArray.indexOf(OPS.transform)];
     const id=ops.argsArray[ops.fnArray.indexOf(OPS.paintImageXObject)][0];
-    const {data,width,height}=await new Promise(resolve=>page.objs.get(id,resolve));
+    const image=await new Promise(resolve=>page.objs.get(id,resolve));
+    const {width,height}=image;
+    let data=image.data;
+    if(name.startsWith("weight")){
+      assert(ops.fnArray.includes(OPS.constructPath) && ops.fnArray.includes(OPS.clip));
+      assert(data.every(v=>v===255),"native lines must not be duplicated as pixels");
+      const [,, , ,tx,ty]=ops.argsArray[ops.fnArray.indexOf(OPS.transform)];
+      const viewport=page.getViewport({scale:width/sx});
+      const canvas=doc.canvasFactory.create(width,height);
+      await page.render({canvasContext:canvas.context,viewport,transform:[1,0,0,1,-tx*width/sx,(ty+sy-page.view[3])*width/sx]}).promise;
+      const pixels=canvas.context.getImageData(0,0,width,height).data;
+      data=new Uint8Array(width*height*3);
+      for(let i=0,j=0;i<pixels.length;i+=4){data[j++]=pixels[i];data[j++]=pixels[i+1];data[j++]=pixels[i+2]}
+    }
     assert.equal(data.length,width*height*3);
     const px=sx*25.4/72/width,py=sy*25.4/72/height;
     let color=0,dark=0;

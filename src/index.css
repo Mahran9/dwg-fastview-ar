@@ -490,10 +490,12 @@ canvas, svg {
   width: 36px;
   height: 36px;
   border-radius: var(--radius-lg);
-  background: var(--accent-gradient);
-  box-shadow: 0 2px 8px var(--accent-glow);
+  background: #101a29;
+  overflow: hidden;
   flex-shrink: 0;
 }
+.brand-studio {color:#087e77}
+.dark .brand-studio,[data-theme="dark"] .brand-studio {color:#50dfd2}
 .brand-icon svg {
   width: 20px;
   height: 20px;

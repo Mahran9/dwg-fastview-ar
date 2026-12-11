@@ -3,6 +3,7 @@ import { drawingTransformMatrix, type DrawingTransform } from "./drawingTransfor
 import { validOrientedEllipse } from "./ellipseGeometry.ts";
 import { editLineAtBoundary, offsetGeometry, type ConnectionEdit, type PrecisionEdit } from "./precisionEdit.ts";
 import { breakLine, connectCorner, joinPaths } from "./lineConnections.ts";
+import { moveGrip } from "./gripEditing.ts";
 
 export type DrawingPoint = Readonly<{ x: number; y: number }>;
 
@@ -169,7 +170,9 @@ export function applyPrecisionEdit(document: DrawingDocument, revision: number, 
   const target = document.entities[index];
   const world = (points: readonly DrawingPoint[]) => points.map((point) => stageToEngineering(reflectY(point), unit));
   let result: DrawingPoint[] | null;
-  if (command.type === "offset") {
+  if (command.type === "grip") {
+    result = moveGrip(target.type, world(target.points), command.index, stageToEngineering(command.pick, unit));
+  } else if (command.type === "offset") {
     if (target.type !== "line" && target.type !== "circle" && target.type !== "arc") return document;
     result = offsetGeometry(target.type, world(target.points), command.distance);
   } else {
@@ -179,6 +182,8 @@ export function applyPrecisionEdit(document: DrawingDocument, revision: number, 
   }
   if (!result?.every((point) => isDrawingCoordinate(point, unit))) return document;
   const points = result.map((point) => reflectY(engineeringToStage(point, unit)));
+  if (command.type === "grip" && (points.every(({ x, y }, i) => x === target.points[i]?.x && y === target.points[i]?.y) ||
+    points.slice(1).some((point, i) => point.x === points[i].x && point.y === points[i].y))) return document;
   if (points[0].x === points[1].x && points[0].y === points[1].y) return document;
   if (command.type === "offset") {
     if (points.every(({ x, y }, i) => x === target.points[i]?.x && y === target.points[i]?.y)) return document;

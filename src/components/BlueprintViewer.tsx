@@ -85,6 +85,7 @@ import { cadTextDirection } from "../utils/cad/cadTextDirection";
 import type { CanvasTextRun } from "../utils/cad/canvasText";
 import { orthogonalPoint, parseDrawingNumber, parseEngineeringLine, stageToEngineering, type DrawingUnit, type EngineeringUnit } from "../cad/engineeringCoordinates";
 import type { BoundaryOperation, ConnectionOperation, PrecisionEdit } from "../cad/precisionEdit";
+import { polarPoint as trackPolar } from "../cad/gripEditing";
 import type { DrawingTransform, DrawingTransformMode } from "../cad/drawingTransform";
 import { DrawingTransformDialog } from "./DrawingTransformDialog";
 import { NumericShapeForm } from "./NumericShapeForm";
@@ -396,11 +397,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const linePreview = engineeringUnit ? parseEngineeringLine(lineStartInput, lineEndInput, engineeringUnit) : null;
   const unitLabel = (unit: EngineeringUnit) => td(({ mm: "مم", cm: "سم", m: "م" })[unit]);
   const [selectedDrawnIndex, setSelectedDrawnIndex] = useState<number | null>(null);
+  const [activeGrip, setActiveGrip] = useState<{ id: string; index: number }>();
   const [windowIds, setWindowIds] = useState<ReadonlySet<string>>(new Set());
   const [transformMode, setTransformMode] = useState<Exclude<DrawingTransformMode, "erase"> | null>(null);
   const [layerName, setLayerName] = useState("");
   const [layerNameError, setLayerNameError] = useState(false);
   const changeDraftLayer = (action: Parameters<typeof editDrawingLayers>[1]) => {
+    setActiveGrip(undefined);
     setSelectedDrawnIndex(null);
     setWindowIds(new Set());
     setHover(null);
@@ -505,14 +508,23 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
 
   const [rot, setRot] = useState(0);
-  const [snapModes, setSnapModes] = useState<{ end: boolean; mid: boolean; center: boolean; intersection: boolean }>(() => {
+  const [snapModes, setSnapModes] = useState(() => {
+    const defaults = { end: true, mid: true, center: false, intersection: false, quadrant: false };
     try {
       const saved = localStorage.getItem("qto-snap-modes");
-      return saved ? JSON.parse(saved) : { end: true, mid: true, center: false, intersection: false };
-    } catch { return { end: true, mid: true, center: false, intersection: false }; }
+      return saved ? { ...defaults, ...JSON.parse(saved) } as typeof defaults : defaults;
+    } catch { return defaults; }
   });
-  const snapOn = snapModes.end || snapModes.mid || snapModes.center || snapModes.intersection;
+  const snapOn = snapModes.end || snapModes.mid || snapModes.center || snapModes.intersection || Boolean(drawingLayers && snapModes.quadrant);
+  const toggleSnap = () => {
+    const next = !snapOn;
+    setSnapModes({ end: next, mid: next, center: next, intersection: next, quadrant: Boolean(drawingLayers && next) });
+  };
   const [orthoOn, setOrthoOn] = useState(false);
+  const [polarOn, setPolarOn] = useState(false);
+  const [polarIncrement, setPolarIncrement] = useState(45);
+  const togglePolar = () => { if (!polarOn) setOrthoOn(false); setPolarOn(!polarOn); };
+  const toggleOrtho = () => { if (!orthoOn) setPolarOn(false); setOrthoOn(!orthoOn); };
   const [showGrid, setShowGrid] = useState(false);
   useEffect(() => { try { localStorage.setItem("qto-snap-modes", JSON.stringify(snapModes)); } catch { /* private mode */ } }, [snapModes]);
   /** Where the next point would land (stage px), shown as a snap marker and a rubber band. */
@@ -630,6 +642,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setSmartMsg("");
     setPicked(null);
     setSelectedDrawnIndex(null);
+    setActiveGrip(undefined);
     setWindowIds(new Set());
     setShowLayersDropdown(false);
     setLayerName("");
@@ -937,16 +950,21 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (matrix) return new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
     return engineeringUnit ? stagePxAt(clientX, clientY) : localPoint(clientX, clientY);
   };
-  const draftSnap = drawingLayers && !isDragging && placesPoint && (loupe ?? hover);
+  const draftSnap = drawingLayers && !isDragging && (placesPoint || activeGrip) && (loupe ?? hover);
   const draftScreenPoint = (p: DrawingPoint) => {
     const matrix = draftSvgRef.current?.getScreenCTM();
     if (!matrix) return screenOf(p);
     const screen = new DOMPoint(p.x / STAGE_W * draftWidth, p.y / STAGE_H * draftHeight).matrixTransform(matrix);
     return localPoint(screen.x, screen.y);
   };
-  const snapMarker = draftSnap && draftSnap.kind && ["end", "mid", "center", "intersection", "ortho"].includes(draftSnap.kind)
+  const snapMarker = draftSnap && draftSnap.kind && ["end", "mid", "center", "intersection", "quadrant", "ortho", "polar"].includes(draftSnap.kind)
     ? { kind: draftSnap.kind, at: draftScreenPoint(draftSnap.p) }
     : null;
+  const gripEntity = isTemporaryDrawing && toolMode === "select" && selectedDrawnIndex !== null ? drawnElements[selectedDrawnIndex] : undefined;
+  const gripPoints = gripEntity && !hiddenDraftLayers.has(gripEntity.layerId ?? "0") &&
+    ["line", "rect", "circle", "arc", "polyline"].includes(gripEntity.type) ? gripEntity.points : [];
+  const gripPosition = (point: DrawingPoint) => engineeringUnit ? screenOf({ x: point.x * STAGE_W, y: point.y * STAGE_H })
+    : { x: point.x * draftWidth, y: point.y * draftHeight };
   /** Centres a stage point on screen at zoom `nz`. */
   const centreOn = (sp: { x: number; y: number }, nz: number) => {
     const r = containerRef.current?.getBoundingClientRect();
@@ -1017,7 +1035,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse") {
       showCoords(e.clientX, e.clientY);
-      if (placesPoint && !draft && !pendingCalibPts && !isDragging) {
+      if ((placesPoint || activeGrip) && !draft && !pendingCalibPts && !isDragging) {
         const r = resolvePoint(stagePxAt(e.clientX, e.clientY), draftPointAt(e.clientX, e.clientY));
         setHover(r);
         // Live preview: show where the next point would land
@@ -1566,6 +1584,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     }
     const last = activePoints[activePoints.length - 1];
     if (drawingLayers && draftPoint && DRAFT_POINT_MODES.includes(toolMode)) {
+      const model = { x: draftPoint.x / draftWidth * STAGE_W, y: draftPoint.y / draftHeight * STAGE_H };
+      if (polarOn && last && (toolMode === "drawLine" || toolMode === "drawPolyline")) {
+        const point = trackPolar(model, { x: last.x * STAGE_W, y: last.y * STAGE_H }, polarIncrement);
+        if (point) return { p: point, kind: "polar" };
+      }
       const kind = orthoOn && last ? "ortho" : null;
       const at = orthoOn && last ? orthogonalPoint(draftPoint, { x: last.x * draftWidth, y: last.y * draftHeight }) : draftPoint;
       return { p: { x: at.x / draftWidth * STAGE_W, y: at.y / draftHeight * STAGE_H }, kind };
@@ -1590,6 +1613,17 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
     if (toolMode === "select") {
+      if (activeGrip) {
+        const point = draftPointAt(e.clientX, e.clientY);
+        const snapped = resolvePoint(sp, point);
+        const pick = snapped.kind ? { x: snapped.p.x / STAGE_W, y: snapped.p.y / STAGE_H }
+          : { x: point.x / draftWidth, y: point.y / draftHeight };
+        if (onPrecisionEdit({ type: "grip", targetId: activeGrip.id, index: activeGrip.index, pick })) {
+          setActiveGrip(undefined);
+          setHover(null);
+        } else onNote?.(tr("اختر موضعًا صالحًا للمقبض."));
+        return;
+      }
       setWindowIds(new Set());
       if (dxfTool) {
         pickAt({ x: sp.x / STAGE_W, y: sp.y / STAGE_H });
@@ -2120,6 +2154,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const undoDraw = () => {
     if (!canUndoDrawing) return;
     onUndoDrawing();
+    setActiveGrip(undefined);
     setSelectedDrawnIndex(null);
     setWindowIds(new Set());
     setBoundaryId(undefined);
@@ -2133,6 +2168,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const single = index === null ? undefined : drawnElements[index]?.id;
     if (single) ids.add(single);
     if (!onModifyDrawing(ids, command)) return false;
+    setActiveGrip(undefined);
+    setHover(null);
     if (command.type === "erase") {
       setSelectedDrawnIndex(null);
       setWindowIds(new Set());
@@ -2321,6 +2358,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const redoDraw = () => {
     if (!canRedoDrawing) return;
     onRedoDrawing();
+    setActiveGrip(undefined);
     setSelectedDrawnIndex(null);
     setWindowIds(new Set());
     setBoundaryId(undefined);
@@ -2336,6 +2374,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     }
     if (mode === "dimsettings") { setShowDimensionSettings(true); return; }
     windowStart.current = null;
+    setActiveGrip(undefined);
     setConnectionPick(undefined);
     setConnectionError("");
     if (isConnectionTool(mode)) setSelectedDrawnIndex(null);
@@ -2374,8 +2413,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     else if (lower === "zoomwindow" || lower === "zw") { pickTool("zoomWindow"); addOut(tr("أمر ZOOMWINDOW: اسحب مستطيلاً للتكبير")); }
     else if (lower === "zoomextents" || lower === "ze" || lower === "fit") { fitView(); addOut(tr("أمر ZOOMEXTENTS: عرض الكل")); }
     else if (lower === "regen" || lower === "redraw") { regenView(); addOut(tr("إعادة توليد العرض: تم تحديث احتواء المخطط.")); }
-    else if (lower === "snap") { const next = !snapOn; setSnapModes({ end: next, mid: next, center: next, intersection: next }); addOut(tr("التقاط: {0}", [next ? tr("تشغيل") : tr("إيقاف")])); }
-    else if (lower === "ortho") { setOrthoOn(!orthoOn); addOut(tr("متعامد: {0}", [orthoOn ? tr("إيقاف") : tr("تشغيل")])); }
+    else if (lower === "snap") { toggleSnap(); addOut(tr("التقاط: {0}", [snapOn ? tr("إيقاف") : tr("تشغيل")])); }
+    else if (lower === "ortho") { toggleOrtho(); addOut(tr("متعامد: {0}", [orthoOn ? tr("إيقاف") : tr("تشغيل")])); }
+    else if (lower === "polar" && isTemporaryDrawing) togglePolar();
     else if (lower === "grid") { addOut(tr("أمر GRID: غير مدعوم في هذا الإصدار")); }
     else if (lower === "layer" || lower === "la") { setRibbon("view"); setShowLayersDropdown(true); addOut(tr("أمر LAYER: فتح لوحة الطبقات")); }
     else if (lower === "measure" || lower === "dist" || lower === "di") { setRibbon("measure"); pickTool("length"); addOut(tr("أمر DIST: قياس مسافة")); }
@@ -2411,6 +2451,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   // point, Ctrl+F finds text, F1 help, Ctrl+1 properties, Ctrl+2 measurements, Ctrl+~ command line. Listened in the capture phase so the app's own Ctrl+Z (project undo) waits its turn.
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keyRef.current = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && activeGrip) { setActiveGrip(undefined); setHover(null); return; }
     if (e.key === "Escape" && isConnectionTool(toolMode)) { setSelectedDrawnIndex(null); pickTool("select"); return; }
     if (e.key === "Escape" && showOffsetDialog) { setShowOffsetDialog(false); return; }
     if (e.key === "Escape" && (toolMode === "trim" || toolMode === "extend")) { setSelectedDrawnIndex(null); pickTool("select"); return; }
@@ -2421,8 +2462,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
     if ((e.ctrlKey || e.metaKey) && k === "s" && onSaveNativeFile) { stop(); onSaveNativeFile(); }
     else if (e.key === "F1") { stop(); setCommandOutput((prev) => [...prev, tr("اختصارات: F1=مساعدة F3=التقاط F8=متعامد F11=شاشة كاملة Ctrl+1=خصائص Ctrl+2=قياسات Ctrl+`=أوامر Esc=إلغاء")]); }
-    else if (e.key === "F3") { stop(); const next = !snapOn; setSnapModes({ end: next, mid: next, center: next, intersection: next }); }
-    else if (e.key === "F8") { stop(); setOrthoOn((v) => !v); }
+    else if (e.key === "F3") { stop(); toggleSnap(); }
+    else if (e.key === "F8") { stop(); toggleOrtho(); }
+    else if (e.key === "F10" && isTemporaryDrawing) { stop(); togglePolar(); }
     else if (e.key === "F11") { stop(); toggleFull(); }
     else if ((e.ctrlKey || e.metaKey) && k === "1") { stop(); setShowProperties(!showProperties); }
     else if ((e.ctrlKey || e.metaKey) && k === "2") { stop(); setShowMeasurements(!showMeasurements); }
@@ -2972,8 +3014,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 <button onClick={() => setSnapModes((s) => ({ ...s, mid: !s.mid }))} className={rbBtn(snapModes.mid)} title={tr("التقاط المنتصف")} aria-label={tr("التقاط المنتصف")} aria-pressed={snapModes.mid}><Minus className="w-3 h-3" /></button>
                 <button onClick={() => setSnapModes((s) => ({ ...s, center: !s.center }))} className={rbBtn(snapModes.center)} title={tr("التقاط المركز")} aria-label={tr("التقاط المركز")} aria-pressed={snapModes.center}><Circle className="w-3 h-3" /></button>
                 <button onClick={() => setSnapModes((s) => ({ ...s, intersection: !s.intersection }))} className={rbBtn(snapModes.intersection)} aria-label={tr("التقاط التقاطع")} title={tr("التقاط التقاطع")} aria-pressed={snapModes.intersection}><Crosshair className="w-3 h-3" /></button>
+                {isTemporaryDrawing && <button onClick={() => setSnapModes((s) => ({ ...s, quadrant: !s.quadrant }))} className={rbBtn(snapModes.quadrant)}
+                  aria-label={tr("التقاط ربع المنحنى")} title={tr("التقاط ربع المنحنى")} aria-pressed={snapModes.quadrant}>◇</button>}
               </div>
-              <button onClick={() => setOrthoOn((v) => !v)} className={rbBtn(orthoOn)} title="F8" aria-pressed={orthoOn}><CornerDownLeft className="w-4 h-4" />{tr("متعامد")}</button>
+              <button onClick={toggleOrtho} className={rbBtn(orthoOn)} title="F8" aria-pressed={orthoOn}><CornerDownLeft className="w-4 h-4" />{tr("متعامد")}</button>
             </>, "display"),
           ]}
           {ribbon === "measure" && [
@@ -3013,7 +3057,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 <button onClick={() => setSnapModes((s) => ({ ...s, center: !s.center }))} aria-pressed={snapModes.center}><Circle className="w-3 h-3" /></button>
                 <button onClick={() => setSnapModes((s) => ({ ...s, intersection: !s.intersection }))} aria-pressed={snapModes.intersection}><Crosshair className="w-3 h-3" /></button>
               </div>
-              <button onClick={() => setOrthoOn((v) => !v)} className={rbBtn(orthoOn)} title="F8" aria-pressed={orthoOn}><CornerDownLeft className="w-4 h-4" />{tr("متعامد")}</button>
+              <button onClick={toggleOrtho} className={rbBtn(orthoOn)} title="F8" aria-pressed={orthoOn}><CornerDownLeft className="w-4 h-4" />{tr("متعامد")}</button>
             </>, "dimensions"),
           ]}
           {ribbon === "markup" && [
@@ -3232,7 +3276,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             {snapMarker.kind === "mid" && <path d="M10 3 17 16H3Z" />}
             {snapMarker.kind === "center" && <circle cx={10} cy={10} r={6} />}
             {snapMarker.kind === "intersection" && <path d="M4 4L16 16M4 16L16 4" />}
+            {snapMarker.kind === "quadrant" && <path d="M10 2L18 10L10 18L2 10Z" />}
             {snapMarker.kind === "ortho" && <path d="M4 4V16H16" stroke="#d97706" />}
+            {snapMarker.kind === "polar" && <path d="M3 17L17 3M3 17H11" stroke="#0ea5e9" />}
           </g>
         </svg>}
         {drawnElements.length > 0 && (
@@ -3240,6 +3286,29 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             {draftGeometry}
           </svg>
         )}
+        {gripEntity?.id && gripPoints.map((point, index) => {
+          if (index > 2 && index === gripPoints.length - 1 && point.x === gripPoints[0].x && point.y === gripPoints[0].y) return null;
+          let position = point;
+          if (gripEntity.type === "arc" && index === 2) {
+            const [center, start, end] = gripPoints.map(({ x, y }) => ({ x: x * draftWidth, y: y * draftHeight }));
+            const arc = draftArc(center, start, end, engineeringUnit ? 1 : draftWidth / draftHeight);
+            position = { x: arc.end.x / draftWidth, y: arc.end.y / draftHeight };
+          }
+          const { x, y } = gripPosition(position);
+          if (x < 0 || y < 0 || x > size.w || y > size.h) return null;
+          const active = activeGrip?.id === gripEntity.id && activeGrip?.index === index;
+          return <button key={index} type="button" data-grip={index} aria-pressed={active}
+            aria-label={tr("مقبض تحرير {0}", [index + 1])}
+            className={`absolute z-30 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-sm border border-white shadow ${active ? "bg-orange-500" : "bg-blue-600"}`}
+            style={{ left: x, top: y }} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => {
+              event.stopPropagation();
+              setActiveGrip(active ? undefined : { id: gripEntity.id!, index });
+              setHover(null);
+            }} />;
+        })}
+        {activeGrip && <output role="status" className="pointer-events-none absolute start-3 top-3 z-20 rounded border border-border-subtle bg-surface-panel px-2 py-1 text-xs">
+          {tr("انقر لاختيار موضع المقبض الجديد.")}
+        </output>}
         <div
           className={`absolute inset-0 ${dxfView ? "" : "transition-transform"} origin-top-left flex items-center justify-center pointer-events-auto`}
           style={{
@@ -4239,8 +4308,15 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       <div className="qto-toolbar-bottom h-8 shrink-0 flex items-center gap-2 border-t border-border-subtle px-2 text-[11px] text-text-muted overflow-x-auto" dir="ltr">
         <span className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 font-sans font-bold text-text bg-surface-elevated">{tr("النموذج")}</span>
         <span ref={coordRef} className="min-w-[150px] shrink-0 font-mono text-text">{`X —  Y —`}</span>
-        <button onClick={() => { const next = !snapOn; setSnapModes({ end: next, mid: next, center: next, intersection: next }); }} aria-pressed={snapOn} title="F3" className={`shrink-0 rounded-md px-2 py-0.5 font-sans font-bold ${snapOn ? "bg-teal-500 text-white" : "qto-btn-surface"}`}>{tr("التقاط")}</button>
-        <button onClick={() => setOrthoOn((v) => !v)} aria-pressed={orthoOn} title="F8" className={`shrink-0 rounded-md px-2 py-0.5 font-sans font-bold ${orthoOn ? "bg-teal-500 text-white" : "qto-btn-surface"}`}>{tr("متعامد")}</button>
+        <button onClick={toggleSnap} aria-pressed={snapOn} title="F3" className={`shrink-0 rounded-md px-2 py-0.5 font-sans font-bold ${snapOn ? "bg-teal-500 text-white" : "qto-btn-surface"}`}>{tr("التقاط")}</button>
+        <button onClick={toggleOrtho} aria-pressed={orthoOn} title="F8" className={`shrink-0 rounded-md px-2 py-0.5 font-sans font-bold ${orthoOn ? "bg-teal-500 text-white" : "qto-btn-surface"}`}>{tr("متعامد")}</button>
+        {isTemporaryDrawing && <>
+          <button onClick={togglePolar} aria-pressed={polarOn} title="F10" className={`shrink-0 rounded-md px-2 py-0.5 font-sans font-bold ${polarOn ? "bg-teal-500 text-white" : "qto-btn-surface"}`}>{tr("تتبع قطبي")}</button>
+          {polarOn && <select aria-label={tr("تدرج زاوية التتبع القطبي")} value={polarIncrement} onChange={(e) => setPolarIncrement(Number(e.target.value))}
+            className="shrink-0 rounded border border-border-subtle bg-surface-panel text-text">
+            {[15, 30, 45, 90].map((degrees) => <option key={degrees} value={degrees}>{degrees}°</option>)}
+          </select>}
+        </>}
         {seg && <span className="shrink-0 font-mono text-text">{`L ${seg.len.toFixed(2)} m  ∠ ${seg.ang.toFixed(1)}°  ΔX ${seg.dx.toFixed(2)}  ΔY ${seg.dy.toFixed(2)}`}</span>}
         {(hover || loupe)?.kind && <span className="shrink-0 font-sans font-bold text-green-600">{SNAP_NAME[(hover || loupe)!.kind!]}</span>}
         {showCommandLine && <span className="shrink-0 font-sans font-bold text-amber-600">{tr("أمر:")} <kbd className="text-[10px] px-1 py-0.5 rounded bg-amber-100">:</kbd></span>}

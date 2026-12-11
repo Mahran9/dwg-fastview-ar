@@ -10,6 +10,7 @@ export type ConnectionEdit =
 export type PrecisionEdit =
   | { type: BoundaryOperation; boundaryId: string; targetId: string; pick: DrawingPoint }
   | { type: "offset"; targetId: string; distance: number }
+  | { type: "grip"; targetId: string; index: number; pick: DrawingPoint }
   | ConnectionEdit;
 
 const cross = (a: DrawingPoint, b: DrawingPoint) => a.x * b.y - a.y * b.x;

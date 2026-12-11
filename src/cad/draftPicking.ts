@@ -1,7 +1,7 @@
 import type { DrawingPoint, DrawnElement } from "./drawingDocument";
 import { ellipseAxes, ellipsePrincipalAxes } from "./ellipseGeometry.ts";
 
-type SnapKind = "end" | "mid" | "center" | "intersection";
+type SnapKind = "end" | "mid" | "center" | "intersection" | "quadrant";
 type Snap = { p: DrawingPoint; kind: SnapKind };
 type Shape = {
   index: number;
@@ -14,6 +14,7 @@ type Shape = {
 };
 
 const TURN = 2 * Math.PI;
+const QUADRANTS = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
 const angleDelta = (from: number, to: number) => (from - to + TURN) % TURN;
 const polarPoint = (center: DrawingPoint, radius: number, angle: number) => ({
   x: center.x + radius * Math.cos(angle), y: center.y + radius * Math.sin(angle),
@@ -47,18 +48,29 @@ export function buildDraftPicking(elements: readonly DrawnElement[], hidden: Rea
       const radius = Math.hypot(b.x - a.x, (b.y - a.y) * (physical ? 1 : width / height));
       circle = { center: a, radius };
       snaps.push({ p: a, kind: "center" });
+      if (radius) for (const angle of QUADRANTS) snaps.push({ p: polarPoint(a, radius, angle), kind: "quadrant" });
     } else if (element.type === "arc" && b && c) {
       arc = draftArc(a, b, c, physical ? 1 : width / height);
       const { angle, sweep, radius, start, end, mid } = arc;
       vertices.splice(0, vertices.length, start, end);
-      for (const quadrant of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
-        if (angleDelta(angle, quadrant) <= sweep) vertices.push(polarPoint(a, radius, quadrant));
+      for (const quadrant of QUADRANTS) {
+        if (angleDelta(angle, quadrant) <= sweep + 1e-12) {
+          const p = polarPoint(a, radius, quadrant);
+          vertices.push(p);
+          if (radius) snaps.push({ p, kind: "quadrant" });
+        }
       }
       snaps.push({ p: a, kind: "center" }, { p: start, kind: "end" }, { p: end, kind: "end" }, { p: mid, kind: "mid" });
     } else if (element.type === "ellipse" && b && c) {
       const { u, v } = ellipseAxes(vertices, element.oriented);
       ellipse = { center: a, ...ellipsePrincipalAxes(u, v), extentX: Math.hypot(u.x, v.x), extentY: Math.hypot(u.y, v.y) };
       snaps.push({ p: a, kind: "center" });
+      if (ellipse.major && ellipse.minor) {
+        for (const sign of [-1, 1]) {
+          snaps.push({ p: polarPoint(a, sign * ellipse.major, ellipse.theta), kind: "quadrant" },
+            { p: polarPoint(a, sign * ellipse.minor, ellipse.theta + Math.PI / 2), kind: "quadrant" });
+        }
+      }
     } else {
       if (element.type === "rect" && b) vertices.splice(1, 1, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }, a);
       if (["line", "rect", "polyline", "leader"].includes(element.type)) {
@@ -100,6 +112,43 @@ function segmentIntersection([a, b]: Segment, [c, d]: Segment): DrawingPoint | n
   return t >= 0 && t <= 1 && s >= 0 && s <= 1 ? { x: a.x + t * ux, y: a.y + t * uy } : null;
 }
 
+type RoundCurve = NonNullable<Shape["circle"] | Shape["arc"]>;
+
+function onSweep(curve: RoundCurve, p: DrawingPoint): boolean {
+  if (!("sweep" in curve)) return true;
+  const delta = angleDelta(curve.angle, Math.atan2(p.y - curve.center.y, p.x - curve.center.x));
+  return delta <= curve.sweep + 1e-10 || TURN - delta < 1e-10;
+}
+
+function segmentCurveIntersections([a, b]: Segment, curve: RoundCurve): DrawingPoint[] {
+  const dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy);
+  if (!length) return [];
+  const ux = dx / length, uy = dy / length;
+  const x = curve.center.x - a.x, y = curve.center.y - a.y;
+  const along = x * ux + y * uy, across = Math.abs(x * uy - y * ux);
+  const gap = curve.radius - across;
+  if (gap < -curve.radius * 1e-12) return [];
+  const half = Math.sqrt(Math.max(0, gap * (curve.radius + across)));
+  return (half ? [along - half, along + half] : [along])
+    .filter((t) => t >= 0 && t <= length)
+    .map((t) => ({ x: a.x + ux * t, y: a.y + uy * t }))
+    .filter((p) => onSweep(curve, p));
+}
+
+function curveIntersections(a: RoundCurve, b: RoundCurve): DrawingPoint[] {
+  const dx = b.center.x - a.center.x, dy = b.center.y - a.center.y;
+  const distance = Math.hypot(dx, dy);
+  if (!distance) return [];
+  const eps = Math.max(a.radius, b.radius) * 1e-12;
+  if (distance > a.radius + b.radius + eps || distance < Math.abs(a.radius - b.radius) - eps) return [];
+  const ux = dx / distance, uy = dy / distance;
+  const along = (distance ** 2 + (a.radius - b.radius) * (a.radius + b.radius)) / (2 * distance);
+  const height = Math.sqrt(Math.max(0, (a.radius - along) * (a.radius + along)));
+  return (height ? [-height, height] : [0])
+    .map((h) => ({ x: a.center.x + ux * along - uy * h, y: a.center.y + uy * along + ux * h }))
+    .filter((p) => onSweep(a, p) && onSweep(b, p));
+}
+
 export function snapDraft({ snaps, shapes }: ReturnType<typeof buildDraftPicking>, at: DrawingPoint, tolerance: number, modes: Partial<Record<SnapKind, boolean>>) {
   let best: Snap | null = null, distance = tolerance ** 2;
   for (const hit of snaps) {
@@ -109,18 +158,29 @@ export function snapDraft({ snaps, shapes }: ReturnType<typeof buildDraftPicking
   }
   if (modes.intersection && distance > 0) {
     const segments: Segment[] = [];
-    for (const { segments: edges, bounds } of shapes) {
+    const curves: RoundCurve[] = [];
+    for (const { segments: edges, bounds, circle, arc } of shapes) {
       if (at.x < bounds.minX - tolerance || at.x > bounds.maxX + tolerance || at.y < bounds.minY - tolerance || at.y > bounds.maxY + tolerance) continue;
       for (const edge of edges) if (distanceSquared(edge, at) < distance) segments.push(edge);
+      const curve = circle ?? arc;
+      if (curve?.radius && Math.abs(Math.hypot(at.x - curve.center.x, at.y - curve.center.y) - curve.radius) < tolerance) curves.push(curve);
     }
+    const consider = (p: DrawingPoint) => {
+      const d = (at.x - p.x) ** 2 + (at.y - p.y) ** 2;
+      if (d < distance) { best = { p, kind: "intersection" }; distance = d; }
+    };
     for (let i = 0; i < segments.length; i++) {
       for (let j = i + 1; j < segments.length; j++) {
         const p = segmentIntersection(segments[i], segments[j]);
         if (!p) continue;
-        const d = (at.x - p.x) ** 2 + (at.y - p.y) ** 2;
-        if (d < distance) { best = { p, kind: "intersection" }; distance = d; }
+        consider(p);
         if (distance === 0) return best;
       }
+    }
+    for (let i = 0; i < curves.length; i++) {
+      for (const segment of segments) for (const p of segmentCurveIntersections(segment, curves[i])) consider(p);
+      for (let j = i + 1; j < curves.length; j++) for (const p of curveIntersections(curves[i], curves[j])) consider(p);
+      if (distance === 0) return best;
     }
   }
   return best;

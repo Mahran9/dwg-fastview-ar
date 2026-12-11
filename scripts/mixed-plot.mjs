@@ -9,6 +9,7 @@ const document=updateDrawingFromStage(defineBlock(doc,def),"sample",()=>[
   {type:"hatch",points:[p(100,100),p(900,100),p(900,600),p(100,600)],color:"#2563eb",hatch:{loops:[4],opacity:30}},
   line(p(0,350),p(1000,350),"#dc2626"),
   {type:"mtext",points:[p(280,275)],text:"مخطط",color:"#101a29",textStyle:{height:54,angle:0,align:"left"}},
+  {type:"mtext",points:[p(190,190)],text:"مَدْخَل CAD-42",color:"#101a29",textStyle:{height:36,angle:12,align:"left"}},
   line(p(200,400),p(860,400),"#9333ea"),
   blockInstance("frame",p(550,200),1,0),
   line(p(100,450),p(970,450),"#f97316")

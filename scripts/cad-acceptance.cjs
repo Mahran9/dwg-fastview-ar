@@ -265,12 +265,16 @@ async function run() {
     fs.writeFileSync(path.join(scratch,"mixed.cadstudio"),mixed);
     await upload("mixed.cadstudio",mixed,"application/json");
     await ready(query("[data-draft-geometry] [data-block]"));
-    await prepare();
-    await set("[data-plot-window]","window");
-    await set('[data-plot-field="window2"]',80);
-    await click(query("[data-plot-accept]"),"approve partial viewport");
-    await ready(query("[data-plot-submit]:enabled"));
-    await capturePdf("mixed-6d");
+    for(const name of ["fallback-6e","mixed-6d"]){
+      if(name==="fallback-6e")await evaluate("window.realFetch=window.fetch;window.fetch=(url,...args)=>String(url).includes('NotoSansArabic')?Promise.reject(Error('font offline')):window.realFetch(url,...args)");
+      await prepare();
+      await set("[data-plot-window]","window");
+      await set('[data-plot-field="window2"]',80);
+      await click(query("[data-plot-accept]"),"approve partial viewport");
+      await ready(query("[data-plot-submit]:enabled"));
+      await capturePdf(name);
+      await evaluate("window.fetch=window.realFetch");
+    }
     await back();
     await upload("page.pdf",samplePdf(true),"application/pdf");
     await ready(query("img[src^='data:image']"));await pause(450);

@@ -52,19 +52,44 @@ for(const name of ["weight-6b","edited-page-6b"]){
   }finally{await task.destroy()}
 }
 
+import {PDFiumLibrary} from "@hyzyla/pdfium";
 const mixed=fs.readFileSync(".wrangler/mixed-6d.pdf");
 assert(mixed.length<250000,"cropped layers must stay compact on the reference drawing");
+const reference=["مخطط","مَدْخَل CAD-42"];
+const fallback=fs.readFileSync(".wrangler/fallback-6e.pdf");
+assert(!fallback.includes("/NotoCAD") && mixed.includes("/NotoCAD"));
+const old=getDocument({data:new Uint8Array(fallback)});
+try{
+  const page=await (await old.promise).getPage(1);
+  const original=(await page.getTextContent()).items.map(t=>t.str).join("");
+  assert(reference.every(word=>original.includes(word)),original);
+  assert.equal((await page.getOperatorList()).fnArray.filter(op=>op===OPS.paintImageXObject).length,3);
+}finally{await old.destroy()}
+const lib=await PDFiumLibrary.init();
+try{
+  const doc=await lib.loadDocument(mixed);
+  try{assert.deepEqual(doc.getPage(0).getText().trim().split(/\r?\n/),reference)}
+  finally{doc.destroy()}
+}finally{lib.destroy()}
+console.log("PDFium Arabic and Latin copy, bytes fallback / vector",fallback.length,mixed.length);
 const task=getDocument({data:new Uint8Array(mixed)});
 try{
   const doc=await task.promise,page=await doc.getPage(1);
   const text=await page.getTextContent();
-  assert(text.items.some(item=>item.str==="مخطط"),"Arabic search");
+  const labels=text.items.filter(t=>t.str);
+  assert.deepEqual(labels.map(t=>t.str),reference);
+  assert(Math.abs(labels[0].height*25.4/72-54*194/700)<.01);
+  assert(Math.abs(Math.atan2(labels[1].transform[1],labels[1].transform[0])*180/Math.PI-12)<.01);
   const ops=await page.getOperatorList();
-  assert.equal(ops.fnArray.filter(op=>op===OPS.paintImageXObject).length,3);
+  assert.equal(ops.fnArray.filter(op=>op===OPS.paintImageXObject).length,2);
   assert(ops.fnArray.includes(OPS.clip));
   const viewport=page.getViewport({scale:4});
   const target=doc.canvasFactory.create(Math.ceil(viewport.width),Math.ceil(viewport.height));
   await page.render({canvasContext:target.context,viewport}).promise;
+  const pixels=target.context.getImageData(1300,800,540,190).data;
+  let dark=0;
+  for(let i=0;i<pixels.length;i+=4)if(pixels[i]<70)dark++;
+  assert(dark>10000 && dark<40000,"visible Arabic ink area at 400%: "+dark);
   // Fixed reference is A4 landscape with 8 mm margins and a 700 mm high model.
   const factor=4*72/25.4,scale=194/700,left=(297-1040*.8*scale)/2;
   const pixel=(x,y)=>Array.from(target.context.getImageData(Math.floor((left+(x+20)*scale)*factor),Math.floor((8+y*scale)*factor),1,1).data).slice(0,3);

@@ -6,7 +6,8 @@ export const deflate=(bytes:Uint8Array<ArrayBuffer>)=>
 
 // Retain the lower runs in the original bitmap once the overlay budget is used.
 // Always split at element boundaries so a pattern and its local defs stay together.
-export function splitInk(svg:SVGSVGElement,mono:boolean){
+export function splitInk(svg:SVGSVGElement,mono:boolean,text=new Map<Element,string>()){
+  const command=(node:Element)=>text.get(node)??stroke(node,mono);
   const runs:(string|SVGSVGElement)[]=[];
   if(!svg.hasAttribute("data-native-plot") || svg.querySelector(":scope > defs"))return runs;
   const nodes=Array.from(svg.children);
@@ -14,7 +15,7 @@ export function splitInk(svg:SVGSVGElement,mono:boolean){
   while(end){
     const paths:string[]=[];
     while(end){
-      const path=stroke(nodes[end-1],mono);
+      const path=command(nodes[end-1]);
       if(!path)break;
       paths.push(path);
       nodes[--end].remove();
@@ -22,7 +23,7 @@ export function splitInk(svg:SVGSVGElement,mono:boolean){
     if(paths.length)runs.unshift(paths.reverse().join("\n"));
     if(!end || overlays===3)break;
     let start=end;
-    while(start && !stroke(nodes[start-1],mono))start--;
+    while(start && !command(nodes[start-1]))start--;
     if(!start)break;
     const overlay=svg.cloneNode(false) as SVGSVGElement;
     for(let i=start;i<end;i++)overlay.append(nodes[i]);

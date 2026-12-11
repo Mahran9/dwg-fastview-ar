@@ -30,10 +30,11 @@ export function selectionRuns(text:string) {
   });
 }
 
+import type {VectorLabel} from "./arabicInk.ts";
 import {numbers} from "./vectorPlot.ts";
 import {deflate,splitInk,paintSvg,maskedInk,type InkLayer} from "./plotLayers.ts";
 
-export async function makePlotPdf(width:number,height:number,rgb:Uint8Array<ArrayBuffer>,labels:PdfLabel[],layout?:import("../../cad/plotLayout").PlotLayout,foreground="",layers:InkLayer[]=[]) {
+export async function makePlotPdf(width:number,height:number,rgb:Uint8Array<ArrayBuffer>,labels:PdfLabel[],layout?:import("../../cad/plotLayout").PlotLayout,foreground="",layers:InkLayer[]=[],vectors:VectorLabel[]=[]) {
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width<=0 || height<=0 || rgb.length!==width*height*3) throw Error("Invalid page");
   const compressed = await deflate(rgb);
   const objects:Blob[] = [];
@@ -54,6 +55,32 @@ export async function makePlotPdf(width:number,height:number,rgb:Uint8Array<Arra
     const image=stream(rgb,spec+" /ColorSpace /DeviceRGB /SMask "+mask+" 0 R");
     return "/Ink"+index+" "+image+" 0 R";
   });
+  const visibleFonts:string[]=[];
+  for(const [index,row] of vectors.entries()){
+    const token="@CAD"+index+"@";
+    if(!foreground.includes(token))continue;
+    const procs:string[]=[],widths:number[]=[],mappings:string[]=[];
+    for(const [i,part] of row.parts.entries()){
+      const body=new TextEncoder().encode(part.width+" 0 d0\n"+part.ink);
+      const ref=stream(await deflate(body)," /Filter /FlateDecode");
+      procs.push("/v"+i+" "+ref+" 0 R");
+      widths.push(part.width);
+      mappings.push("<"+hex(i+1)+"> <"+utf16(part.unicode)+">");
+    }
+    const map=stream(`/CIDInit /ProcSet findresource begin 12 dict begin begincmap
+/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+/CMapName /CADArabic def /CMapType 2 def
+1 begincodespacerange <01> <ff> endcodespacerange
+${mappings.length} beginbfchar
+${mappings.join("\n")}
+endbfchar endcmap CMapName currentdict /CMap defineresource pop end end`);
+    const ref=add(`<< /Type /Font /Subtype /Type3 /Name /NotoCAD${index} /FontBBox [-150000 -3000 150000 3000]
+/FontMatrix [.001 0 0 .001 0 0] /CharProcs << ${procs.join(" ")} >> /Resources << >>
+/Encoding << /Type /Encoding /Differences [1 ${widths.map((_,i)=>"/v"+i).join(" ")}] >>
+/FirstChar 1 /LastChar ${widths.length} /Widths [${widths.join(" ")}] /ToUnicode ${map} 0 R >>`);
+    visibleFonts.push("/NotoCAD"+index+" "+ref+" 0 R");
+    foreground=foreground.replace(token,`q ${row.transform} /Span << /ActualText <feff${utf16(row.text)}> >> BDC BT /NotoCAD${index} 1 Tf <${widths.map((_,i)=>hex(i+1)).join("")}> Tj ET EMC Q`);
+  }
   const glyphs = new Map<number,number>();
   const content = [`q ${width*scale} 0 0 ${imageHeight} ${left} ${top-imageHeight} cm /Plot Do Q`];
   if(foreground)content.push("q "+numbers(left,top-imageHeight,width*scale,imageHeight)+" re W n "+
@@ -106,7 +133,7 @@ endbfchar endcmap CMapName currentdict /CMap defineresource pop end end`);
   }
   flush();
   const contents=stream(content.join("\n"));
-  objects[2]=new Blob([`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /Font << ${fonts.join(" ")} >> /XObject << /Plot 4 0 R ${resources.join(" ")} >> >> /Contents ${contents} 0 R >>`]);
+  objects[2]=new Blob([`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /Font << ${fonts.join(" ")} ${visibleFonts.join(" ")} >> /XObject << /Plot 4 0 R ${resources.join(" ")} >> >> /Contents ${contents} 0 R >>`]);
   const output:BlobPart[]=["%PDF-1.7\n"];
   let offset=9;
   const offsets=["0000000000 65535 f "];
@@ -132,6 +159,8 @@ export async function renderSearchableSheet(sheet:HTMLElement,layout:import("../
   const layers:InkLayer[]=[];
   let foreground="";
   const labels:PdfLabel[]=[];
+  const vectors:VectorLabel[]=[];
+  const converted=new Set<PdfLabel>();
   for (const plane of sheet.querySelectorAll<HTMLImageElement|SVGSVGElement>(":scope > img,:scope > svg")) {
     const rect = plane.getBoundingClientRect();
     const x=(rect.left-frame.left)*ratio, y=(rect.top-frame.top)*ratio;
@@ -141,6 +170,7 @@ export async function renderSearchableSheet(sheet:HTMLElement,layout:import("../
       context.drawImage(plane as HTMLImageElement,x,y,w,h);
       continue;
     }
+    const candidates=new Map<SVGTextElement,PdfLabel>();
     for (const node of plane.querySelectorAll<SVGTextElement>("text")) {
       const matrix=node.getScreenCTM();
       if (!matrix || !node.textContent) continue;
@@ -166,6 +196,7 @@ export async function renderSearchableSheet(sheet:HTMLElement,layout:import("../
       labels.push({text:node.textContent,spans,x:(base.x-frame.left)*ratio,y:(base.y-frame.top)*ratio,
         width:box.width*Math.hypot(matrix.a,matrix.b)*ratio,height:box.height*Math.hypot(matrix.c,matrix.d)*ratio,
         angle:Math.atan2(matrix.b,matrix.a)});
+      if(node.hasAttribute("data-single-text") && /[ء-ي]/u.test(node.textContent))candidates.set(node,labels[labels.length-1]);
     }
     const svg=plane.cloneNode(true) as SVGSVGElement;
     // Rasterize only the visible viewport, even for large fixed-scale drawings.
@@ -177,7 +208,28 @@ export async function renderSearchableSheet(sheet:HTMLElement,layout:import("../
     svg.setAttribute("width",String(width));
     svg.setAttribute("height",String(height));
     if(plane===sheet.lastElementChild){
-      const runs=splitInk(svg,!!sheet.style.filter);
+      const commands=new Map<Element,string>();
+      const pairs=new Map<Element,PdfLabel>();
+      if(candidates.size && svg.hasAttribute("data-native-plot")){
+        try{
+          const {loadFace,shapeLabel}=await import("./arabicInk.ts");
+          const font=await loadFace();
+          const copies=svg.querySelectorAll(":scope > text");
+          let remaining=4096;
+          for(const [i,node] of plane.querySelectorAll<SVGTextElement>(":scope > text").entries()){
+            const label=candidates.get(node);
+            if(!label || label.text.length>remaining || vectors.length>=128)continue;
+            const row=shapeLabel(node,font,selectionRuns(label.text),!!sheet.style.filter);
+            if(!row)continue;
+            commands.set(copies[i],"@CAD"+vectors.length+"@");
+            pairs.set(copies[i],label);
+            vectors.push(row);
+            remaining-=label.text.length;
+          }
+        }catch{commands.clear();pairs.clear()} // Preserve SVG ink and Unicode on unavailable fonts.
+      }
+      const runs=splitInk(svg,!!sheet.style.filter,commands);
+      for(const [node,label] of pairs)if(!node.parentNode)converted.add(label);
       if(runs.length){
         const expanded=v.classList.contains("expanded-drawing");
         const sx=(expanded?layout.fullW:w*layout.width/(frame.width*ratio))/box.width;
@@ -216,5 +268,5 @@ export async function renderSearchableSheet(sheet:HTMLElement,layout:import("../
       rgb[j++]=data[i]; rgb[j++]=data[i+1]; rgb[j++]=data[i+2];
     }
   }
-  return makePlotPdf(width,height,rgb,labels,layout,foreground,layers);
+  return makePlotPdf(width,height,rgb,labels.filter(label=>!converted.has(label)),layout,foreground,layers,vectors);
 }

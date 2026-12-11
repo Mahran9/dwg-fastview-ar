@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {explodeBlocks,createDrawingDocument,defineBlock,projectDrawing,updateDrawingFromStage,setDrawingUnits,editDrawingLayers,modifyDrawing,undoDrawing,redoDrawing} from "../src/cad/drawingDocument.ts";
-import {makeBlock,blockInstance,expandBlock,validBlocks} from "../src/cad/blocks.ts";
+import {makeBlock,blockInstance,expandBlock,validBlocks,blockGeometry} from "../src/cad/blocks.ts";
 import {encodeDrawingSnapshot,decodeDrawingSnapshot} from "../src/cad/drawingSnapshot.ts";
 import {buildDraftPicking,pickDraft,windowDraft} from "../src/cad/draftPicking.ts";
 
@@ -21,7 +21,7 @@ test("definition preserves source, rejects duplicates and unsupported or recursi
   assert.deepEqual(projectDrawing(defined),projectDrawing(start));
   assert.equal(defineBlock(defined,{...def,name:"باب a"}),defined);
   assert.equal(makeBlock("mixed",[line,{...line,type:"mtext"}],p(0,0)),null);
-  assert.equal(makeBlock("nested",[instance],p(0,0)),null);
+  assert.equal(defineBlock(start,makeBlock("nested",[instance],p(0,0))),start);
   assert.equal(undoDrawing(defined).blocks.length,0);
   assert.deepEqual(redoDrawing(undoDrawing(defined)).blocks,[def]);
 });
@@ -73,6 +73,74 @@ test("round members survive reflected insertion with correct arc direction",()=>
 });
 
 const explode=(d,...ids)=>explodeBlocks(d,d.revision,new Set(ids),"split");
+const parent=makeBlock("إطار",[instance,line],p(500,400));
+const nested=add(defineBlock(layer,parent),blockInstance(parent.name,p(100,500),1.5,-90));
+const render=(d,ref)=>blockGeometry(new Map(d.blocks.map(b=>[b.name,b])),ref);
+test("nested v11 composes offset, rotation and scale and explodes exactly one level",()=>{
+  assert.equal(JSON.parse(save(doc)).version,10);
+  const encoded=save(nested);
+  assert.equal(JSON.parse(encoded).version,11);
+  const restored=decodeDrawingSnapshot(encoded).document;
+  const ref=projectDrawing(restored).at(-1);
+  const leaves=render(restored,ref);
+  assert.deepEqual(leaves.map(e=>e.type),["line","polyline","line"]);
+  assert.ok(Math.abs(leaves[0].points[1].x-.4)<1e-9);
+  assert.ok(Math.abs(leaves[0].points[1].y*700-500)<1e-8);
+  const first=explode(restored,ref.id);
+  assert.deepEqual(first.entities.slice(-2).map(e=>e.type),["insert","line"]);
+  assert.equal(first.entities.at(-2).block,def.name);
+  assert.equal(first.entities.at(-2).layerId,"doors");
+  assert.deepEqual(render(first,projectDrawing(first).at(-2)),leaves.slice(0,2));
+  const second=explodeBlocks(first,first.revision,new Set([first.entities.at(-2).id]),"next");
+  assert.deepEqual(second.entities.slice(-3).map(e=>e.type),["line","polyline","line"]);
+  assert.deepEqual(undoDrawing(undoDrawing(second)).entities,restored.entities);
+  assert.deepEqual(redoDrawing(undoDrawing(first)).entities,first.entities);
+});
+test("hidden nested instances are not picked or exploded, copies share definitions",()=>{
+  const ref=projectDrawing(nested).at(-1);
+  const copied=modifyDrawing(nested,nested.revision,new Set([ref.id]),{type:"copy",delta:{x:10,y:0}},"second");
+  assert.equal(copied.blocks,nested.blocks);
+  const copy=projectDrawing(copied).at(-1);
+  assert.equal(copy.block,parent.name);
+  assert.ok(Math.abs(render(copied,copy)[0].points[0].x-.2)<1e-8);
+  const hidden=editDrawingLayers(editDrawingLayers(copied,{type:"activate",id:"0"}),{type:"toggle",id:"doors"});
+  assert.equal(explode(hidden,copy.id,ref.id),hidden);
+  const pick=buildDraftPicking([ref],new Set(["doors"]),1000,700,true,new Map([[0,render(nested,ref)]]));
+  assert.equal(pickDraft(pick,{x:250,y:500},4),-1);
+});
+test("nested reflection reverses an arc only for odd parity",()=>{
+  const arc=makeBlock("arc",[{...line,type:"arc",points:[...line.points,p(200,100)]}],p(200,200));
+  const mirror=name=>({...blockInstance(name,p(0,0),1,0),points:[p(0,0),p(-1,0),p(0,1)]});
+  const outer=makeBlock("pair",[mirror("arc")],p(0,0));
+  const lib=new Map([[arc.name,arc],[outer.name,outer]]);
+  assert.deepEqual(blockGeometry(lib,mirror("pair")),expandBlock(arc,blockInstance("arc",p(0,0),1,0)));
+});
+test("reject cyclic, missing, distorted and downgraded references",()=>{
+  for(const mutate of [
+    (o,m)=>m.block="absent",
+    (o,m)=>m.block=parent.name,
+    (o,m)=>o.document.blocks[0].members=[{...m,block:parent.name}],
+    (o,m)=>m.points[1].x+=1,
+    o=>o.version=10]){
+    const o=JSON.parse(save(nested));
+    mutate(o,o.document.blocks[1].members[0]);
+    assert.throws(()=>decodeDrawingSnapshot(JSON.stringify(o)));
+  }
+});
+test("bound depth and repeated subtree cost before expansion, even without instances",()=>{
+  const defs=[def];
+  const wrap=(child,n)=>makeBlock("level"+n,[blockInstance(child.name,p(0,0),1,0)],p(0,0));
+  for(let i=2;i<=8;i++) defs.push(wrap(defs.at(-1),i));
+  assert(validBlocks(defs,[]));
+  assert(!validBlocks([...defs,wrap(defs.at(-1),9)],[]));
+  assert(!validBlocks([...defs,wrap(defs.at(-1),9)].reverse(),[]));
+  const repeated=wrap(def,2);
+  repeated.members=Array(200).fill(repeated.members[0]);
+  const heavy=wrap(repeated,3);
+  heavy.members=Array(200).fill(heavy.members[0]);
+  assert(!validBlocks([def,repeated,heavy],[]));
+  assert(!validBlocks([def,parent],[blockInstance(parent.name,p(0,0),600,0)]));
+});
 test("explode multiple references in order and preserve other entities, layer, colors and definition",()=>{
   const multi=updateDrawingFromStage(doc,"more",prev=>[...prev,line,
     blockInstance(def.name,p(200,300),1,0),blockInstance(def.name,p(300,500),1,45)]);

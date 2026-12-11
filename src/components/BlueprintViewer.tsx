@@ -84,7 +84,7 @@ import { renderSheetForExport, canvasToBlob, downloadBlob, printSheet, shareBlob
 import { cadTextDirection } from "../utils/cad/cadTextDirection";
 import { DrawingTextEditor } from "./SingleTextEditor";
 import { DrawingDimension } from "./DrawingDimension";
-import {blockInstance,expandBlock,makeBlock,validBlocks,type BlockDefinition} from "../cad/blocks";
+import {blockInstance,blockGeometry,makeBlock,validBlocks,type BlockDefinition} from "../cad/blocks";
 import {BlockGraphics} from "./BlockGraphics";
 import {placeAngular} from "../cad/angularDimension";
 import {placeRadial} from "../cad/radialDimension";
@@ -849,17 +849,18 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const angleReady=angleSources.length===2 || angleSources[0]?.type==="arc";
   const radialSource=useMemo(()=>radialTool && activePoints[0]?.curveId
     ? visibleDrawnElements.find(el=>el.id===activePoints[0].curveId) : undefined,[radialTool,visibleDrawnElements,activePoints]);
+  const blockLibrary=useMemo(()=>new Map(definitions?.map(d=>[d.name,d])),[definitions]);
   const blockParts=useMemo(()=>{
     const parts=new Map<number,DrawnElement[]>();
     if(definitions?.length){
-      const defs=new Map(definitions.map(d=>[d.name,d]));
+
       drawnElements.forEach((el,i)=>{
-        const def=el.block && defs.get(el.block);
-        if(def) parts.set(i,expandBlock(def,el));
+        const def=el.block && blockLibrary.get(el.block);
+        if(def) parts.set(i,blockGeometry(blockLibrary,el));
       });
     }
     return parts;
-  },[definitions,drawnElements]);
+  },[definitions,drawnElements,blockLibrary]);
   const draftPicking = useMemo(() => drawingLayers && draftWidth > 0 && draftHeight > 0
     ? buildDraftPicking(drawnElements, hiddenDraftLayers, draftWidth, draftHeight, Boolean(engineeringUnit),blockParts) : null,
     [Boolean(drawingLayers),blockParts, drawnElements, hiddenDraftLayers, draftWidth, draftHeight, Boolean(engineeringUnit)]);
@@ -1807,7 +1808,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       if(toolMode==="block"){
         const selected=visibleDrawnElements.filter(el=>windowIds.size?el.id && windowIds.has(el.id):el===drawnElements[selectedDrawnIndex??-1]);
         const def=makeBlock(blockName,selected,base);
-        if(!def || !onDefineBlock(def)){setNote(tr("تحقق من الاسم والتحديد ونوع العناصر"));return;}
+        if(!def || !onDefineBlock(def)){setNote(tr("تحقق من الاسم والتحديد وحدود التداخل"));return;}
         setBlockChoice(def.name);setBlockName("");setSelectedDrawnIndex(null);
         pickTool("insert");return;
       }
@@ -3376,7 +3377,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         {!engineeringUnit ? tr("اختر وحدة الرسم أولاً") : toolMode==="block"?<>
           <input data-block-name aria-label={tr("اسم البلوك")} placeholder={tr("اسم البلوك")} maxLength={80} value={blockName} onChange={e=>setBlockName(e.target.value)}/>
           <span role="status">{tr(windowCount || selectedDrawnIndex!==null?"سمّ البلوك ثم انقر نقطة الأساس":"حدّد العناصر أولاً ثم شغّل BLOCK")}</span>
-          <span className="text-slate-300">{tr("خطوط ومسارات ومستطيلات ودوائر وأقواس")}</span>
+          <span className="text-slate-300">{tr("خطوط ومسارات ومستطيلات ودوائر وأقواس وبلوكات حتى 8 مستويات")}</span>
         </>:chosenBlock?<>
           <select className="rounded bg-slate-700 p-1" aria-label={tr("اسم البلوك")} value={chosenBlock.name} onChange={e=>setBlockChoice(e.target.value)}>
             {definitions?.map(d=><option key={d.name}>{d.name}</option>)}
@@ -3585,7 +3586,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           </svg>
         )}
         {insertPreview && chosenBlock && <svg data-block-preview className="absolute inset-0 pointer-events-none" style={{width:"100%",height:"100%",...engineeringOverlayStyle}}>
-          <BlockGraphics members={expandBlock(chosenBlock,insertPreview)} width={draftWidth} height={draftHeight} highlight="#0284c7"/>
+          <BlockGraphics members={blockGeometry(blockLibrary,insertPreview)} width={draftWidth} height={draftHeight} highlight="#0284c7"/>
         </svg>}
         {dimensionTool && engineeringUnit && activePoints.length>0 &&
           <svg className="absolute inset-0 pointer-events-none" style={{width:"100%",height:"100%",...engineeringOverlayStyle}}>

@@ -1,6 +1,6 @@
 import type { BlueprintSheet, MeasurementPin, SheetMarkup } from "../types";
 import { isCalibration, isMarkup, isMeasurementPin, isRecord } from "../utils/sheetStateValidation.ts";
-import { createDrawingDocument, MAX_DRAWING_LAYERS, validDrawingLayerName, validTextStyle, type DrawingDocument, type DrawingLayer } from "./drawingDocument.ts";
+import { createDrawingDocument, MAX_DRAWING_ENTITIES, MAX_DRAWING_POINTS, MAX_DRAWING_LAYERS, validDrawingLayerName, validTextStyle, type DrawingDocument, type DrawingLayer } from "./drawingDocument.ts";
 import { isEngineeringUnit } from "./engineeringCoordinates.ts";
 import { validOrientedEllipse } from "./ellipseGeometry.ts";
 import { validDimension } from "./linkedDimension.ts";
@@ -11,8 +11,8 @@ import { validRadial } from "./radialDimension.ts";
 export const DRAWING_EXTENSION = ".cadstudio";
 export const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
 const FORMAT = "cad-studio-drawing";
-const MAX_ENTITIES = 100_000;
-const MAX_POINTS = 1_000_000;
+const MAX_ENTITIES = MAX_DRAWING_ENTITIES;
+const MAX_POINTS = MAX_DRAWING_POINTS;
 const documentId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/;
 const entityId = /^[a-zA-Z0-9][a-zA-Z0-9_:-]{0,127}$/;
 const color = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i;

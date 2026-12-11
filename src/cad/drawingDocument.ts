@@ -4,7 +4,7 @@ import { validOrientedEllipse } from "./ellipseGeometry.ts";
 import { editLineAtBoundary, offsetGeometry, type ConnectionEdit, type PrecisionEdit } from "./precisionEdit.ts";
 import { breakLine, connectCorner, joinPaths } from "./lineConnections.ts";
 import { moveGrip } from "./gripEditing.ts";
-import {validBlocks,type BlockDefinition} from "./blocks.ts";
+import {expandBlock,validBlocks,type BlockDefinition} from "./blocks.ts";
 import {validAngular,type AngularSpec} from "./angularDimension.ts";
 import {validRadial,type RadialSpec} from "./radialDimension.ts";
 import { resolveDimensions, validDimension, type DimensionSpec } from "./linkedDimension.ts";
@@ -141,8 +141,7 @@ function applyEdit(document: DrawingDocument, edit: DrawingEdit): DrawingDocumen
 function commit(document: DrawingDocument, baseRevision: number, edit: DrawingEdit): DrawingDocument {
   if (baseRevision !== document.revision || (!edit.removed.length && !edit.inserted.length && !edit.units && !edit.layerState && !edit.library)) return document;
   if(edit.inserted.some(e=>e.type==="insert" || e.block!==undefined)){
-    const next=document.entities.slice();
-    next.splice(edit.index,edit.removed.length,...edit.inserted);
+    const next=document.entities.slice(0,edit.index).concat(edit.inserted,document.entities.slice(edit.index+edit.removed.length));
     if(!validBlocks(document.blocks??[],next)) return document;
   }
   const replacedIds = new Set(edit.removed.map(({ id }) => id));
@@ -154,6 +153,43 @@ function commit(document: DrawingDocument, baseRevision: number, edit: DrawingEd
     undo: [...document.undo.slice(1 - HISTORY_LIMIT), edit],
     redo: [],
   };
+}
+
+export const MAX_DRAWING_ENTITIES=100_000;
+export const MAX_DRAWING_POINTS=1_000_000;
+
+export function explodeBlocks(document:DrawingDocument,revision:number,ids:ReadonlySet<string>,transactionId:string){
+  if(revision!==document.revision || !ids.size || !document.blocks?.length) return document;
+  const defs=new Map(document.blocks.map(def=>[def.name,def]));
+  const hidden=new Set(document.layers.filter(l=>l.visible===false).map(l=>l.id));
+  const targets=new Map<number,BlockDefinition>();
+  let count=document.entities.length,points=0;
+  for(const [i,el] of document.entities.entries()){
+    if(el.type!=="insert" || !ids.has(el.id) || hidden.has(el.layerId)){
+      points+=el.points.length;
+      continue;
+    }
+    const def=defs.get(el.block!);
+    if(!def) return document;
+    targets.set(i,def);
+    count+=def.members.length-1;
+    for(const member of def.members) points+=member.points.length;
+  }
+  if(!targets.size || count>MAX_DRAWING_ENTITIES || points>MAX_DRAWING_POINTS) return document;
+  const indices=Array.from(targets.keys());
+  const index=indices[0],end=indices.at(-1)!+1;
+  const inserted:DrawingEntity[]=[];
+  let serial=0;
+  for(let i=index;i<end;i++){
+    const ref=document.entities[i],def=targets.get(i);
+    if(!def){inserted.push(ref);continue;}
+    const members=expandBlock(def,{...ref,points:ref.points.map(reflectY)});
+    for(const member of members){
+      if(!member.points.every(p=>isDrawingCoordinate(stageToEngineering(p,"mm"),"mm"))) return document;
+      inserted.push({...member,id:transactionId+":"+serial++,layerId:ref.layerId,points:member.points.map(reflectY)});
+    }
+  }
+  return commit(document,revision,{index,removed:document.entities.slice(index,end),inserted});
 }
 
 export function defineBlock(document:DrawingDocument,definition:BlockDefinition){

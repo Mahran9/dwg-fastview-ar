@@ -220,6 +220,7 @@ interface BlueprintViewerProps {
   onDrawingToolActivated: () => void;
   drawnElements: DrawnElement[];
   drawingLayers?: DrawingLayers & {blocks?:readonly BlockDefinition[]};
+  onExplodeBlocks:(ids:ReadonlySet<string>)=>boolean;
   onDefineBlock:(definition:BlockDefinition)=>boolean;
   onPrecisionEdit: (command: PrecisionEdit) => boolean;
   onModifyDrawing: (ids: ReadonlySet<string>, command: DrawingTransform) => boolean;
@@ -244,6 +245,7 @@ const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", 
 const DRAFT_POINT_MODES: readonly ToolMode[] = ["block","insert","dimLinear","dimAligned","singleText", "mtext", "drawLine", "drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline", "mirror"];
 const connectionLabel = { fillet: "تدوير الزاوية", chamfer: "شطف الزاوية", break: "تقسيم خط", join: "ضم الخطوط" } as const;
 const cadCommands = [
+  ["explode","X","تفكيك البلوكات","نسخ بلوكات محددة"],
   ["block","B","تعريف بلوك","تحديد ثم نقطة أساس","block"],
   ["insert","I","إدراج بلوك","موضع ودوران ومقياس","insert"],
   ["dimradius","DRA","نصف القطر","دائرة أو قوس ثم موضع النص","dimRadius"],
@@ -387,6 +389,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   drawingLayers,
   onPrecisionEdit,
   onModifyDrawing,
+  onExplodeBlocks,
   onDefineBlock,
   onEditDrawingLayers,
   onDrawnElementsChange: setDrawnElements,
@@ -2331,6 +2334,20 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     setConnectionError("");
   };
 
+  const explodeSelection=()=>{
+    const ids=new Set(windowIds);
+    if(!ids.size && selectedDrawnIndex!==null){
+      const id=drawnElements[selectedDrawnIndex]?.id;
+      if(id) ids.add(id);
+    }
+    const selected=visibleDrawnElements.filter(e=>e.type==="insert" && e.id && ids.has(e.id));
+    if(!selected.length){onNote?.(tr("حدّد بلوكاً ظاهراً أو أكثر أولاً"));return;}
+    if(!onExplodeBlocks(ids)){onNote?.(tr("تعذر التفكيك ضمن حدود الرسم والحفظ، لم يتغير المخطط"));return;}
+    pickTool("select");
+    setSelectedDrawnIndex(null);
+    onNote?.(tr("تم تفكيك {0} من البلوكات",[selected.length]));
+  };
+
   const transformSelection = (command: DrawingTransform, index = selectedDrawnIndex) => {
     const ids = new Set(windowIds);
     const single = index === null ? undefined : drawnElements[index]?.id;
@@ -2571,6 +2588,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       setShowCommandLine(false);
       setCommandInput("");
       setRibbon("view");
+      if (lower==="explode"){explodeSelection();return;}
       if (entry[4]) { pickTool(entry[4]); return; }
     }
     if (isTemporaryDrawing && isConnectionTool(lower)) {
@@ -3198,6 +3216,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               {isTemporaryDrawing && <button onClick={() => pickTool("mtext")} className={rbBtn(toolMode==="mtext")} aria-pressed={toolMode==="mtext"} title="MTEXT · MT"><ListTodo className="w-4 h-4"/>{tr("نص متعدد الأسطر")}</button>}
               {isTemporaryDrawing && <>
                 <button onClick={()=>pickTool("block")} className={rbBtn(toolMode==="block")} title="BLOCK · B"><Copy className="w-4 h-4"/>{tr("تعريف بلوك")}</button>
+                <button onClick={explodeSelection} className={rbBtn(false)} title="EXPLODE · X"><Expand className="w-4 h-4"/>{tr("تفكيك البلوكات")}</button>
                 <button onClick={()=>pickTool("insert")} className={rbBtn(toolMode==="insert")} title="INSERT · I"><Square className="w-4 h-4"/>{tr("إدراج بلوك")}</button>
               </>}
               {isTemporaryDrawing && <button onClick={() => pickTool("singleText")} className={rbBtn(toolMode === "singleText")} aria-pressed={toolMode === "singleText"} title="TEXT · DT"><b aria-hidden="true" className="text-base">T</b><span>{tr("نص مفرد")}</span></button>}

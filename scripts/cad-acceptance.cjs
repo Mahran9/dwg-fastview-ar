@@ -924,7 +924,7 @@ async function run() {
     await click(button("Command line", ribbon), "open command palette");
     await until(() => evaluate("document.activeElement.matches('input[aria-label=\"Command line\"]')"), "command input focused");
     const aliases = await evaluate("[...document.querySelectorAll('[data-cad-command] kbd')].map(k=>k.textContent)");
-    assert.equal(new Set(aliases).size,28);
+    assert.equal(new Set(aliases).size,29);
     await cdp("Input.insertText",{text});
   };
   await openCommands("tR");
@@ -950,7 +950,7 @@ async function run() {
   assert.equal(await evaluate("document.activeElement.value.includes('TR')"),true);
   assert.equal(await evaluate(button("Trim Line",ribbon)+".getAttribute('aria-pressed')"),"false");
   assert.deepEqual(await readGrip(),gripResult);
-  console.log("PASS 28 distinct aliases, English and Arabic commands, cancellation, suggestions and field isolation");
+  console.log("PASS 29 distinct aliases, English and Arabic commands, cancellation, suggestions and field isolation");
 
   await back();
   await evaluate("window.arabicCanvasCalls=[];window.originalCadFillText=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){if(text.includes('CAD-42')) window.arabicCanvasCalls.push({text,direction:this.direction,anchor:this.textAlign});return window.originalCadFillText.call(this,text,...args)};");
@@ -1259,9 +1259,49 @@ async function run() {
   assert(Math.abs(blockPoints[1][0]-blockPoints[0][0])<.001);
   assert(Math.abs(blockPoints[1][1]-blockPoints[0][1]+150)<.001);
   console.log("PASS BLOCK and INSERT, Arabic name, preview, scale, rotation, undo, redo and reopening");
+  await pause(350);
+  await clickPoint(await svgPoint(560,445));
+  await openCommands("X");
+  await key("Enter",13);
+  await until(()=>evaluate("!"+blockDrawing),"explode selected block");
+  await saved();
+  await click(button("Undo Drawing Edit",ribbon),"undo explode");
+  await until(()=>evaluate("Boolean("+blockDrawing+")"),"restore reference");
+  await click(button("Redo Drawing Edit",ribbon),"redo explode");
+  await until(()=>evaluate("!"+blockDrawing),"restore exploded geometry");
+  await saved();
+  await reloadHome();
+  await click(nameSelector(angleFile.document.id),"reopen exploded drawing");
+  await until(async()=>await shapeCount("line")===3,"exploded line after reload");
+  const explodedDoc=JSON.parse((await readLocal(angleFile.document.id)).current).document;
+  assert.equal(explodedDoc.blocks[0].name,"عارضة");
+  assert.equal(explodedDoc.entities.at(-1).type,"line");
+  assert(!explodedDoc.entities.some(e=>e.type==="insert"));
+  console.log("PASS EXPLODE, undo, redo and saved independent line");
   await printPdf("cad-angular-dimensions.pdf",angles.map(text=>({text,direction:"ltr",anchor:"middle"})));
   console.log("PASS angular line and arc measurements, v9 and PDF");
   await cdp("Page.navigate",{url});
+  await until(() => evaluate("Boolean(" + home + ")"), "reload for exploded DXF");
+  await click(nameSelector(angleFile.document.id),"open DXF test drawing");
+  await until(async()=>await shapeCount("line")===3,"three lines for DXF");
+  await pause(350);
+  // Remove annotations from this test drawing. Engineering DXF accepts geometry only.
+  for(const [x,y] of [[380,295],[780,270]]){
+    await clickPoint(await svgPoint(x,y));
+    await key("Delete",46);
+    await saved();
+  }
+  assert.deepEqual(await labels(),[]);
+  await evaluate("window.explodedDXF='';const createDXF=URL.createObjectURL.bind(URL);URL.createObjectURL=b=>{if(b.type==='application/dxf')b.text().then(t=>window.explodedDXF=t);return createDXF(b)}");
+  await tab("Export");
+  await click(button("Export Drawing Entities",ribbon),"export exploded geometry");
+  const explodedDXF=await until(()=>evaluate("window.explodedDXF"),"exploded DXF");
+  assert.equal(explodedDXF.split("\n0\nLINE\n").length-1,3);
+  await back();
+  await upload("exploded.dxf",explodedDXF,"application/dxf");
+  await until(()=>evaluate("document.querySelector('[data-dxf-import-report] summary')?.textContent.includes('4 entities')"),"DXF reader counts three lines and one arc");
+  console.log("PASS exploded DXF round trip");
+  await reloadHome();
   await until(() => evaluate("Boolean(" + home + ")"), "reload for native print");
   await click(button("New Drawing", home), "create native drawing for PDF");
   await until(() => evaluate("Boolean(" + stage + ")"), "native drawing canvas ready");

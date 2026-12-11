@@ -22,6 +22,7 @@ import {
   createDrawingDocument,
   createDrawingLine,
   defineBlock,
+  explodeBlocks,
   editDrawingLayers,
   modifyDrawing,
   projectDrawing,
@@ -1145,6 +1146,16 @@ export default function App() {
                   canUndoDrawing={!!activeDrawing?.undo.length}
                   drawingUnits={activeDrawing?.units ?? "unitless"}
                   drawingLayers={activeDrawing}
+                  onExplodeBlocks={ids=>{
+                    if(!activeDrawing) return false;
+                    const next=explodeBlocks(activeDrawing,activeDrawing.revision,ids,crypto.randomUUID());
+                    if(next===activeDrawing) return false;
+                    // Verify the exact archive, including sheet metadata, before committing a large expansion.
+                    try { encodeDrawingSnapshot({document:next,sheet:activeSheet}); }
+                    catch { return false; }
+                    updateActiveDrawing(doc=>doc===activeDrawing?next:doc);
+                    return true;
+                  }}
                   onDefineBlock={(definition)=>{
                     if(!activeDrawing) return false;
                     const next=defineBlock(activeDrawing,definition);

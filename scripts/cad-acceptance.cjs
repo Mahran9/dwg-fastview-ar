@@ -45,7 +45,7 @@ async function until(check, label, count = 70) {
   throw new Error("Timed out: " + label);
 }
 
-function samplePdf() {
+function samplePdf(two=false) {
   const stream = "1 w\n80 80 m 280 80 l S\nBT /F1 14 Tf 80 100 Td (CAD test) Tj ET\n";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
@@ -54,6 +54,7 @@ function samplePdf() {
     "<< /Length " + stream.length + " >>\nstream\n" + stream + "endstream",
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
   ];
+  if(two){objects[1]="<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>";objects.push(objects[2]);}
   let pdf = "%PDF-1.4\n";
   const offsets = objects.map((object, index) => {
     const offset = pdf.length;
@@ -61,8 +62,8 @@ function samplePdf() {
     return offset;
   });
   const xref = pdf.length;
-  return pdf + "xref\n0 6\n0000000000 65535 f \n" + offsets.map((offset) => String(offset).padStart(10, "0") + " 00000 n \n").join("") +
-    "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF\n";
+  return pdf + "xref\n0 "+(objects.length+1)+"\n0000000000 65535 f \n" + offsets.map((offset) => String(offset).padStart(10, "0") + " 00000 n \n").join("") +
+    "trailer\n<< /Size "+(objects.length+1)+" /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF\n";
 }
 
 const sampleDxf = [
@@ -168,6 +169,111 @@ async function run() {
   }
   assert.equal(await evaluate("document.documentElement.lang"), "en");
   assert.equal(await evaluate("document.documentElement.dir"), "ltr");
+  if(process.argv.includes("--layout-proof") || process.argv.includes("--dwg-proof")){
+    const ready=async expr=>until(()=>evaluate("Boolean("+expr+")"),expr,120);
+    const set=async (css,v)=>evaluate(`(()=>{const el=document.querySelector('${css}');
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set.call(el,'${v}');
+      el.dispatchEvent(new Event(el.tagName==='INPUT'?'input':'change',{bubbles:true}));})()`);
+    const shot=async name=>{
+      await pause(400);
+      const result=await cdp("Page.captureScreenshot",{format:"png"});
+      fs.writeFileSync(path.join(scratch,name+".png"),Buffer.from(result.data,"base64"));
+    };
+    const dwg=process.argv.includes("--dwg-proof");
+    await evaluate("window.confirm=s=>(window.confirmed=s,true);window.prompt=s=>(window.asked=s,null)");
+    if(dwg){
+      const file=fs.readFileSync(path.join(scratch,"plot6b-line.dwg"));
+      await evaluate(`(()=>{const files=new DataTransfer(),input=document.querySelector('input[type=file]');
+        files.items.add(new File([Uint8Array.from(atob('${file.toString("base64")}'),c=>c.charCodeAt(0))],"Line.dwg"));
+        input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+      await ready(ribbon);
+    }else{
+      await shot("home-6b");await size(390,844);await shot("home-phone-6b");await size(1366,900);
+      await upload("editable.dxf",sampleDxf,"application/dxf");
+    }
+    await ready(ribbon);await tab("View");
+    await click(query("[data-cad-copy]"),"editable CAD");
+    await pause(500);
+    assert(await evaluate("Boolean(window.confirmed)"));
+    if(dwg && await evaluate("Boolean(window.asked)")){
+      console.log("PASS DWG requires explicit unit confirmation");return;
+    }
+    await ready(query("[data-draft-geometry] line"));
+    const geometry=()=>evaluate("document.querySelector('[data-draft-geometry]').innerHTML");
+    const original=await geometry();
+    if(dwg){
+      await shot("dwg-copy");
+      assert.equal(await shapeCount("line"),1);
+      await click(button("Line",ribbon),"edit DWG copy");
+      const form=query('form[aria-label="Draw Line by Coordinates"]');
+      await ready(form);
+      await evaluate(`[...(${form}).querySelectorAll('input')].forEach((el,i)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,["0,0","300,400"][i]);el.dispatchEvent(new Event('input',{bubbles:true}))})`);
+      await click(button("Draw Numeric Line",form),"append known line");
+      await until(async()=>await shapeCount("line")===2,"new geometry");
+      await tab("Export");
+      await evaluate("window.copyDxf='';const origCopy=URL.createObjectURL.bind(URL);URL.createObjectURL=b=>{if(b.type==='application/dxf')b.text().then(t=>window.copyDxf=t);return origCopy(b)}");
+      await click(query("[data-cad-export]"),"export CAD copy");
+      const text=await until(()=>evaluate("window.copyDxf"),"DWG to DXF");
+      assert.equal(text.split("\nLINE\n").length,3);
+      await back();await upload("converted.dxf",text,"application/dxf");
+      await until(()=>evaluate("document.querySelector('[data-dxf-import-report] summary')?.textContent.includes('2 entities')"),"both DWG and added line");
+      console.log("PASS binary DWG read, edit, DXF export and reopen");
+      return;
+    }
+    assert.equal(await shapeCount("line"),2);
+    const prepare=async()=>{
+      await tab("Export");await click(button("Export Searchable PDF",ribbon),"PDF settings");
+      await ready(query("[data-plot-submit]:enabled"));
+    };
+    await prepare();
+    await set("[data-plot-paper]","A3");await set("[data-plot-scale]","fixed");
+    await set('[data-plot-field="scale"]',5);
+    await set("[data-layout-weight]","0.7");
+    await click(query("[data-layout-mono]"),"mono");
+    await click(query(".cad-plot summary"),"save layout");
+    await set("[data-layout-name]","تنفيذ");await click(query("[data-layout-save]"),"save");
+    await set("[data-layout-name]","تفاصيل");await click(query("[data-layout-copy]"),"copy");
+    await ready(query("[data-layout-select] option:nth-child(3)"));
+    await shot("layouts-6b");
+    await key("Escape",27);
+    await until(()=>evaluate("!document.querySelector('[data-plot-dialog]')"),"closed");
+    assert.equal(await geometry(),original);
+    await until(()=>evaluate("[...document.querySelectorAll('[role=status]')].some(e=>e.textContent==='Saved in this browser')"),"saved");
+    await cdp("Page.reload");await click(query(".studio-drawing"),"reopen");
+    await ready(query("[data-draft-geometry] line"));await prepare();
+    await set("[data-layout-select]","تفاصيل");
+    assert.equal(await evaluate("document.querySelector('[data-layout-weight]').value"),"0.7");
+    assert(await evaluate("document.querySelector('[data-layout-mono]').checked"));
+    assert.equal(await evaluate("document.querySelector('[data-plot-paper]').value"),"A3");
+    assert.equal(await evaluate("document.querySelector('[data-plot-field=scale]').value"),"5");
+    const capturePdf=async name=>{
+      await evaluate(`(()=>{window.proofFile='';const orig=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){HTMLAnchorElement.prototype.click=orig;
+        fetch(this.href).then(r=>r.blob()).then(b=>{const r=new FileReader();r.onload=()=>window.proofFile=r.result.split(",")[1];r.readAsDataURL(b)})}})()`);
+      await click(query("[data-plot-submit]:enabled"),"download");
+      const file=await until(()=>evaluate("window.proofFile"),"PDF file");
+      fs.writeFileSync(path.join(scratch,name+".pdf"),Buffer.from(file,"base64"));
+    };
+    await capturePdf("weight-6b");
+    await evaluate("window.copyDxf='';const origCopy=URL.createObjectURL.bind(URL);URL.createObjectURL=b=>{if(b.type==='application/dxf')b.text().then(t=>window.copyDxf=t);return origCopy(b)}");
+    await click(button("Export Drawing Entities",ribbon),"DXF");
+    const text=await until(()=>evaluate("window.copyDxf"),"editable DXF export");
+    assert.equal(text.split("\nLINE\n").length,3);
+    await back();
+    await upload("page.pdf",samplePdf(true),"application/pdf");
+    await ready(query("img[src^='data:image']"));await pause(450);
+    await tab("View");await click(button("Line",ribbon),"PDF line");await pointer(.35,.35);await pointer(.65,.65);
+    await ready(query("[data-draft-geometry] line"));
+    await click(query('[aria-label="Next page"]'),"second PDF page");
+    await ready(query('[aria-label="Previous page"]:enabled'));
+    assert(!await evaluate("Boolean(document.querySelector('[data-draft-geometry] line'))"));
+    await click(query('[aria-label="Previous page"]'),"first PDF page");
+    await ready(query("[data-draft-geometry] line"));
+    await tab("Export");await click(query("[data-page-pdf]"),"PDF edited page");
+    await capturePdf("edited-page-6b");
+    assert.deepEqual(errors,[]);
+    console.log("PASS editable DXF, layout copy, restore, fixed scale, monochrome weight and edited PDF");
+    return;
+  }
   if(process.argv.includes("--plot-proof")){
     const sample=[0,"SECTION",2,"HEADER",9,"$ACADVER",1,"AC1021",9,"$INSUNITS",70,4,0,"ENDSEC",
       0,"SECTION",2,"ENTITIES",0,"HATCH",8,"0",420,0x2563eb,2,"SOLID",70,1,71,0,91,2,

@@ -1,4 +1,5 @@
-import { ArrowUpRight, Spline, PenTool, Circle, FileText, FolderOpen, Minus, Plus, Square } from "lucide-react";
+import {useState} from "react";
+import { Layers, FilePenLine, ArrowUpRight, Spline, PenTool, Circle, FileText, FolderOpen, Minus, Plus, Square } from "lucide-react";
 import { dateLocale, t, td } from "../i18n";
 import type { BlueprintSheet } from "../types";
 import type { NewDrawingTool } from "../components/BlueprintViewer";
@@ -12,6 +13,7 @@ interface Props {
   draftNotice: { recovered: number; unreadable: number; unavailable: boolean };
   onNewDrawing: (tool?: NewDrawingTool) => void;
   onOpenFile: () => void;
+  onOpenFormat:(accept:string)=>void;
   onOpenDrawing: (sheet: BlueprintSheet) => void;
 }
 
@@ -24,8 +26,15 @@ const tools = [
   { mode: "drawPolyline", label: "متعدد", Icon: PenTool },
 ] as const;
 
-export function StudioHome({ sheets, recentFiles, draftStatuses, draftNotice, onNewDrawing, onOpenFile, onOpenDrawing }: Props) {
+export function StudioHome({ sheets, recentFiles, draftStatuses, draftNotice, onNewDrawing, onOpenFile, onOpenFormat, onOpenDrawing }: Props) {
   const listedSheets = sheets.length > 0 ? sheets : recentFiles;
+  const [search,find]=useState("");
+  const matches=listedSheets.filter(s=>[s.title,s.code,s.fileName,s.fileType].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
+  const formats=[
+    [".dwg,.dxf","DWG · DXF",t("فتح مخطط AutoCAD"),t("نسخ الهندسة المدعومة للتحرير والتصدير بصيغة DXF"),Layers],
+    [".pdf","PDF",t("تعديل صفحة PDF"),t("أضف رسماً أو تعليقاً وصدّر الصفحة المعدّلة"),FilePenLine],
+    [".cadstudio","CAD Studio",t("استعادة مشروع"),t("افتح ملف المشروع بطبقاته وتخطيطات الطباعة"),FolderOpen],
+  ] as const;
 
   return (
     <section className="studio-home" aria-labelledby="studio-home-title">
@@ -55,6 +64,12 @@ export function StudioHome({ sheets, recentFiles, draftStatuses, draftNotice, on
           </div>
         </div>
 
+        <div className="studio-formats">
+          {formats.map(([accept,tag,title,detail,Icon])=><button key={tag} type="button" data-format={accept} onClick={()=>onOpenFormat(accept)}>
+            <span><Icon size={18}/><bdi>{tag}</bdi><ArrowUpRight size={15} className="studio-arrow"/></span>
+            <strong>{title}</strong><small>{detail}</small>
+          </button>)}
+        </div>
         <section className="studio-section" aria-labelledby="studio-tools-title">
           <h3 id="studio-tools-title">{t("أدوات الإنشاء السريع")}</h3>
           <div className="studio-tools">
@@ -78,8 +93,10 @@ export function StudioHome({ sheets, recentFiles, draftStatuses, draftNotice, on
         {listedSheets.length > 0 && (
           <section className="studio-section" aria-labelledby="studio-drawings-title">
             <h3 id="studio-drawings-title">{t(sheets.length ? "المخططات المحملة" : "آخر الملفات المفتوحة")}</h3>
+            <input type="search" className="studio-find" value={search} onChange={e=>find(e.target.value)} aria-label={t("بحث في المخططات")} placeholder={t("بحث بالاسم أو الرمز أو الصيغة")}/>
+            {!matches.length && <p role="status">{t("لا توجد مخططات مطابقة")}</p>}
             <ul className="studio-drawings">
-              {listedSheets.map((sheet) => {
+              {matches.map((sheet) => {
                 const draft = sheet.sourceKey?.startsWith("blank:");
                 const status = draftStatuses[sheet.id];
                 return (

@@ -75,7 +75,7 @@ import {
 } from "../types";
 // No sample drawings in standalone viewer
 import { renderDxfToCanvas, dxfMetersPerCanvasPixel, ParsedDxfResult, DXF_DARK_BG, getLayerColor, dxfUnitSymbol } from "../utils/dxfParser";
-import { downloadDxf } from "../utils/dxfExport";
+
 import { ptToMetres, stagePxPerPt } from "../utils/pdfPlan";
 import { pdfScaleDenominator, staleScale } from "../utils/sheetScale";
 import { loadGeometry, pageGeometryKey, PageGeometry, F_CLOSED } from "../utils/sheetGeometry";
@@ -224,7 +224,9 @@ interface BlueprintViewerProps {
   initialDrawingTool?: NewDrawingTool;
   onDrawingToolActivated: () => void;
   drawnElements: DrawnElement[];
-  drawingLayers?: DrawingLayers & {blocks?:readonly BlockDefinition[]};
+  drawingLayers?: DrawingLayers & {blocks?:readonly BlockDefinition[];presets?:readonly import("../cad/paperPresets").PaperPreset[]};
+  onSavePresets?:(items:import("../cad/paperPresets").PaperPreset[])=>boolean;
+  onEditableCopy?:(visibility:Record<string,boolean>,exportOnly?:boolean)=>void;
   onExplodeBlocks:(ids:ReadonlySet<string>)=>boolean;
   onDefineBlock:(definition:BlockDefinition)=>boolean;
   onPrecisionEdit: (command: PrecisionEdit) => boolean;
@@ -398,6 +400,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   onExplodeBlocks,
   onDefineBlock,
   onEditDrawingLayers,
+  onSavePresets,onEditableCopy,
   onDrawnElementsChange: setDrawnElements,
   onCreateLine,
   canUndoDrawing,
@@ -630,6 +633,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   });
   const [overflow,setOverflow]=useState({start:false,end:false});
   const [ribbon, setRibbon] = useState<Ribbon>(() => {
+    if(sheet.dxfData || sheet.fileType==="pdf")return "view";
     try {
       const savedRibbon = localStorage.getItem("qto-ribbon");
       return RIBBONS.find(([key]) => key === savedRibbon)?.[0] ?? "measure";
@@ -3326,6 +3330,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         <div ref={toolsRef} id="viewer-ribbon-tools" data-ribbon={ribbon} dir={dir()} className="flex flex-nowrap items-start gap-1 min-w-0 px-4 py-1 rib-toolbar overflow-x-auto scroll-smooth" role="toolbar" aria-label={RIBBONS.find((r) => r[0] === ribbon)?.[1]} style={{ scrollPadding: "0 2rem" }}>
           {ribbon === "view" && [
             rbGroup(tr("رسم"), <>
+              {dxfView && onEditableCopy && <button data-cad-copy onClick={()=>onEditableCopy(renderDxfLayerState)} className={rbBtn(false)}><Copy className="w-4 h-4"/>{tr("نسخة للتحرير")}</button>}
               <button onClick={() => pickTool("drawLine")} className={rbBtn(toolMode === "drawLine")} aria-pressed={toolMode === "drawLine"}><svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none"><path d="M5 19L19 5"/><rect x="2" y="17" width="4" height="4"/><rect x="17" y="2" width="4" height="4"/></svg>{tr("خط")}</button>
               <button onClick={() => pickTool("drawRect")} className={rbBtn(toolMode === "drawRect")} aria-pressed={toolMode === "drawRect"}><Square className="w-4 h-4" />{tr("مستطيل")}</button>
               <button onClick={() => pickTool("drawCircle")} className={rbBtn(toolMode === "drawCircle")} aria-pressed={toolMode === "drawCircle"}><Circle className="w-4 h-4" />{tr("دائرة")}</button>
@@ -3459,20 +3464,24 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           ]}
           {ribbon === "export" && [
             rbGroup(tr("المخرجات"), <>
+              {sheet.fileType==="pdf" && <button data-page-pdf onClick={()=>void exportSheet("pdf")} className={rbBtn(false)}><Download className="w-4 h-4"/>{tr("تصدير الصفحة المعدلة PDF")}</button>}
               {(isTemporaryDrawing || dxfView) && <button onClick={() => void exportSheet("pdf")} className={rbBtn(false)}><Download className="w-4 h-4" />{tr("تصدير PDF قابل للبحث")}</button>}
               <button onClick={() => void exportSheet("png")} className={rbBtn(false)}><ImageDown className="w-4 h-4" />{tr("حفظ صورة")}</button>
               <button onClick={() => void exportSheet("print")} className={rbBtn(false)}><Printer className="w-4 h-4" />{tr("طباعة / حفظ PDF")}</button>
               <button onClick={() => void exportSheet("share")} className={rbBtn(false)}><Share2 className="w-4 h-4" />{tr("مشاركة")}</button>
-              <button onClick={() => {
+              {dxfView && <button onClick={() => {
                 const data=sheet.dxfData;
                 if(!data) return;
                 if(data.entityCounts?.HATCH || data.parsedData?.entities?.some((e:{type:string})=>e.type==="HATCH")){
                   onNote?.(tr("توقّف تصدير الملف المستورد لحماية التهشير من الفقد. احتفظ بملف DXF الأصلي أو صدّر نسخة PDF."));
                   return;
                 }
-                downloadDxf(data, sheet.fileName || "drawing.dxf", dxfLayerState, drawnElements, sheet.measurementPins || []);
-              }} disabled={!sheet.dxfData} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-4 h-4" />{tr("تصدير DXF")}</button>
-              <button onClick={exportCadEntitiesDxf} disabled={drawnElements.length === 0} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-4 h-4" />{tr("تصدير عناصر الرسم")}</button>
+                if(drawnElements.length || visiblePins.length || markups.length){
+                  onNote?.(tr("صدّر الإضافات مع اللوحة إلى PDF، أو عدّل نسخة هندسية لتصدير DXF."));return;
+                }
+                onEditableCopy?.(renderDxfLayerState,true);
+              }} disabled={!sheet.dxfData} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-4 h-4" />{tr("تصدير DXF")}</button>}
+              {isTemporaryDrawing && <button data-cad-export title="AutoCAD DXF" onClick={exportCadEntitiesDxf} disabled={drawnElements.length === 0} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-4 h-4" />{tr("تصدير عناصر الرسم")}</button>}
               <button onClick={onExportSheetState} disabled={!onExportSheetState} className={`${rbBtn(false)} disabled:opacity-40`}><Download className="w-4 h-4" />{tr("تصدير الحالة")}</button>
               <button onClick={onImportSheetState} disabled={!onImportSheetState} className={`${rbBtn(false)} disabled:opacity-40`}><Upload className="w-4 h-4" />{tr("استيراد الحالة")}</button>
               <button onClick={() => setShowExportQuantities(true)} className={rbBtn(false)}><FileText className="w-4 h-4" />{tr("تصدير الكميات من المخطط")}</button>
@@ -4598,7 +4607,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       )}
 
       {/* Command Line Panel */}
-      {plotJob && <PlotDialog job={plotJob} close={()=>setPlotJob(undefined)}/>}
+      {plotJob && <PlotDialog job={plotJob} presets={drawingLayers?.presets} save={onSavePresets} close={()=>setPlotJob(undefined)}/>}
       {transformMode && <DrawingTransformDialog mode={transformMode} unit={engineeringUnit ?? "mm"}
         unitLabel={engineeringUnit ? unitLabel(engineeringUnit) : tr("وحدات اللوحة")}
         onApply={transformSelection} onClose={() => setTransformMode(null)} />}

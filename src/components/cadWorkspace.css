@@ -115,3 +115,5 @@
 }
 
 @media (max-width:760px) { .cad-utilities > button.hidden { display:none } }
+
+[data-cad-export]::after{content:'DXF';font:700 10px system-ui;color:#50dfcf}

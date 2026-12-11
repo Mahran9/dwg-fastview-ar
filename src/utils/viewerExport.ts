@@ -251,11 +251,22 @@ export function preparePlot(f:HTMLIFrameElement,job:PlotJob) {
   const view=drawingOverlay?.viewBox.baseVal;
   const mmPerPixel=job.native && view ? view.width/(ink?plotWidth:width) : job.mmPerPixel;
   const source={width:plotWidth,height:job.native && view && !ink ? plotWidth*view.height/view.width : plotHeight,mmPerPixel};
+  // Cache the unmodified strokes of the print clone. Never style the live model.
+  const strokes=Array.from(sheet.querySelectorAll<SVGElement>("svg[data-draft-geometry] [stroke]"))
+    .filter(el=>el.getAttribute("stroke")!=="none" && !el.closest("defs"))
+    .map(el=>({el,original:el.getAttribute("stroke-width")}));
   img.src=url;
   return {
     source,sheet,ready:img.decode().then(()=>d.fonts.ready),
     dispose:()=>URL.revokeObjectURL(url),
-    apply(p:import("../cad/plotLayout").PlotLayout){
+    apply(p:import("../cad/plotLayout").PlotLayout,mono:boolean,weight:number|null){
+      sheet.style.filter=mono?"grayscale(1)":"";
+      const userWidth=ink?p.fullW:p.fullW*width/plotWidth;
+      for(const {el,original} of strokes){
+        if(weight!==null && view?.width) el.setAttribute("stroke-width",String(weight*view.width/userWidth));
+        else if(original===null) el.removeAttribute("stroke-width");
+        else el.setAttribute("stroke-width",original);
+      }
       const {pageW,pageH,width:w,height:h,fullW,fullH,offsetX:x,offsetY:y}=p;
       style.textContent=`@page{size:${pageW}mm ${pageH}mm;margin:0}
         html,body{margin:0;background:white;color-scheme:only light}

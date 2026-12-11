@@ -3,11 +3,12 @@ import {Printer,FileDown,X} from "lucide-react";
 import {plotLayout,papers,type PlotOptions} from "../cad/plotLayout";
 import {parseDrawingNumber} from "../cad/engineeringCoordinates";
 import {preparePlot,downloadBlob,type PlotJob} from "../utils/viewerExport";
+import {validPresets,weights,type PaperPreset} from "../cad/paperPresets";
 import "./plotDialog.css";
 
 type Prepared=ReturnType<typeof preparePlot>;
 const numeric=(s:string)=>parseDrawingNumber(s)??NaN;
-export function PlotDialog({job,close}:{job:PlotJob;close:()=>void}){
+export function PlotDialog({job,close,presets=[],save}:{job:PlotJob;close:()=>void;presets?:readonly PaperPreset[];save?:(items:PaperPreset[])=>boolean}){
   const ar=job.language==="ar";
   const t=(a:string,b:string)=>ar?a:b;
   const box=useRef<HTMLDialogElement>(null),frame=useRef<HTMLIFrameElement>(null);
@@ -17,6 +18,9 @@ export function PlotDialog({job,close}:{job:PlotJob;close:()=>void}){
   const [landscape,orient]=useState(job.width>=job.height);
   const [margin,setMargin]=useState("8"),[fixed,setFixed]=useState(false),[den,setDen]=useState("10");
   const [partial,setPartial]=useState(false),[region,setRegion]=useState(["0","0","100","100"]);
+  const [name,setName]=useState(""),[selected,select]=useState("");
+  const [mono,setMono]=useState(false),[weight,setWeight]=useState<number|null>(null);
+  const [notice,notify]=useState("");
   const [accepted,accept]=useState(false);
   useLayoutEffect(()=>{
     const dialog=box.current!;
@@ -27,12 +31,29 @@ export function PlotDialog({job,close}:{job:PlotJob;close:()=>void}){
     prepared.ready.then(()=>{if(active)setReady(true)},()=>{if(active)setError(true)});
     return ()=>{active=false;prepared.dispose();dialog.close()};
   },[job]);
-  const layout=plot && plotLayout(plot.source,{paper,landscape,margin:numeric(margin),
-    denominator:fixed?numeric(den):null,window:partial?region.map(numeric) as PlotOptions["window"]:[0,0,100,100]});
+  const options:PaperPreset={name:name.trim(),paper,landscape,margin:numeric(margin),mono,weight,
+    denominator:fixed?numeric(den):null,window:partial?region.map(numeric) as PlotOptions["window"]:[0,0,100,100]};
+  const layout=plot && plotLayout(plot.source,options);
+  const load=(id:string)=>{
+    select(id);setName(id);accept(false);notify("");
+    const entry=presets.find(item=>item.name===id);
+    if(!entry)return;
+    setPaper(entry.paper);orient(entry.landscape);setMargin(String(entry.margin));
+    setFixed(entry.denominator!==null);setDen(String(entry.denominator??10));
+    setPartial(entry.window[2]<100 || entry.window[3]<100);setRegion(entry.window.map(String));
+    setMono(entry.mono);setWeight(entry.weight);
+  };
+  const store=(copy:boolean)=>{
+    const items=copy||!selected?[...presets,options]:presets.map(p=>p.name===selected?options:p);
+    if(!validPresets(items) || !save?.(items)){
+      notify(t("تحقق من الاسم والحجم. الحد 32 تخطيطاً بأسماء مختلفة.","Check name and size. Up to 32 distinct layouts."));return;
+    }
+    select(options.name);setName(options.name);notify(t("أُضيف إلى المستند","Applied to document"));
+  };
   const warning=layout && (layout.clipped || layout.partial);
   useLayoutEffect(()=>{
     if(!plot || !layout)return;
-    plot.apply(layout);
+    plot.apply(layout,mono,weight);
     const el=frame.current!,area=el.parentElement!;
     const resize=()=>{
       const k=Math.min((area.clientWidth-32)/el.offsetWidth,(area.clientHeight-56)/el.offsetHeight);
@@ -41,7 +62,7 @@ export function PlotDialog({job,close}:{job:PlotJob;close:()=>void}){
     const observer=new ResizeObserver(resize);
     observer.observe(area);resize();
     return ()=>observer.disconnect();
-  },[plot,paper,landscape,margin,fixed,den,partial,region]);
+  },[plot,paper,landscape,margin,fixed,den,partial,region,mono,weight]);
   async function submit(){
     if(!ready || !plot || !layout || busy || (warning && !accepted))return;
     if(!job.directName){
@@ -62,7 +83,8 @@ export function PlotDialog({job,close}:{job:PlotJob;close:()=>void}){
     <header><strong id="plot-title">{t("إعداد الورقة ومعاينة الطباعة","Page setup and print preview")}</strong>
       <button disabled={busy} onClick={close} aria-label={t("إغلاق","Close")}><X size={17}/></button></header>
     <section>
-      <fieldset disabled={busy} onChange={()=>accept(false)}>
+      <fieldset disabled={busy} onChange={()=>{accept(false);notify("")}}>
+        {save && <label>{t("تخطيطات المستند","Document layouts")}<select data-layout-select value={selected} onChange={e=>load(e.target.value)}><option value="">{t("تخطيط جديد","New layout")}</option>{presets.map(p=><option key={p.name}>{p.name}</option>)}</select></label>}
         <div className="plot-pair">
           <label>{t("الورق","Paper")}<select data-plot-paper value={paper} onChange={e=>setPaper(e.target.value as typeof paper)}>
             {Object.keys(papers).map(p=><option key={p}>{p}</option>)}</select></label>
@@ -79,6 +101,15 @@ export function PlotDialog({job,close}:{job:PlotJob;close:()=>void}){
           <option value="all">{t("اللوحة كاملة","Full sheet")}</option><option value="window">{t("نافذة مخصصة (%)","Custom window (%)")}</option></select></label>
         {partial && <div className="plot-pair">{[t("من اليسار","From left"),t("من الأعلى","From top"),t("العرض","Width"),t("الارتفاع","Height")].map((label,i)=>
           <React.Fragment key={i}>{field(label+" %","window"+i,region[i],v=>setRegion(region.map((n,j)=>i===j?v:n)))}</React.Fragment>)}</div>}
+        {save && <label>{t("وزن خطوط الرسم (مم)","Drawing lineweight (mm)")}<select data-layout-weight value={weight??""} onChange={e=>setWeight(e.target.value?Number(e.target.value):null)}>
+          <option value="">{t("كما في الرسم","As drawn")}</option>{weights.map(n=><option key={n} value={n}>{n}</option>)}</select></label>}
+        <div><input id="plot-mono" data-layout-mono type="checkbox" checked={mono} onChange={e=>setMono(e.target.checked)}/> <label htmlFor="plot-mono">{t("أحادي اللون (تدرج رمادي)","Monochrome (grayscale)")}</label></div>
+        {save && <details open={!!selected || undefined}><summary>{t("حفظ التخطيط ونسخه","Save or copy layout")}</summary>
+          <input data-layout-name aria-label={t("اسم التخطيط","Layout name")} placeholder={t("اسم التخطيط","Layout name")} value={name} maxLength={48} onChange={e=>setName(e.target.value)}/>
+          <div className="plot-pair">
+            <button type="button" data-layout-save disabled={!layout || !name.trim()} onClick={()=>store(false)}>{selected?t("تحديث","Update"):t("حفظ","Save")}</button>
+            <button type="button" data-layout-copy disabled={!layout || !selected || !name.trim() || selected===name.trim()} onClick={()=>store(true)}>{t("حفظ نسخة","Save copy")}</button>
+          </div><small role="status">{notice}</small></details>}
         <small>{t("الخط المتقطع يحدّد الهامش ولا يُطبع. اطبع بالحجم الفعلي 100% وأوقف ملاءمة الطابعة.","The dashed margin is not printed. Print at actual size (100%) with printer fitting off.")}</small>
       </fieldset>
       <div className="plot-preview">

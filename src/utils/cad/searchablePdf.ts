@@ -117,6 +117,7 @@ export async function renderSearchableSheet(sheet:HTMLElement,layout:import("../
   const context = canvas.getContext("2d",{alpha:false})!;
   context.fillStyle="#fff";
   context.fillRect(0,0,width,height);
+  if(sheet.style.filter)context.filter=sheet.style.filter;
   const labels:PdfLabel[]=[];
   for (const plane of sheet.querySelectorAll<HTMLImageElement|SVGSVGElement>(":scope > img,:scope > svg")) {
     const rect = plane.getBoundingClientRect();

@@ -30,6 +30,7 @@ import {
   setDrawingUnits,
   undoDrawing,
   updateDrawingFromStage,
+  updatePresets,
   type DrawingDocument,
   type DrawnElement,
 } from "./cad/drawingDocument";
@@ -278,14 +279,15 @@ export default function App() {
   }), [sheets, drawingsBySheet]);
   const { statuses: draftStatuses, notice: draftNotice, retry: retryDraft, waitForRestore } = useDrawingDraftStorage(nativeDrafts, restoreNative);
   const activeSheet = sheets.find((s) => s.id === activeSheetId) || sheets[0];
-  const activeDrawing = activeSheet ? drawingsBySheet[activeSheet.id] : undefined;
+  const drawingKey=activeSheet?.fileType==="pdf"?activeSheet.id+"-page-"+(activeSheet.pdfPageNumber||1):activeSheet?.id;
+  const activeDrawing = drawingKey ? drawingsBySheet[drawingKey] : undefined;
   const drawnElements = useMemo(() => activeDrawing ? projectDrawing(activeDrawing) : EMPTY_DRAWING, [activeDrawing]);
   const hasTemporaryDrawings = Object.keys(draftStatuses).some((id) => draftStatuses[id] !== "saved")
     || Object.entries(drawingsBySheet).some(([id, { entities }]) => !nativeIds.current.has(id) && entities.length > 0);
 
   const updateActiveDrawing = (update: (document: DrawingDocument) => DrawingDocument) => {
     if (!activeSheet) return;
-    const { id } = activeSheet;
+    const id=drawingKey!;
     setDrawingsBySheet((previous) => {
       const document = previous[id] ?? createDrawingDocument(id);
       const next = update(document);
@@ -785,6 +787,37 @@ export default function App() {
     setActiveNav("viewer");
   };
 
+  const openEditableCopy=async (visibility:Record<string,boolean>,exportOnly=false)=>{
+    const data=activeSheet?.dxfData;
+    if(!data)return;
+    const declared=Number(data.parsedData?.header?.$INSUNITS);
+    const factor=!data.unitInfo?.guessed && declared===1?25.4:!data.unitInfo?.guessed && declared===2?304.8:1;
+    const known=data.unitInfo?.guessed?undefined:({1:"mm",2:"mm",4:"mm",5:"cm",6:"m"} as Record<number,string>)[declared];
+    const unit=known??window.prompt(tr("أدخل وحدة الإحداثيات المؤكدة فقط (mm أو cm أو m). ألغِ إذا كانت مجهولة."))?.trim().toLowerCase();
+    if(!unit)return;
+    if(unit!=="mm" && unit!=="cm" && unit!=="m"){showToast(tr("اختر وحدة الرسم أولاً"),"error");return}
+    try{
+      const {editableCad}=await import("./cad/editableCad");
+      const sheet=createEmptyCanvasSheet();
+      const result=editableCad(sheet.id,data.parsedData.entities,unit,visibility,factor);
+      const count=result.document.entities.length;
+      if(!count){showToast(tr("لم توجد عناصر هندسية قابلة للنسخ."),"error");return}
+      encodeDrawingSnapshot({document:result.document,sheet});
+      if(!window.confirm(tr("إنشاء نسخة هندسية من {0} عنصر بوحدة {1}؟ لا تُنسخ التعليقات والأنماط وخصائص العرض. راجع تقرير القراءة. المستبعد من العناصر المقروءة: {2}",[count,unit,result.excluded||"0"])))return;
+      if(exportOnly){
+        const {blockDxf}=await import("./cad/blockDxf");
+        const text=blockDxf(projectDrawing(result.document),[],result.document.layers,unit);
+        downloadBlob(new Blob([text],{type:"application/dxf"}),(activeSheet.fileName||"drawing").replace(/\.(dwg|dxf)$/i,"")+"_model.dxf");
+        return;
+      }
+      nativeIds.current.add(sheet.id);
+      setDrawingsBySheet(previous=>({...previous,[sheet.id]:result.document}));
+      setSheets(previous=>[...previous,sheet]);setActiveSheetId(sheet.id);
+      setDrawingLaunch(undefined);
+      showToast(tr("أُنشئت نسخة للتحرير والتصدير بصيغة DXF."),"success");
+    }catch{showToast(tr("تعذر إنشاء نسخة سليمة. تحقق من الهندسة والطبقات وحجم الملف."),"error")}
+  };
+
   const saveNativeFile = () => {
     if (!activeDrawing || !activeSheet) return;
     try {
@@ -1122,6 +1155,13 @@ export default function App() {
                 draftNotice={draftNotice}
                 onNewDrawing={handleNewDrawing}
                 onOpenFile={handleNewFile}
+                onOpenFormat={accept=>{
+                  const input=fileInputRef.current;
+                  if(!input)return;
+                  const all=input.accept;
+                  input.accept=accept;
+                  try{input.click()}finally{input.accept=all}
+                }}
                 onOpenDrawing={handleOpenRecent}
               />
             )}
@@ -1129,7 +1169,16 @@ export default function App() {
             {(activeNav === "viewer" || activeNav === "sheets") && sheets.length > 0 && activeSheet && (
               <div className="qto-viewer-enter absolute inset-0">
                 <BlueprintViewer
+                  key={drawingKey}
                   sheet={activeSheet}
+                  onEditableCopy={openEditableCopy}
+                  onSavePresets={activeSheet.sourceKey?.startsWith("blank:") && activeDrawing ? items=>{
+                    const next=updatePresets(activeDrawing,items);
+                    if(next===activeDrawing)return false;
+                    try{encodeDrawingSnapshot({document:next,sheet:activeSheet})}catch{return false}
+                    updateActiveDrawing(doc=>doc===activeDrawing?next:doc);
+                    return true;
+                  }:undefined}
                   initialDrawingTool={drawingLaunch?.sheetId === activeSheet.id ? drawingLaunch.tool : undefined}
                   onDrawingToolActivated={() => setDrawingLaunch(undefined)}
                   drawnElements={drawnElements}

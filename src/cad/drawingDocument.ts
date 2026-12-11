@@ -1,3 +1,4 @@
+import {validPresets,type PaperPreset} from "./paperPresets.ts";
 import { ENGINEERING_UNITS, engineeringToStage, isDrawingCoordinate, stageToEngineering, type DrawingUnit, type EngineeringUnit } from "./engineeringCoordinates.ts";
 import { drawingTransformMatrix, type DrawingTransform } from "./drawingTransform.ts";
 import { validOrientedEllipse } from "./ellipseGeometry.ts";
@@ -44,6 +45,7 @@ type DrawingEdit = Readonly<{
   removed: readonly DrawingEntity[];
   inserted: readonly DrawingEntity[];
   units?: Readonly<{ before: DrawingUnit; after: DrawingUnit }>;
+  presets?: {before:readonly PaperPreset[];after:readonly PaperPreset[]};
   library?: {before:readonly BlockDefinition[];after:readonly BlockDefinition[]};
   layerState?: Readonly<{ before: DrawingLayers; after: DrawingLayers }>;
 }>;
@@ -55,6 +57,7 @@ type DrawingChange = DrawingEdit & Readonly<{
 }>;
 
 export type DrawingDocument = DrawingLayers & Readonly<{
+  presets?:readonly PaperPreset[];
   blocks?:readonly BlockDefinition[];
   id: string;
   revision: number;
@@ -133,6 +136,7 @@ function applyEdit(document: DrawingDocument, edit: DrawingEdit): DrawingDocumen
   return {
     ...document,
     ...edit.layerState?.after,
+    ...(edit.presets?{presets:edit.presets.after}:{}),
     ...(edit.library ? {blocks:edit.library.after} : {}),
     revision,
     units: edit.units?.after ?? document.units,
@@ -142,7 +146,7 @@ function applyEdit(document: DrawingDocument, edit: DrawingEdit): DrawingDocumen
 }
 
 function commit(document: DrawingDocument, baseRevision: number, edit: DrawingEdit): DrawingDocument {
-  if (baseRevision !== document.revision || (!edit.removed.length && !edit.inserted.length && !edit.units && !edit.layerState && !edit.library)) return document;
+  if (baseRevision !== document.revision || (!edit.removed.length && !edit.inserted.length && !edit.units && !edit.layerState && !edit.library && !edit.presets)) return document;
   if(edit.inserted.some(e=>e.type==="insert" || e.block!==undefined)){
     const next=document.entities.slice(0,edit.index).concat(edit.inserted,document.entities.slice(edit.index+edit.removed.length));
     if(!validBlocks(document.blocks??[],next)) return document;
@@ -453,11 +457,17 @@ export function updateDrawingFromStage(
   return commit(document, document.revision, { index, removed: document.entities.slice(index, previousEnd), inserted });
 }
 
+export function updatePresets(doc:DrawingDocument,after:readonly PaperPreset[]){
+  if(!validPresets(after))return doc;
+  return commit(doc,doc.revision,{index:0,removed:[],inserted:[],presets:{before:doc.presets??[],after}});
+}
+
 export function undoDrawing(document: DrawingDocument): DrawingDocument {
   const edit = document.undo.at(-1);
   if (!edit) return document;
   return {
     ...applyEdit(document, { index: edit.index, removed: edit.inserted, inserted: edit.removed,
+      presets:edit.presets && {before:edit.presets.after,after:edit.presets.before},
       library: edit.library && {before:edit.library.after,after:edit.library.before},
       layerState: edit.layerState && { before: edit.layerState.after, after: edit.layerState.before },
       units: edit.units ? { before: edit.units.after, after: edit.units.before } : undefined }),

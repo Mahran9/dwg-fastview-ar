@@ -109,14 +109,16 @@ function validateEntities(value: unknown, layerIds: ReadonlySet<string>, version
   });
 }
 
+import {validPresets} from "./paperPresets.ts";
+
 export function encodeDrawingSnapshot({ document, sheet }: DrawingDraft): string {
   const { id, revision, units, layers, activeLayerId, entities } = document;
   const nested=document.blocks?.some(d=>d.members.some(m=>m.type==="insert"));
-  const version = entities.some(e=>e.hatch?.lines) ? 13 : entities.some(e=>e.hatch) ? 12 : nested ? 11 : document.blocks?.length ? 10 : entities.some(e=>e.angular) ? 9 : entities.some(e=>e.radial) ? 8 : entities.some(e=>e.dimension) ? 7 : entities.some(e => e.textStyle?.paragraph) ? 6 : entities.some(e => e.textStyle) ? 5 : entities.some(({ oriented }) => oriented) ? 4 : layers.length > 1 ? 3 : units === "unitless" ? 1 : 2;
+  const version = document.presets?.length ? 14 : entities.some(e=>e.hatch?.lines) ? 13 : entities.some(e=>e.hatch) ? 12 : nested ? 11 : document.blocks?.length ? 10 : entities.some(e=>e.angular) ? 9 : entities.some(e=>e.radial) ? 8 : entities.some(e=>e.dimension) ? 7 : entities.some(e => e.textStyle?.paragraph) ? 6 : entities.some(e => e.textStyle) ? 5 : entities.some(({ oriented }) => oriented) ? 4 : layers.length > 1 ? 3 : units === "unitless" ? 1 : 2;
   const { createdAt, measurementPins, markups, calibration } = sheet;
   const text = JSON.stringify({
     format: FORMAT, version,
-    document: { id, revision, units, layers, ...(version>=10?{blocks:document.blocks}:{}), ...(version >= 3 ? { activeLayerId } : {}), entities },
+    document: { id, revision, units, layers, ...(version===14?{presets:document.presets}:{}), ...(version>=10?{blocks:document.blocks}:{}), ...(version >= 3 ? { activeLayerId } : {}), entities },
     sheet: { createdAt, measurementPins, markups: markups ?? [], calibration },
   });
   // Validate before offering a download or replacing the last recoverable revision.
@@ -131,7 +133,7 @@ export function decodeDrawingSnapshot(text: string): DrawingDraft {
   try { input = JSON.parse(text); } catch { invalid(); }
   if (!isRecord(input) || input.format !== FORMAT) invalid();
   const version = input.version;
-  if (typeof version!=="number" || !Number.isInteger(version) || version<1 || version>13) throw new DrawingSnapshotError("version");
+  if (typeof version!=="number" || !Number.isInteger(version) || version<1 || version>14) throw new DrawingSnapshotError("version");
   if (!isRecord(input.document) || !isRecord(input.sheet)) invalid();
   const { id, revision, units, layers, entities } = input.document;
   if (typeof id !== "string" || !documentId.test(id) || !finite(revision) || !Number.isSafeInteger(revision) || revision < 0
@@ -155,6 +157,8 @@ export function decodeDrawingSnapshot(text: string): DrawingDraft {
     || !Array.isArray(measurementPins) || !measurementPins.every(validPin)
     || !Array.isArray(markups) || !markups.every(validMarkup)
     || (calibration !== undefined && !isCalibration(calibration))) invalid();
+  const presets=input.document.presets;
+  if(version===14 ? !validPresets(presets) || !presets.length : presets!==undefined) invalid();
   const parsed=validateEntities(entities,layerIds,version);
   const blocks=input.document.blocks;
   if(version>=10){
@@ -164,7 +168,7 @@ export function decodeDrawingSnapshot(text: string): DrawingDraft {
   } else if(blocks!==undefined) invalid();
   if(version===10 && Array.isArray(blocks) && blocks.some(d=>d.members.some((m:{type:string})=>m.type==="insert"))) invalid();
   return {
-    document: { ...createDrawingDocument(id), revision, units, layers: parsedLayers, activeLayerId, entities: parsed,
+    document: { ...createDrawingDocument(id), revision, units, ...(validPresets(presets)?{presets}:{}), layers: parsedLayers, activeLayerId, entities: parsed,
       ...(Array.isArray(blocks)?{blocks}:{}) },
     sheet: { createdAt, measurementPins, markups, calibration },
   };

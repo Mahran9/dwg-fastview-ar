@@ -1,8 +1,9 @@
 import type { DrawingPoint, DrawnElement } from "./drawingDocument.ts";
+import {resolveRadial} from "./radialDimension.ts";
 import { ENGINEERING_UNITS, type EngineeringUnit } from "./engineeringCoordinates.ts";
 
 export type Endpoint = {id:string; end:0|1};
-export type DimensionPoint = DrawingPoint & {endpoint?:Endpoint};
+export type DimensionPoint = DrawingPoint & {endpoint?:Endpoint;curveId?:string};
 export type DimensionSpec = {
   axis:"x"|"y"|"aligned";
   offset:number;
@@ -22,9 +23,10 @@ export function validDimension(value:unknown,type:string,count:number):value is 
 }
 
 export function resolveDimensions<T extends Omit<DrawnElement,"points"> & {points:readonly DrawingPoint[]}>(elements:readonly T[]):readonly T[] {
-  if (!elements.some(e=>e.dimension)) return elements;
+  if (!elements.some(e=>e.dimension || e.radial)) return elements;
   const byId=new Map(elements.map(e=>[e.id,e]));
   return elements.map(el=>{
+    if (el.radial) return resolveRadial(el,byId);
     if (!el.dimension) return el;
     let missing=false;
     const points=el.dimension.refs.map((ref,i)=>{

@@ -4,6 +4,7 @@ import { validOrientedEllipse } from "./ellipseGeometry.ts";
 import { editLineAtBoundary, offsetGeometry, type ConnectionEdit, type PrecisionEdit } from "./precisionEdit.ts";
 import { breakLine, connectCorner, joinPaths } from "./lineConnections.ts";
 import { moveGrip } from "./gripEditing.ts";
+import {validRadial,type RadialSpec} from "./radialDimension.ts";
 import { resolveDimensions, validDimension, type DimensionSpec } from "./linkedDimension.ts";
 
 export type DrawingPoint = Readonly<{ x: number; y: number }>;
@@ -16,6 +17,7 @@ export type DrawnElement = Readonly<{
   color: string;
   text?: string;
   dimension?: DimensionSpec;
+  radial?: RadialSpec;
   missing?: boolean;
   textStyle?: Readonly<{ height: number; angle: number; align: "left" | "center" | "right";
     paragraph?: Readonly<{width:number; spacing:number}> }>;
@@ -103,6 +105,7 @@ export function validTextStyle(style: unknown, type: unknown, text: unknown): st
 }
 
 function validEntity(entity: DrawingEntity): boolean {
+  if (entity.radial!==undefined && !validRadial(entity.radial,entity.type,entity.points)) return false;
   if (entity.dimension!==undefined && !validDimension(entity.dimension,entity.type,entity.points.length)) return false;
   if (entity.textStyle !== undefined && !validTextStyle(entity.textStyle, entity.type, entity.text)) return false;
   if (!entity.id || !entity.points.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))) return false;
@@ -280,6 +283,7 @@ export function modifyDrawing(
   const axial = (Math.abs(b) < 1e-14 && Math.abs(c) < 1e-14) || (Math.abs(a) < 1e-14 && Math.abs(d) < 1e-14);
   const inserted: DrawingEntity[] = [];
   const copyIds=new Map<string,string>();
+  const selectedCurves=new Set(source.filter(e=>(e.type==="circle" || e.type==="arc") && selected(e)).map(e=>e.id));
   if (command.type==="copy") for (const item of source) {
     if (selected(item)) copyIds.set(item.id,`${transactionId}:${copyIds.size}`);
   }
@@ -325,8 +329,19 @@ export function modifyDrawing(
       } else if (command.type==="scale") dimension={...dimension,offset:dimension.offset*command.amount};
       else if (command.type==="mirror" && dimension.axis==="aligned") dimension={...dimension,offset:-dimension.offset};
     }
+    let radial=entity.radial;
+    if (radial && command.type==="copy") {
+      radial={...radial,source:radial.source ? copyIds.get(radial.source) ?? null : null};
+    } else if (radial?.source && !selectedCurves.has(radial.source)) {
+      // Move only the callout when the measured curve stays in place.
+      transformed[0]=world[0];
+      transformed[1]=world[1];
+    } else if (radial?.source && command.type==="mirror") {
+      radial={...radial,position:1-radial.position};
+    }
     inserted.push({
       ...entity, type, id: copyIds.get(entity.id) ?? entity.id,
+      ...(radial ? {radial,missing:false} : {}),
       ...(dimension ? {dimension,missing:false} : {}),
       ...(textStyle ? {textStyle} : {}),
       ...(type === "ellipse" ? { oriented: true } : {}),

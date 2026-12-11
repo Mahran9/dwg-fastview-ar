@@ -924,7 +924,7 @@ async function run() {
     await click(button("Command line", ribbon), "open command palette");
     await until(() => evaluate("document.activeElement.matches('input[aria-label=\"Command line\"]')"), "command input focused");
     const aliases = await evaluate("[...document.querySelectorAll('[data-cad-command] kbd')].map(k=>k.textContent)");
-    assert.equal(new Set(aliases).size,23);
+    assert.equal(new Set(aliases).size,25);
     await cdp("Input.insertText",{text});
   };
   await openCommands("tR");
@@ -950,7 +950,7 @@ async function run() {
   assert.equal(await evaluate("document.activeElement.value.includes('TR')"),true);
   assert.equal(await evaluate(button("Trim Line",ribbon)+".getAttribute('aria-pressed')"),"false");
   assert.deepEqual(await readGrip(),gripResult);
-  console.log("PASS 23 distinct aliases, English and Arabic commands, cancellation, suggestions and field isolation");
+  console.log("PASS 25 distinct aliases, English and Arabic commands, cancellation, suggestions and field isolation");
 
   await back();
   await evaluate("window.arabicCanvasCalls=[];window.originalCadFillText=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){if(text.includes('CAD-42')) window.arabicCanvasCalls.push({text,direction:this.direction,anchor:this.textAlign});return window.originalCadFillText.call(this,text,...args)};");
@@ -1043,7 +1043,9 @@ async function run() {
     if (!output.includes("dimensions")) assert(result.arabic && result.marked && result.latin);
     const copied=result.text.join("");
     assert.equal(result.selection.replace(/[\r\n]/g,""),copied);
-    if (output.includes("dimensions")) {
+    if (output.includes("radial")) {
+      assert(copied.includes("R5.00 cm") && copied.includes("Ø12.0 cm"));
+    } else if (output.includes("dimensions")) {
       assert(copied.includes("30.00 cm") && copied.includes("50.0 cm"));
     } else if (output.includes("native")) {
       assert(result.selection.includes("مِقْطَعٌ عَرَبِيّ (CAD-57) ١٢"));
@@ -1149,6 +1151,50 @@ async function run() {
   await printPdf("cad-dimensions.pdf",["30.00 cm","50.0 cm"].map(text=>({text,direction:"ltr",anchor:"middle"})));
   console.log("PASS linked dimensions, length update, v7, missing references, undo and PDF");
   await cdp("Page.navigate", {url});
+  await until(()=>evaluate("Boolean("+home+")"),"dimension home");
+  await click(button("Circle",home),"radial drawing");
+  await until(()=>evaluate("Boolean("+shapeForm("Circle")+")"),"circle form");
+  await setUnits("cm");
+  await enterShape("Circle",["-20,0","5"]);
+  await until(()=>shapeCount("circle"),"measured circle");
+  await click(button("Arc",ribbon),"measured arc");
+  await enterShape("Arc",["20,0","6","0,90"]);
+  await saved();
+  for (const command of ["DRA","DDI"]) {
+    await openCommands(command);
+    await key("Enter",13);
+    await until(()=>evaluate("Boolean(document.querySelector('[data-dimension-controls]'))"),command);
+    if(command==="DDI") await evaluate(`for(const [key,value] of [["precision","1"],["style","ticks"]]){const field=document.querySelector("[data-dim-"+key+"]");field.value=value;field.dispatchEvent(new Event("change",{bubbles:true}))}`);
+    await pause(350);
+    await clickPoint(await svgPoint(...(command==="DRA"?[250,350]:[742.426,307.574])));
+    const location=await svgPoint(...(command==="DRA"?[170,240]:[820,220]));
+    await mouse("mouseMoved",location);
+    await until(()=>evaluate("Boolean(document.querySelector('svg:not([data-draft-geometry]) [data-dimension]'))"),"dimension preview");
+    await clickPoint(location);
+    await saved();
+  }
+
+  assert.deepEqual(await labels(),["R5.00 cm","Ø12.0 cm"]);
+  assert(await evaluate(dims+".every(n=>n.dataset.linked==='1')"));
+  await evaluate("window.dimensionFile='';const origDim=URL.createObjectURL.bind(URL);URL.createObjectURL=blob=>{if(blob.type==='application/json')blob.text().then(v=>window.dimensionFile=v);return origDim(blob)}");
+  await click(button("Save Drawing File"),"save dimensions");
+  const radialFile=JSON.parse(await until(()=>evaluate("window.dimensionFile"),"dimension archive"));
+  assert.equal(radialFile.version,8);
+  assert.equal(radialFile.document.entities.at(-1).radial.style,"ticks");
+  await reloadHome();
+  await click(nameSelector(radialFile.document.id),"reopen linked dimensions");
+  await until(()=>evaluate(dims+".length===2"),"reopened dimensions");
+  assert.deepEqual(await labels(),["R5.00 cm","Ø12.0 cm"]);
+  await pause(350);
+  await clickPoint(await svgPoint(300,400));
+  await key("Delete",46);
+  await until(()=>evaluate(dims+".filter(n=>n.dataset.missing==='true').length===1"),"warn about deleted reference");
+  await click(button("Undo Drawing Edit",ribbon),"restore measured source");
+  await saved();
+  assert.deepEqual(await labels(),["R5.00 cm","Ø12.0 cm"]);
+  await printPdf("cad-radial-dimensions.pdf",[{text:"R5.00 cm",direction:"ltr",anchor:"end"},{text:"Ø12.0 cm",direction:"ltr",anchor:"start"}]);
+  console.log("PASS radial dimensions v8 and PDF");
+  await cdp("Page.navigate",{url});
   await until(() => evaluate("Boolean(" + home + ")"), "reload for native print");
   await click(button("New Drawing", home), "create native drawing for PDF");
   await until(() => evaluate("Boolean(" + stage + ")"), "native drawing canvas ready");

@@ -950,11 +950,27 @@ async function run() {
     const old=globalThis.pdfjsLib;
     globalThis.pdfjsLib=lib;
     const {EventBus,PDFFindController,FindState}=await import('/proof/pdf_viewer.mjs');
-    const loading=lib.getDocument({url:new URL('/proof/${file}.pdf',location.href).href});
+    const loading=lib.getDocument({url:${file==="direct" ? "window.directUrl" : "new URL('/proof/"+file+".pdf',location.href).href"}});
     const pdf=await loading.promise;
     const page=await pdf.getPage(1);
-    const text=(await page.getTextContent()).items.map(x=>x.str);
-    const query=async text=>new Promise((resolve,reject)=>{
+    const content=await page.getTextContent();
+    const text=content.items.map(x=>x.str);
+    let selection="";
+    if (${file==="direct"}) {
+      const container=document.createElement("div");
+      container.style.cssText="position:absolute;left:-5000px;white-space:pre";
+      document.body.append(container);
+      try {
+        const layer=new lib.TextLayer({textContentSource:content,container,viewport:page.getViewport({scale:1})});
+        await layer.render();
+        const range=document.createRange();
+        range.selectNodeContents(container);
+        const sel=window.getSelection();
+        sel.removeAllRanges();sel.addRange(range);
+        selection=sel.toString();sel.removeAllRanges();
+      } finally {container.remove();}
+    }
+    const query=async (text,matchDiacritics=false)=>new Promise((resolve,reject)=>{
       const bus=new EventBus();
       const finder=new PDFFindController({eventBus:bus,linkService:{page:1,pagesCount:1}});
       finder.setDocument(pdf);
@@ -964,9 +980,9 @@ async function run() {
         clearTimeout(timer);
         resolve(event.state === FindState.FOUND);
       });
-      bus.dispatch('find',{query:text,phraseSearch:true,caseSensitive:false,matchDiacritics:false});
+      bus.dispatch('find',{query:text,phraseSearch:true,caseSensitive:false,matchDiacritics});
     });
-    try {return {text,arabic:await query('مقطع عربي'),latin:await query('CAD-42'),unit:await query('100 mm')};}
+    try {return {text,selection,arabic:await query('مقطع عربي'),marked:await query('مِقْطَعٌ عَرَبِيّ',true),latin:await query('CAD-42'),unit:await query('100 mm')};}
     finally {await loading.destroy();globalThis.pdfjsLib=old;}
   })()`);
   const pdfSearch = await searchPrinted("arabic");
@@ -979,6 +995,34 @@ async function run() {
 
   const printPdf = async (output, expected) => {
     await tab("Export");
+    await evaluate(`(()=>{
+      const original=HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click=function(){
+        if(!this.download.endsWith('.pdf'))return original.call(this);
+        HTMLAnchorElement.prototype.click=original;
+        fetch(this.href).then(r=>r.blob()).then(blob=>{
+          window.directUrl=URL.createObjectURL(blob);
+          const reader=new FileReader();
+          reader.onload=()=>window.directFile=reader.result.split(',')[1];
+          reader.readAsDataURL(blob);
+        });
+      };
+    })()`);
+    await click(button("Export Searchable PDF",ribbon),"direct PDF command");
+    await until(()=>evaluate("Boolean(window.directFile)"),"direct download");
+    fs.writeFileSync(path.join(scratch,"direct-"+output),Buffer.from(await evaluate("window.directFile"),"base64"));
+    const result=await searchPrinted("direct");
+    console.log("Direct PDF",output,JSON.stringify(result));
+    assert(result.arabic && result.marked && result.latin);
+    const copied=result.text.join("");
+    assert.equal(result.selection.replace(/[\r\n]/g,""),copied);
+    if (output.includes("native")) assert(result.selection.includes("مِقْطَعٌ عَرَبِيّ (CAD-57) ١٢"));
+    else {
+      assert(result.unit);
+      assert(result.selection.includes("مِقْطَعٌ عَرَبِيّ (CAD-42) — المقياس 1:50"));
+      assert(result.selection.includes("CAD-42 (مِقْطَعٌ عَرَبِيّ) 2026"));
+    }
+    await evaluate("URL.revokeObjectURL(window.directUrl)");
     await click(button("Print / save PDF", ribbon), "actual application print command");
     const frame = "document.querySelector('iframe[data-cad-print]')";
     await until(() => evaluate("Boolean(" + frame + "?.contentDocument?.querySelector('main>img')?.naturalWidth)"), "print frame image ready");
@@ -1027,7 +1071,10 @@ async function run() {
   await until(() => evaluate(`${single}?.getAttribute('direction')==='ltr'`),"Latin first text");
   await saved();
   const selectLabel = async () => {
-    await clickPoint(await evaluate(`(()=>{const r=${single}.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`));
+    await pause(350);
+    if (!await evaluate("Boolean("+button("Text Properties")+")")) {
+      await clickPoint(await evaluate(`(()=>{const r=${single}.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`));
+    }
     await click(button("Text Properties"),"edit existing text");
   };
   await selectLabel();

@@ -161,6 +161,7 @@ const svgBaselines: Record<CanvasTextBaseline, string> = {
 export function printSheet(
   blob: Blob, title: string, width: number, height: number, language: "ar" | "en",
   textRuns: CanvasTextRun[], drawingOverlay?: SVGSVGElement, fitCadLabels = false,
+  direct?: {name:string; done:(success:boolean)=>void},
 ) {
   const url = URL.createObjectURL(blob);
   const f = document.createElement("iframe");
@@ -237,10 +238,17 @@ export function printSheet(
   }
   d.body.append(sheet);
   const cleanup = () => { f.remove(); URL.revokeObjectURL(url); };
-  img.onerror = cleanup;
+  img.onerror = () => { cleanup(); direct?.done(false); };
   img.onload = () => {
     const win = f.contentWindow;
-    if (!win) { cleanup(); return; }
+    if (!win) { cleanup(); direct?.done(false); return; }
+    if (direct) {
+      void Promise.all([d.fonts.ready, import("./cad/searchablePdf")])
+        .then(([,pdf]) => pdf.renderSearchableSheet(sheet))
+        .then(file => { downloadBlob(file,direct.name); direct.done(true); })
+        .catch(error => { console.error("PDF export failed",error); direct.done(false); }).finally(cleanup);
+      return;
+    }
     // Chrome can use a system fallback Arabic font, so let text layout settle before printing.
     void d.fonts.ready.then(() => {
       win.focus();

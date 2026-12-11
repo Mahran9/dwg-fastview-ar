@@ -2590,8 +2590,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   useEffect(() => { setSearchIdx(0); if (searchHits.length) goToHit(0); }, [searchHits]);
 
   // Export: a sharp picture of the sheet with its measurements and markups.
-  const exportSheet = async (how: "png" | "print" | "share") => {
-    const printing = how === "print";
+  const [savingPdf,setSavingPdf] = useState(false);
+  const exportSheet = async (how: "png" | "print" | "share" | "pdf") => {
+    const printing = how === "print" || how === "pdf";
     const image = imgRef.current;
     const textRuns: CanvasTextRun[] = [];
     const drawingOverlay = printing && draftSvgRef.current ? draftSvgRef.current.cloneNode(true) as SVGSVGElement : undefined;
@@ -2625,7 +2626,14 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const blob = await canvasToBlob(c);
     const name = `${(sheet.code || "sheet").replace(/[\\/:*?"<>|]/g, "-")}.png`;
     if (how === "png") { downloadBlob(blob, name); setNote(tr("حُفظت صورة اللوحة")); }
-    else if (printing) printSheet(blob, sheet.title, c.width, c.height, isRtl ? "ar" : "en", textRuns, drawingOverlay, dxfView);
+    else if (printing) {
+      if (how === "pdf") setSavingPdf(true);
+      printSheet(blob, sheet.title, c.width, c.height, isRtl ? "ar" : "en", textRuns, drawingOverlay, dxfView,
+        how === "pdf" ? {name:name.replace(/\.png$/, ".pdf"), done:success=>{
+          setSavingPdf(false);
+          setNote(tr(success ? "تم تجهيز ملف PDF" : "تعذر إنشاء ملف PDF"));
+        }} : undefined);
+    }
     else { const r = await shareBlob(blob, name, sheet.title); setNote(r === "saved" ? tr("المشاركة غير متاحة هنا: حُفظت الصورة بدلاً منها") : r === "shared" ? tr("تمت المشاركة") : ""); }
   };
 
@@ -3149,6 +3157,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           ]}
           {ribbon === "export" && [
             rbGroup(tr("المخرجات"), <>
+              {(isTemporaryDrawing || dxfView) && <button disabled={savingPdf} onClick={() => void exportSheet("pdf")} className={rbBtn(savingPdf)}><Download className="w-4 h-4" />{tr(savingPdf ? "جارٍ تجهيز PDF" : "تصدير PDF قابل للبحث")}</button>}
               <button onClick={() => void exportSheet("png")} className={rbBtn(false)}><ImageDown className="w-4 h-4" />{tr("حفظ صورة")}</button>
               <button onClick={() => void exportSheet("print")} className={rbBtn(false)}><Printer className="w-4 h-4" />{tr("طباعة / حفظ PDF")}</button>
               <button onClick={() => void exportSheet("share")} className={rbBtn(false)}><Share2 className="w-4 h-4" />{tr("مشاركة")}</button>

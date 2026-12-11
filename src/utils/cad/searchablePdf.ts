@@ -1,0 +1,161 @@
+// The painted page and the Unicode selection layer share the same SVG coordinates.
+export type PdfLabel = {text:string; x:number; y:number; width:number; height:number; angle:number;
+  spans?: {left:number; width:number}[]};
+const hex = (n:number) => n.toString(16).padStart(2,"0");
+function utf16(value:string) {
+  let result = "";
+  for (let i=0; i<value.length; i++) result += value.charCodeAt(i).toString(16).padStart(4,"0");
+  return result;
+}
+const number = (value:number) => value.toFixed(5);
+
+// PDF readers apply bidi ordering to extracted visual runs. Keep Latin and
+// numeric runs independent, including Arabic-Indic digits. ActualText carries
+// the complete logical source for readers that support marked content.
+export function selectionRuns(text:string) {
+  const word = /[\u0620-\u065f\u066e-\u06d3\u06fa-\u06fc\u0591-\u05f4]+/u.source;
+  // Keep a trailing identifier and its digits together. Multiple numeric
+  // groups need separate spans so readers do not swap them in mixed labels.
+  const digits = /[٠-٩]+[^٠-٩]+[٠-٩]+/u.test(text) ? "|[٠-٩]+" : "";
+  const parts = text.split(new RegExp(`(${word}(?: +${word})*${digits})`, "u"));
+  return parts.flatMap((part,i) => {
+    const chars = Array.from(part);
+    const runs:string[] = [];
+    for (let j=0;j<chars.length;j+=48) {
+      const chunk=chars.slice(j,j+48);
+      if (i % 2 && !/^[٠-٩]/u.test(part)) chunk.reverse();
+      runs.push(chunk.join(""));
+    }
+    return runs;
+  });
+}
+
+export async function makePlotPdf(width:number,height:number,rgb:Uint8Array<ArrayBuffer>,labels:PdfLabel[]) {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width<=0 || height<=0 || rgb.length!==width*height*3) throw Error("Invalid page");
+  const compressed = await new Response(new Blob([rgb]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer();
+  const objects:Blob[] = [];
+  const add = (...parts:BlobPart[]) => objects.push(new Blob(parts));
+  const stream = (data:string|ArrayBuffer,extra="") => add(`<<${extra} /Length ${typeof data==="string"?data.length:data.byteLength}>>\nstream\n`,data,"\nendstream");
+  const mm = 72/25.4;
+  const [pw,ph] = (width>=height ? [297,210] : [210,297]).map(v=>v*mm);
+  const scale = Math.min((pw-16.5*mm)/width,(ph-16.5*mm)/height);
+  const left = (pw-width*scale)/2, top = ph-8*mm;
+  add("<< /Type /Catalog /Pages 2 0 R >>");
+  add("<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+  add(""); // page references the fonts collected below
+  stream(compressed,` /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode`);
+  const glyph = stream("1000 0 d0");
+  const content = [`q ${width*scale} 0 0 ${height*scale} ${left} ${top-height*scale} cm /Plot Do Q`];
+  const fonts:string[] = [];
+  const codes = new Map<string,number>();
+  function flush() {
+    if (!codes.size) return;
+    const mappings = Array.from(codes,([s,id])=>`<${hex(id)}> <${utf16(s)}>`).join("\n");
+    const cmap = stream(`/CIDInit /ProcSet findresource begin 12 dict begin begincmap
+/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+/CMapName /CADUnicode def /CMapType 2 def
+1 begincodespacerange <01> <ff> endcodespacerange
+${codes.size} beginbfchar
+${mappings}
+endbfchar endcmap CMapName currentdict /CMap defineresource pop end end`);
+    const font = add(`<< /Type /Font /Subtype /Type3 /Name /F${fonts.length} /FontBBox [0 -200 1000 800]
+/FontMatrix [.001 0 0 .001 0 0] /CharProcs << /slot ${glyph} 0 R >> /Resources << >>
+/Encoding << /Type /Encoding /Differences [1 ${"/slot ".repeat(codes.size)}] >>
+/FirstChar 1 /LastChar ${codes.size} /Widths [${"1000 ".repeat(codes.size)}] /ToUnicode ${cmap} 0 R >>`);
+    fonts.push(`/F${fonts.length} ${font} 0 R`);
+    codes.clear();
+  }
+  for (const label of labels) {
+    const {text,x,y,width:w,height:h,angle} = label;
+    if (!text.trim() || ![x,y,w,h,angle].every(Number.isFinite) || w<=0 || h<=0) continue;
+    const cos=Math.cos(angle),sin=Math.sin(angle);
+    let at=0;
+    content.push(`/Span << /ActualText <feff${utf16(text)}> >> BDC BT 3 Tr`);
+    for (const [i,run] of selectionRuns(text).entries()) {
+      if (codes.size===100) flush();
+      if (!codes.has(run)) codes.set(run,codes.size+1);
+      const advance=w*run.length/text.length;
+      const span=label.spans?.[i];
+      const start=span?.left ?? at, length=span?.width || advance;
+      const matrix=[cos*length,-sin*length,sin*h,cos*h].map(n=>number(n*scale));
+      content.push(`/Span BMC /F${fonts.length} 1 Tf ${matrix.join(" ")} ${number(left+(x+start*cos)*scale)} ${number(top-(y+start*sin)*scale)} Tm <${hex(codes.get(run)!)}> Tj EMC`);
+      at+=advance;
+    }
+    content.push("ET EMC");
+  }
+  flush();
+  const contents=stream(content.join("\n"));
+  objects[2]=new Blob([`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /Font << ${fonts.join(" ")} >> /XObject << /Plot 4 0 R >> >> /Contents ${contents} 0 R >>`]);
+  const output:BlobPart[]=["%PDF-1.7\n"];
+  let offset=9;
+  const offsets=["0000000000 65535 f "];
+  objects.forEach((object,i)=>{
+    offsets.push(String(offset).padStart(10,"0")+" 00000 n ");
+    const body=new Blob([`${i+1} 0 obj\n`,object,"\nendobj\n"]);
+    output.push(body); offset+=body.size;
+  });
+  output.push(`xref\n0 ${offsets.length}\n${offsets.join("\n")}\ntrailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${offset}\n%%EOF\n`);
+  return new Blob(output,{type:"application/pdf"});
+}
+
+export async function renderSearchableSheet(sheet:HTMLElement) {
+  const frame = sheet.getBoundingClientRect();
+  const ratio = 3508 / Math.max(frame.width,frame.height);
+  const canvas = document.createElement("canvas");
+  const width = canvas.width = Math.max(1,Math.round(frame.width*ratio));
+  const height = canvas.height = Math.max(1,Math.round(frame.height*ratio));
+  const context = canvas.getContext("2d",{alpha:false})!;
+  context.fillStyle="#fff";
+  context.fillRect(0,0,width,height);
+  const labels:PdfLabel[]=[];
+  for (const plane of sheet.querySelectorAll<HTMLImageElement|SVGSVGElement>(":scope > img,:scope > svg")) {
+    const rect = plane.getBoundingClientRect();
+    const x=(rect.left-frame.left)*ratio, y=(rect.top-frame.top)*ratio;
+    const w=rect.width*ratio, h=rect.height*ratio;
+    // The nodes live in a print iframe and therefore have a different Window.
+    if (plane.localName==="img") {
+      context.drawImage(plane as HTMLImageElement,x,y,w,h);
+      continue;
+    }
+    for (const node of plane.querySelectorAll<SVGTextElement>("text")) {
+      const matrix=node.getScreenCTM();
+      if (!matrix || !node.textContent) continue;
+      const box=node.getBBox();
+      const base=new DOMPoint(box.x,box.y+box.height*.8).matrixTransform(matrix);
+      // Mixed RTL/LTR runs need their visual positions, not their logical offsets.
+      const sx=Math.hypot(matrix.a,matrix.b)*ratio;
+      let offset=0;
+      const spans=node.getNumberOfChars()===node.textContent.length && node.textContent.length<=4096
+        ? selectionRuns(node.textContent).map(run=>{
+          let min=Infinity,max=-Infinity;
+          for (const end=offset+run.length;offset<end;offset++) {
+            const bounds=node.getExtentOfChar(offset);
+            min=Math.min(min,bounds.x);
+            max=Math.max(max,bounds.x+bounds.width);
+          }
+          return {left:(min-box.x)*sx,width:(max-min)*sx};
+        }) : undefined;
+      labels.push({text:node.textContent,spans,x:(base.x-frame.left)*ratio,y:(base.y-frame.top)*ratio,
+        width:box.width*Math.hypot(matrix.a,matrix.b)*ratio,height:box.height*Math.hypot(matrix.c,matrix.d)*ratio,
+        angle:Math.atan2(matrix.b,matrix.a)});
+    }
+    const svg=plane.cloneNode(true) as SVGSVGElement;
+    svg.setAttribute("width",String(w));
+    svg.setAttribute("height",String(h));
+    const image=new Image();
+    const url=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)],{type:"image/svg+xml"}));
+    try {
+      image.src=url;
+      await image.decode();
+      context.drawImage(image,x,y,w,h);
+    } finally { URL.revokeObjectURL(url); }
+  }
+  const rgb = new Uint8Array(width*height*3);
+  for (let y=0;y<height;y+=128) {
+    const {data}=context.getImageData(0,y,width,Math.min(128,height-y));
+    for (let i=0,j=y*width*3;i<data.length;i+=4) {
+      rgb[j++]=data[i]; rgb[j++]=data[i+1]; rgb[j++]=data[i+2];
+    }
+  }
+  return makePlotPdf(width,height,rgb,labels);
+}

@@ -12,7 +12,7 @@ const reasons = {
   reference: "اختر نسخة من المستند نفسه.",
   units: "حدّد وحدة هندسية في النسختين.",
   tolerance: "أدخل سماحية موجبة بالمليمتر.",
-  unsupported: "تدعم المقارنة المستندات التي تحتوي على خطوط ودوائر فقط.",
+  unsupported: "تدعم المقارنة الخطوط والدوائر والمستطيلات فقط.",
   geometry: "وجدت المقارنة بيانات هندسية غير صالحة.",
 };
 
@@ -82,7 +82,12 @@ export function DrawingComparisonDialog({ document, close }: { document: Drawing
         const entity = index < added ? result.added[index] : result.removed[index - added];
         return <div className="rounded border border-border-subtle p-2" key={index}>
           {modified ? <>
-            {modified.kind === "circle" ? <>
+            {modified.kind === "rect" ? <>
+              <strong>{t("مستطيل معدّل")}</strong>
+              <div>{t("أكبر إزاحة للزوايا")} <bdi>{displayMm(modified.cornerDeltaMm)} mm</bdi></div>
+              <div>{t("فرق العرض")} <bdi>{displayMm(modified.widthDeltaMm)} mm</bdi></div>
+              <div>{t("فرق الارتفاع")} <bdi>{displayMm(modified.heightDeltaMm)} mm</bdi></div>
+            </> : modified.kind === "circle" ? <>
               <strong>{t("دائرة معدّلة")}</strong>
               <div>{t("إزاحة المركز")} <bdi>{displayMm(modified.centerDeltaMm)} mm</bdi></div>
               <div>{t("فرق نصف القطر")} <bdi>{modified.radiusDeltaMm > 0 ? "+" : ""}{displayMm(modified.radiusDeltaMm)} mm</bdi></div>
@@ -92,7 +97,7 @@ export function DrawingComparisonDialog({ document, close }: { document: Drawing
             <div>{t("قبل")}<EntityEvidence entity={modified.before}/></div>
             <div>{t("بعد")}<EntityEvidence entity={modified.after}/></div>
           </> : <>
-            <strong>{t(entity.type === "circle"
+            <strong>{t(entity.type === "rect" ? (index < added ? "مستطيل مضاف" : "مستطيل محذوف") : entity.type === "circle"
               ? (index < added ? "دائرة مضافة" : "دائرة محذوفة")
               : (index < added ? "خط مضاف" : "خط محذوف"))}</strong>
             <EntityEvidence entity={entity}/>

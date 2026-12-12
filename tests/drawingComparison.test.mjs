@@ -9,6 +9,20 @@ const line = (id, x1, y1, x2, y2) => createDrawingLine(
   id, engineeringToStage({ x: x1, y: y1 }, "mm"), engineeringToStage({ x: x2, y: y2 }, "mm"),
 );
 const document = { ...createDrawingDocument("comparison-reference"), units: "mm" };
+test("rectangles compare all four corners, dimensions and alternate diagonals", () => {
+  const drawing = (...coords) => ({ ...document, entities: [{ ...line("box", ...coords), type: "rect" }] });
+  const base = drawing(0, 0, 100, 50);
+  const compare = (...coords) => compareDrawingRevisions(base, drawing(...coords), 0.25);
+  assert.equal(compare(100, 0, 0, 50).unchanged, 1);
+  assert.equal(compare(100, 50, 0, 0).unchanged, 1);
+  const [change] = compare(3, 0, 100, 54).modified;
+  assert(Math.abs(change.cornerDeltaMm - 5) < 1e-9);
+  assert(Math.abs(change.widthDeltaMm + 3) < 1e-9);
+  assert(Math.abs(change.heightDeltaMm - 4) < 1e-9);
+  assert.equal(compare(-0.2, 0, 100.2, 50).modified.length, 1);
+  assert.equal(compare(0.1, 0, 100.1, 50).unchanged, 1);
+  assert.deepEqual(compare(0, 0, 0, 50), { ok: false, reason: "geometry" });
+});
 const original = {
   ...document,
   revision: 8,

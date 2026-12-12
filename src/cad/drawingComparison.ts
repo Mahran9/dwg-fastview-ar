@@ -3,7 +3,7 @@ import { isDrawingCoordinate, isEngineeringUnit, stageToEngineering } from "./en
 
 type ComparedEntity = {
   id: string;
-  type: "line" | "circle";
+  type: "line" | "circle" | "rect";
   points: readonly [DrawingPoint, DrawingPoint];
   color: string;
   layer: { id: string; name: string; visible: boolean };
@@ -15,7 +15,7 @@ function readEntities(document: DrawingDocument): Map<string, ComparedEntity> | 
   const layers = new Map(document.layers.map(layer => [layer.id, layer]));
   const lines = new Map<string, ComparedEntity>();
   for (const entity of document.entities) {
-    if (entity.type !== "line" && entity.type !== "circle") return "unsupported";
+    if (entity.type !== "line" && entity.type !== "circle" && entity.type !== "rect") return "unsupported";
     const layer = layers.get(entity.layerId);
     if (!layer || lines.has(entity.id) || entity.points.length !== 2) return "geometry";
     const toMillimeters = (point: DrawingPoint) => stageToEngineering({ x: point.x, y: -point.y }, "mm");
@@ -23,10 +23,14 @@ function readEntities(document: DrawingDocument): Map<string, ComparedEntity> | 
     const end = toMillimeters(entity.points[1]);
     if (!isDrawingCoordinate(start, "mm") || !isDrawingCoordinate(end, "mm")
         || (start.x === end.x && start.y === end.y)) return "geometry";
+    if (entity.type === "rect" && (start.x === end.x || start.y === end.y)) return "geometry";
     lines.set(entity.id, {
       id: entity.id,
       type: entity.type,
-      points: [start, end],
+      points: entity.type === "rect" ? [
+        { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y) },
+        { x: Math.max(start.x, end.x), y: Math.max(start.y, end.y) },
+      ] : [start, end],
       color: entity.color,
       layer: { id: layer.id, name: layer.name, visible: layer.visible !== false },
     });
@@ -39,6 +43,7 @@ function distance(a: DrawingPoint, b: DrawingPoint) {
 }
 
 type GeometryChange =
+  | { kind: "rect"; cornerDeltaMm: number; widthDeltaMm: number; heightDeltaMm: number }
   | { kind: "line"; endpointDeltaMm: number }
   | { kind: "circle"; centerDeltaMm: number; radiusDeltaMm: number }
   | { kind: "type" };
@@ -47,6 +52,16 @@ function geometryChange(before: ComparedEntity, after: ComparedEntity): Geometry
   if (before.type !== after.type) return { kind: "type" };
   const [a, b] = before.points;
   const [c, d] = after.points;
+  if (before.type === "rect") {
+    const dx = Math.max(Math.abs(c.x - a.x), Math.abs(d.x - b.x));
+    const dy = Math.max(Math.abs(c.y - a.y), Math.abs(d.y - b.y));
+    return {
+      kind: "rect",
+      cornerDeltaMm: Math.hypot(dx, dy),
+      widthDeltaMm: (d.x - b.x) - (c.x - a.x),
+      heightDeltaMm: (d.y - b.y) - (c.y - a.y),
+    };
+  }
   if (before.type === "circle") {
     return { kind: "circle", centerDeltaMm: distance(a, c), radiusDeltaMm: distance(c, d) - distance(a, b) };
   }
@@ -80,9 +95,10 @@ export function compareDrawingRevisions(before: DrawingDocument, after: DrawingD
       continue;
     }
     const geometry = geometryChange(original, next);
-    const exceedsTolerance = geometry.kind === "type" || (geometry.kind === "circle"
-      ? geometry.centerDeltaMm > toleranceMm || Math.abs(geometry.radiusDeltaMm) > toleranceMm
-      : geometry.endpointDeltaMm > toleranceMm);
+    const exceedsTolerance = geometry.kind === "type"
+      || (geometry.kind === "line" && geometry.endpointDeltaMm > toleranceMm)
+      || (geometry.kind === "circle" && Math.max(geometry.centerDeltaMm, Math.abs(geometry.radiusDeltaMm)) > toleranceMm)
+      || (geometry.kind === "rect" && Math.max(geometry.cornerDeltaMm, Math.abs(geometry.widthDeltaMm), Math.abs(geometry.heightDeltaMm)) > toleranceMm);
     const propertiesChanged = original.color.toLowerCase() !== next.color.toLowerCase()
       || original.layer.id !== next.layer.id || original.layer.name !== next.layer.name
       || original.layer.visible !== next.layer.visible;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compareDrawingLines } from "../src/cad/drawingComparison.ts";
+import { compareDrawingRevisions } from "../src/cad/drawingComparison.ts";
 import { createDrawingDocument, createDrawingLine } from "../src/cad/drawingDocument.ts";
 import { engineeringToStage } from "../src/cad/engineeringCoordinates.ts";
 import { decodeDrawingSnapshot, encodeDrawingSnapshot } from "../src/cad/drawingSnapshot.ts";
@@ -38,7 +38,7 @@ const archive = drawing => encodeDrawingSnapshot({
 test("native reference revisions preserve evidence and classify the expected changes", () => {
   const before = decodeDrawingSnapshot(archive(original)).document;
   const after = decodeDrawingSnapshot(archive(revised)).document;
-  const result = compareDrawingLines(before, after, 0.25);
+  const result = compareDrawingRevisions(before, after, 0.25);
   assert.equal(result.ok, true);
   assert.deepEqual(result.added.map(line => line.id), ["added"]);
   assert.deepEqual(result.removed.map(line => line.id), ["removed"]);
@@ -54,7 +54,7 @@ test("reports exact property changes even when the endpoints match", () => {
   const layer = { id: "walls", name: "جدران" };
   const before = { ...document, layers: [...document.layers, layer], entities: [{ ...original.entities[0], layerId: layer.id }] };
   const after = { ...before, layers: [...document.layers, { ...layer, visible: false }] };
-  const result = compareDrawingLines(before, after, 0.25);
+  const result = compareDrawingRevisions(before, after, 0.25);
   assert.equal(result.ok, true);
   assert.equal(result.modified[0].propertiesChanged, true);
   assert.equal(result.modified[0].endpointDeltaMm, 0);
@@ -66,10 +66,44 @@ test("rejects missing reference, units, tolerance, unsupported elements and inva
     [{ ...revised, units: "unitless" }, 0.25, "units"],
     [revised, 0, "tolerance"],
     [revised, Infinity, "tolerance"],
-    [{ ...revised, entities: [{ ...revised.entities[0], type: "circle" }] }, 0.25, "unsupported"],
+    [{ ...revised, entities: [{ ...revised.entities[0], type: "arc" }] }, 0.25, "unsupported"],
     [{ ...revised, entities: [revised.entities[0], revised.entities[0]] }, 0.25, "geometry"],
     [{ ...revised, entities: [{ ...revised.entities[0], points: [{ x: NaN, y: 0 }, { x: 1, y: 1 }] }] }, 0.25, "geometry"],
   ]) {
-    assert.deepEqual(compareDrawingLines(original, after, tolerance), { ok: false, reason });
+    assert.deepEqual(compareDrawingRevisions(original, after, tolerance), { ok: false, reason });
   }
+});
+
+test("compares mixed revisions and measures circle center displacement and signed radius change", () => {
+  const circle = (...args) => ({ ...line(...args), type: "circle" });
+  const fixed = line("fixed", 0, 0, 100, 0);
+  const before = { ...original, entities: [
+    fixed,
+    circle("moved", 0, 0, 25, 0),
+    circle("rotated-rim", 0, 0, 25, 0),
+    circle("removed-circle", 0, 0, 10, 0),
+    circle("resized", 0, 0, 25, 0),
+  ] };
+  const after = { ...revised, entities: [
+    fixed,
+    circle("moved", 3, 4, 23, 4),
+    circle("rotated-rim", 0, 0, 0, 25),
+    circle("added-circle", 0, 0, 10, 0),
+    circle("resized", 0, 0, 26, 0),
+  ] };
+  const result = compareDrawingRevisions(
+    decodeDrawingSnapshot(archive(before)).document,
+    decodeDrawingSnapshot(archive(after)).document,
+    0.25,
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.unchanged, 2);
+  assert.deepEqual(result.added.map(entity => entity.id), ["added-circle"]);
+  assert.deepEqual(result.removed.map(entity => entity.id), ["removed-circle"]);
+  assert.deepEqual(result.modified.map(change => change.kind), ["circle", "circle"]);
+  const [moved, resized] = result.modified;
+  assert(Math.abs(moved.centerDeltaMm - 5) < 1e-9);
+  assert(Math.abs(moved.radiusDeltaMm + 5) < 1e-9);
+  assert.equal(resized.centerDeltaMm, 0);
+  assert(Math.abs(resized.radiusDeltaMm - 1) < 1e-9);
 });

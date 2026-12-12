@@ -1,8 +1,9 @@
 import type { DrawingDocument, DrawingPoint } from "./drawingDocument.ts";
 import { isDrawingCoordinate, isEngineeringUnit, stageToEngineering } from "./engineeringCoordinates.ts";
 
-type ComparedLine = {
+type ComparedEntity = {
   id: string;
+  type: "line" | "circle";
   points: readonly [DrawingPoint, DrawingPoint];
   color: string;
   layer: { id: string; name: string; visible: boolean };
@@ -10,11 +11,11 @@ type ComparedLine = {
 
 type ComparisonFailure = "reference" | "units" | "tolerance" | "unsupported" | "geometry";
 
-function readLines(document: DrawingDocument): Map<string, ComparedLine> | ComparisonFailure {
+function readEntities(document: DrawingDocument): Map<string, ComparedEntity> | ComparisonFailure {
   const layers = new Map(document.layers.map(layer => [layer.id, layer]));
-  const lines = new Map<string, ComparedLine>();
+  const lines = new Map<string, ComparedEntity>();
   for (const entity of document.entities) {
-    if (entity.type !== "line") return "unsupported";
+    if (entity.type !== "line" && entity.type !== "circle") return "unsupported";
     const layer = layers.get(entity.layerId);
     if (!layer || lines.has(entity.id) || entity.points.length !== 2) return "geometry";
     const toMillimeters = (point: DrawingPoint) => stageToEngineering({ x: point.x, y: -point.y }, "mm");
@@ -24,6 +25,7 @@ function readLines(document: DrawingDocument): Map<string, ComparedLine> | Compa
         || (start.x === end.x && start.y === end.y)) return "geometry";
     lines.set(entity.id, {
       id: entity.id,
+      type: entity.type,
       points: [start, end],
       color: entity.color,
       layer: { id: layer.id, name: layer.name, visible: layer.visible !== false },
@@ -36,22 +38,40 @@ function distance(a: DrawingPoint, b: DrawingPoint) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-/** Compare line entities from two revisions of one native model in its shared coordinate system. */
-export function compareDrawingLines(before: DrawingDocument, after: DrawingDocument, toleranceMm: number) {
+type GeometryChange =
+  | { kind: "line"; endpointDeltaMm: number }
+  | { kind: "circle"; centerDeltaMm: number; radiusDeltaMm: number }
+  | { kind: "type" };
+
+function geometryChange(before: ComparedEntity, after: ComparedEntity): GeometryChange {
+  if (before.type !== after.type) return { kind: "type" };
+  const [a, b] = before.points;
+  const [c, d] = after.points;
+  if (before.type === "circle") {
+    return { kind: "circle", centerDeltaMm: distance(a, c), radiusDeltaMm: distance(c, d) - distance(a, b) };
+  }
+  return { kind: "line", endpointDeltaMm: Math.min(
+    Math.max(distance(a, c), distance(b, d)),
+    Math.max(distance(a, d), distance(b, c)),
+  ) };
+}
+
+/** Compare two revisions of one native model in its shared coordinate system. */
+export function compareDrawingRevisions(before: DrawingDocument, after: DrawingDocument, toleranceMm: number) {
   const fail = (reason: ComparisonFailure) => ({ ok: false, reason } as const);
   if (!before.id || before.id !== after.id) return fail("reference");
   if (!isEngineeringUnit(before.units) || !isEngineeringUnit(after.units)) return fail("units");
   if (!Number.isFinite(toleranceMm) || toleranceMm <= 0) return fail("tolerance");
 
   // The native model stores the same physical geometry when only the displayed unit changes.
-  const base = readLines(before);
+  const base = readEntities(before);
   if (typeof base === "string") return fail(base);
-  const revised = readLines(after);
+  const revised = readEntities(after);
   if (typeof revised === "string") return fail(revised);
 
-  const added: ComparedLine[] = [];
-  const removed: ComparedLine[] = [];
-  const modified: { before: ComparedLine; after: ComparedLine; endpointDeltaMm: number; propertiesChanged: boolean }[] = [];
+  const added: ComparedEntity[] = [];
+  const removed: ComparedEntity[] = [];
+  const modified: ({ before: ComparedEntity; after: ComparedEntity; propertiesChanged: boolean } & GeometryChange)[] = [];
   let unchanged = 0;
   for (const [id, original] of base) {
     const next = revised.get(id);
@@ -59,17 +79,15 @@ export function compareDrawingLines(before: DrawingDocument, after: DrawingDocum
       removed.push(original);
       continue;
     }
-    const [a, b] = original.points;
-    const [c, d] = next.points;
-    const endpointDeltaMm = Math.min(
-      Math.max(distance(a, c), distance(b, d)),
-      Math.max(distance(a, d), distance(b, c)),
-    );
+    const geometry = geometryChange(original, next);
+    const exceedsTolerance = geometry.kind === "type" || (geometry.kind === "circle"
+      ? geometry.centerDeltaMm > toleranceMm || Math.abs(geometry.radiusDeltaMm) > toleranceMm
+      : geometry.endpointDeltaMm > toleranceMm);
     const propertiesChanged = original.color.toLowerCase() !== next.color.toLowerCase()
       || original.layer.id !== next.layer.id || original.layer.name !== next.layer.name
       || original.layer.visible !== next.layer.visible;
-    if (endpointDeltaMm > toleranceMm || propertiesChanged) {
-      modified.push({ before: original, after: next, endpointDeltaMm, propertiesChanged });
+    if (exceedsTolerance || propertiesChanged) {
+      modified.push({ before: original, after: next, ...geometry, propertiesChanged });
     } else {
       unchanged++;
     }

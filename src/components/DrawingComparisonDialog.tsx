@@ -1,25 +1,32 @@
 import { useState } from "react";
-import { compareDrawingLines } from "../cad/drawingComparison";
+import { compareDrawingRevisions } from "../cad/drawingComparison";
 import type { DrawingDocument } from "../cad/drawingDocument";
 import { decodeDrawingSnapshot, MAX_SNAPSHOT_BYTES } from "../cad/drawingSnapshot";
 import { parseDrawingNumber } from "../cad/engineeringCoordinates";
 import { t } from "../i18n";
 import { SettingsDialog } from "./SettingsDialog";
 
-type Result = ReturnType<typeof compareDrawingLines>;
-type Line = Extract<Result, { ok: true }>["added"][number];
+type Result = ReturnType<typeof compareDrawingRevisions>;
+type Entity = Extract<Result, { ok: true }>["added"][number];
 const reasons = {
   reference: "اختر نسخة من المستند نفسه.",
   units: "حدّد وحدة هندسية في النسختين.",
   tolerance: "أدخل سماحية موجبة بالمليمتر.",
-  unsupported: "تدعم المقارنة حاليًا المستندات التي تحتوي على خطوط فقط.",
-  geometry: "وجدت المقارنة بيانات خطوط غير صالحة.",
+  unsupported: "تدعم المقارنة المستندات التي تحتوي على خطوط ودوائر فقط.",
+  geometry: "وجدت المقارنة بيانات هندسية غير صالحة.",
 };
 
-function LineEvidence({ line }: { line: Line }) {
+const displayMm = (value: number) => Number(value.toPrecision(12));
+
+function EntityEvidence({ entity }: { entity: Entity }) {
+  const [first, second] = entity.points;
+  const point = ({ x, y }: typeof first) => `(${displayMm(x)}, ${displayMm(y)}) mm`;
   return <div className="break-all">
-    <bdi>{line.id}</bdi> · <bdi>{line.layer.name}</bdi> · <bdi>{line.color}</bdi> · {t(line.layer.visible ? "مرئية" : "مخفية")}
-    <div dir="ltr">{line.points.map(({ x, y }) => `(${x}, ${y})`).join(" → ")} mm</div>
+    <bdi>{entity.id}</bdi> · <bdi>{entity.layer.name}</bdi> · <bdi>{entity.color}</bdi> · {t(entity.layer.visible ? "مرئية" : "مخفية")}
+    {entity.type === "circle" ? <>
+      <div>{t("المركز")} <bdi>{point(first)}</bdi></div>
+      <div>{t("نصف القطر")} <bdi>{displayMm(Math.hypot(second.x - first.x, second.y - first.y))} mm</bdi></div>
+    </> : <div dir="ltr">{point(first)} → {point(second)}</div>}
   </div>;
 }
 
@@ -40,7 +47,7 @@ export function DrawingComparisonDialog({ document, close }: { document: Drawing
     setBusy(true);
     try {
       const reference = decodeDrawingSnapshot(await file.text()).document;
-      const comparison = compareDrawingLines(reference, document, distance);
+      const comparison = compareDrawingRevisions(reference, document, distance);
       if (comparison.ok) setResult(comparison);
       else setError(reasons[comparison.reason]);
     } catch {
@@ -72,14 +79,23 @@ export function DrawingComparisonDialog({ document, close }: { document: Drawing
       {Array.from({ length: Math.min(20, changed - page * 20) }, (_, offset) => {
         const index = page * 20 + offset;
         const modified = result.modified[index - added - removed];
-        const line = index < added ? result.added[index] : result.removed[index - added];
+        const entity = index < added ? result.added[index] : result.removed[index - added];
         return <div className="rounded border border-border-subtle p-2" key={index}>
           {modified ? <>
-            <strong>{t("خط معدّل")} · <bdi>{modified.endpointDeltaMm} mm</bdi></strong>
-            <div>{t("قبل")}<LineEvidence line={modified.before}/></div>
-            <div>{t("بعد")}<LineEvidence line={modified.after}/></div>
+            {modified.kind === "circle" ? <>
+              <strong>{t("دائرة معدّلة")}</strong>
+              <div>{t("إزاحة المركز")} <bdi>{displayMm(modified.centerDeltaMm)} mm</bdi></div>
+              <div>{t("فرق نصف القطر")} <bdi>{modified.radiusDeltaMm > 0 ? "+" : ""}{displayMm(modified.radiusDeltaMm)} mm</bdi></div>
+            </> : modified.kind === "line"
+              ? <strong>{t("خط معدّل")} · <bdi>{displayMm(modified.endpointDeltaMm)} mm</bdi></strong>
+              : <strong>{t("تغيّر نوع العنصر")}</strong>}
+            <div>{t("قبل")}<EntityEvidence entity={modified.before}/></div>
+            <div>{t("بعد")}<EntityEvidence entity={modified.after}/></div>
           </> : <>
-            <strong>{t(index < added ? "خط مضاف" : "خط محذوف")}</strong><LineEvidence line={line}/>
+            <strong>{t(entity.type === "circle"
+              ? (index < added ? "دائرة مضافة" : "دائرة محذوفة")
+              : (index < added ? "خط مضاف" : "خط محذوف"))}</strong>
+            <EntityEvidence entity={entity}/>
           </>}
         </div>;
       })}

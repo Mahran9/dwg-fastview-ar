@@ -1191,6 +1191,32 @@ async function run() {
   await until(() => evaluate(`Boolean(${shapeForm("Circle")}.querySelector('[role=alert]'))`), "reject zero radius");
   await enterShape("Circle", ["٠،٠", "٢"]);
   await until(() => shapeCount("circle"), "create exact circle");
+  await saved();
+  await evaluate("window.circleComparisonFile='';const circleArchive=URL.createObjectURL.bind(URL);URL.createObjectURL=blob=>{if(blob.type==='application/json')blob.text().then(value=>window.circleComparisonFile=value);return circleArchive(blob)}");
+  await click(button("Save Drawing File"), "save circle comparison fixture");
+  const circleReference = JSON.parse(await until(() => evaluate("window.circleComparisonFile"), "circle comparison archive"));
+  const circleCenter = circleReference.document.entities[0].points[0];
+  circleReference.document.entities[0].points = [
+    { x: circleCenter.x - 3 / 1000, y: circleCenter.y - 4 / 700 },
+    { x: circleCenter.x + 22 / 1000, y: circleCenter.y - 4 / 700 },
+  ];
+  await click(button("Compare Drawing", ribbon), "open circle comparison");
+  await until(() => evaluate(`Boolean(${comparisonDialog}?.open)`), "circle comparison dialog");
+  await evaluate(`(()=>{
+    const input=${comparisonDialog}.querySelector('input[type=file]');
+    const data=new DataTransfer();
+    data.items.add(new File([${JSON.stringify(JSON.stringify(circleReference))}],"circle-reference.cadstudio"));
+    input.files=data.files;
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+    const tolerance=${comparisonDialog}.querySelector('[inputmode=decimal]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(tolerance,"0.25");
+    tolerance.dispatchEvent(new Event("input",{bubbles:true}));
+  })()`);
+  await click(button("Compare revisions", comparisonDialog), "compare circle revisions");
+  await until(() => evaluate(`["Modified circle","Center displacement 5 mm","Radius change -5 mm"].every(label=>${comparisonDialog}.textContent.includes(label))`), "circle displacement and signed radius displayed");
+  await key("Escape", 27);
+  await until(() => evaluate(`!${comparisonDialog}`), "close circle comparison");
+  console.log("PASS circle comparison displays 5 mm center displacement and -5 mm radius change");
   for (const [name, geometry, values, closed] of [
     ["Rectangle", "rect", ["-12,-2", "@4,3"]],
     ["Polyline", "polyline", ["-10,8\n@6,0\n@0,4"], true],

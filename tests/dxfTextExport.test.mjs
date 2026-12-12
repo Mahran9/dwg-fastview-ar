@@ -47,6 +47,22 @@ test("independent DXF parser reads UTF-8 TEXT baseline and MTEXT reference box i
   }
 });
 
+test("DXF keeps Arabic words, mixed identifiers and line breaks in logical order",()=>{
+  const plain="خارج النافذة";
+  const mixed="خَارِجُ النَّافِذَةِ CAD-42";
+  const multiline="مدخل شمالي 120\nمخرج جنوبي 250";
+  const cases=[[plain,false],[plain,true],[mixed,false],[mixed,true],[multiline,true]];
+  const entities=cases.map(([value,paragraph])=>({
+    ...text,text:value,textStyle:{...text.textStyle,...(paragraph?{paragraph:{width:440,spacing:1.5}}:{})},
+  }));
+  const file=blockDxf(entities,[],layers,"mm");
+  for(const parsed of [readDxfText(file).parsed,new DxfParser().parseSync(file)]){
+    assert.equal(parsed.header.$INSUNITS,4);
+    assert.deepEqual(parsed.entities.map(e=>e.type),["TEXT","MTEXT","TEXT","MTEXT","MTEXT"]);
+    assert.deepEqual(parsed.entities.map(e=>cleanCadText(e.text)),cases.map(([value])=>value));
+  }
+});
+
 test("long MTEXT groups reassemble and invalid styled text rejects the whole file",()=>{
   const paragraph={...text,text:"مدخل A-42 ".repeat(70)+"نهاية",textStyle:{...text.textStyle,paragraph:{width:200,spacing:1.5}}};
   const dxf=blockDxf([paragraph],[],layers,"mm");

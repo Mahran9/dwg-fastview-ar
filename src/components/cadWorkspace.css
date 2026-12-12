@@ -39,19 +39,10 @@
 .cad-utilities > button:disabled {color:#e6bd76}
 .cad-quick {display:flex;align-items:center;gap:2px;flex:none}
 .cad-quick svg,.cad-utilities > button svg,.cad-document svg {width:16px;height:16px}
-.brand-studio {
-  background-image:linear-gradient(135deg,#123d78,#335b91);
-  background-clip:text;
-  color:transparent;
-}
-.dark .brand-studio,[data-theme="dark"] .brand-studio,.cad-wordmark .brand-studio {
-  background-image:linear-gradient(135deg,#a3cbff,#618fdf);
-}
-@media(forced-colors:active) {
-  .brand-studio {color:inherit}
-}
+.brand-studio {color:#087e77}
+.dark .brand-studio,[data-theme="dark"] .brand-studio {color:#50dfd2}
 .cad-wordmark {display:flex;align-items:center;gap:4px;margin:0 10px;color:#fff;letter-spacing:.1px;font:700 14px system-ui}
-.cad-wordmark .brand-studio {font-weight:550}
+.cad-wordmark .brand-studio {color:var(--accent);font-weight:550}
 .cad-wordmark img {width:20px;height:20px;flex:none}
 .cad-quick button:disabled {opacity:.4}
 .cad-utilities .cad-command {background:#1d2c40;border-color:#354a63;padding:0 10px;color:#cfe2fb}

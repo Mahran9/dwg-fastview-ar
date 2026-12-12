@@ -1,10 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 32 32">
-  <defs>
-    <linearGradient id="cad-brand" x2="100%" y2="100%">
-      <stop stop-color="#0b306d"/>
-      <stop offset="1" stop-color="#30353c"/>
-    </linearGradient>
-  </defs>
-  <rect width="32" height="32" rx="7" fill="url(#cad-brand)"/>
-  <path fill="#dcd9cc" d="M4 27 14.7 5H18.6L28 27H22.9L16.5 12.2 11.5 22.8H18.6L20.3 27Z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#101a29"/><path fill="#50dfd2" d="M2 29 14.5 3H19L30 29H24L16.6 11.5 10.7 24H19L21 29Z"/></svg>

@@ -170,7 +170,7 @@ async function run() {
   assert.equal(await evaluate("document.documentElement.lang"), "en");
   assert.equal(await evaluate("document.documentElement.dir"), "ltr");
   assert.equal(await evaluate("document.title"),"CAD Studio");
-  assert(await evaluate("document.querySelector('link[rel=icon]').href.includes('/icon.svg?v=14')"));
+  assert(await evaluate("document.querySelector('link[rel=icon]').href.includes('/icon.svg?v=15')"));
   if(process.argv.includes("--layout-proof") || process.argv.includes("--dwg-proof")){
     const ready=async expr=>until(()=>evaluate("Boolean("+expr+")"),expr,120);
     const set=async (css,v)=>evaluate(`(()=>{const el=document.querySelector('${css}');
@@ -448,10 +448,11 @@ async function run() {
     const nameStyle=await evaluate(`(()=>{
       const cad=getComputedStyle(document.querySelector('.cad-wordmark'));
       const studio=getComputedStyle(document.querySelector('.cad-wordmark .brand-studio'));
-      return [cad.color,cad.backgroundImage,studio.backgroundImage,studio.backgroundClip];
+      const drawIcon=getComputedStyle(document.querySelector('[data-panel=draw] svg'));
+      return [cad.color,studio.color,studio.backgroundImage,drawIcon.color];
     })()`);
-    assert.deepEqual(nameStyle,["rgb(255, 255, 255)","none","linear-gradient(135deg, rgb(163, 203, 255), rgb(97, 143, 223))","text"]);
-    assert(await evaluate("document.querySelector('.cad-wordmark img').src.endsWith('/icon.svg?v=14')"));
+    assert.deepEqual(nameStyle,["rgb(255, 255, 255)","rgb(87, 222, 207)","none","rgb(89, 221, 207)"]);
+    assert(await evaluate("document.querySelector('.cad-wordmark img').src.endsWith('/icon.svg?v=15')"));
     await shot("workspace-en");
     const coverage={};
     for(const label of ["View","Measure","Markup","Export"]){

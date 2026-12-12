@@ -1025,7 +1025,7 @@ export default function App() {
             <div className="flex items-center justify-between w-full min-w-0 gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="brand-icon">
-                  <img src="/icon.svg?v=14" width="36" height="36" alt="" />
+                  <img src="/icon.svg?v=15" width="36" height="36" alt="" />
                 </div>
                 <div className="brand-text min-w-0">
                   <h1 className="brand-title truncate"><span dir="ltr">CAD <span className="brand-studio">Studio</span></span></h1>

@@ -1028,7 +1028,7 @@ export default function App() {
                   <img src="/icon.svg?v=14" width="36" height="36" alt="" />
                 </div>
                 <div className="brand-text min-w-0">
-                  <h1 className="brand-title truncate"><span className="cad-brand-name" dir="ltr">CAD Studio</span></h1>
+                  <h1 className="brand-title truncate"><span dir="ltr">CAD <span className="brand-studio">Studio</span></span></h1>
                   <p className="brand-subtitle text-xs">{tr("عارض المخططات الهندسية")}</p>
                 </div>
               </div>

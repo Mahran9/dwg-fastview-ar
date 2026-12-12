@@ -445,7 +445,12 @@ async function run() {
     assert.deepEqual(buttonAppearance.slice(4),["15px","51px"]);
     await size(1366,900);
     await click(button("New Drawing",home),"blank");
-    assert.equal(await evaluate("getComputedStyle(document.querySelector('.cad-wordmark')).backgroundImage"),buttonAppearance[0]);
+    const nameStyle=await evaluate(`(()=>{
+      const cad=getComputedStyle(document.querySelector('.cad-wordmark'));
+      const studio=getComputedStyle(document.querySelector('.cad-wordmark .brand-studio'));
+      return [cad.color,cad.backgroundImage,studio.backgroundImage,studio.backgroundClip];
+    })()`);
+    assert.deepEqual(nameStyle,["rgb(255, 255, 255)","none","linear-gradient(135deg, rgb(163, 203, 255), rgb(97, 143, 223))","text"]);
     assert(await evaluate("document.querySelector('.cad-wordmark img').src.endsWith('/icon.svg?v=14')"));
     await shot("workspace-en");
     const coverage={};

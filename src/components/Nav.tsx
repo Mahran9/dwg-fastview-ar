@@ -46,7 +46,7 @@ export const SideNav: React.FC<SideProps> = ({ tab, onTab, counts }) => (
     <div className="flex items-center gap-2.5 px-1 pt-1">
       <img src="/icon.svg?v=14" alt="" width={36} height={36} className="w-9 h-9 rounded-xl" />
       <div className="leading-tight">
-        <div className="font-extrabold"><span className="cad-brand-name">{getLang() === "ar" ? "مُصمّم المخططات" : "CAD Studio"}</span></div>
+        <div className="font-extrabold text-slate-900">{getLang() === "ar" ? "مُصمّم المخططات" : <span dir="ltr">CAD <span className="brand-studio">Studio</span></span>}</div>
         <div className="text-[11px] text-slate-500 font-semibold">{tr("عارض المخططات الهندسية")}</div>
       </div>
     </div>

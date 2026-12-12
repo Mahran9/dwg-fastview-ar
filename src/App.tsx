@@ -44,6 +44,7 @@ import { downloadBlob } from "./utils/viewerExport";
 import { catalog, initBuiltInTools } from "./cad/registry/toolCatalog";
 import { toggleTheme, effectiveTheme, getPref, initTheme, setThemePreference, type ThemePref } from "./theme";
 import { SettingsDialog } from "./components/SettingsDialog";
+import { version as appVersion } from "../package.json";
 import { t as tr, td, getLang, setLang, dir, applyLang, LANGUAGE_CHANGE_EVENT } from "./i18n";
 import type { BlueprintSheet, DisciplineType, DrawingEntityProperties, MeasurementPin, SheetMarkup } from "./types";
 import { dxfImportMessage, DXF_OPENED_EVENT, openDxfImport } from "./utils/cad/openDxfImport";
@@ -244,6 +245,19 @@ export default function App() {
   const [dragActive, setDragActive] = useState(false);
   const [dark, setDark] = useState(() => effectiveTheme() === "dark");
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState("app");
+  const [drawingGrid, setDrawingGrid] = useState(() => {
+    try { return localStorage.getItem("cad-default-grid") !== "0"; } catch { return true; }
+  });
+  const [draftingHints, setDraftingHints] = useState(() => {
+    try { return localStorage.getItem("cad-drafting-hints") === "1"; } catch { return false; }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("cad-default-grid", drawingGrid ? "1" : "0");
+      localStorage.setItem("cad-drafting-hints", draftingHints ? "1" : "0");
+    } catch { /* Storage is optional. */ }
+  }, [drawingGrid, draftingHints]);
   const [themePreference, setThemeChoice] = useState(getPref);
   useEffect(()=>{
     const update=()=>{setDark(effectiveTheme()==="dark");setThemeChoice(getPref());};
@@ -932,6 +946,17 @@ export default function App() {
             </button>
             <button type="button" onClick={()=>setAppearanceOpen(true)} aria-label={tr("إعدادات المظهر")} title={tr("إعدادات المظهر")} className="btn btn-icon"><Settings size={16}/></button>
             {appearanceOpen && <SettingsDialog title={tr("إعدادات المظهر")} close={()=>setAppearanceOpen(false)}>
+              <label>{tr("قسم الإعدادات")}
+                <select value={settingsSection} onChange={e=>setSettingsSection(e.target.value)}>
+                  <option value="app">{tr("إعدادات التطبيق")}</option>
+                  <option value="tools">{tr("إعدادات الأدوات")}</option>
+                  <option value="usage">{tr("دليل الاستخدام")}</option>
+                  <option value="assistant">{tr("إعدادات المساعد الذكي")}</option>
+                  <option value="about">{tr("حول التطبيق")}</option>
+                  <option value="privacy">{tr("سياسة الخصوصية")}</option>
+                </select>
+              </label>
+              {settingsSection === "app" && <>
               <label>
                 {tr("مظهر التطبيق")}
                 <select value={themePreference} onChange={e=>setThemePreference(e.target.value as ThemePref)}>
@@ -940,6 +965,20 @@ export default function App() {
                   <option value="dark">{tr("الوضع الليلي")}</option>
                 </select>
               </label>
+              <label>{tr("اللغة")}<select value={langEn ? "en" : "ar"} onChange={e=>handleLanguageSelect(e.target.value as "ar" | "en")}>
+                <option value="ar">العربية</option><option value="en">English</option>
+              </select></label></>}
+              {settingsSection === "tools" && <label>
+                <input type="checkbox" checked={drawingGrid} onChange={e=>setDrawingGrid(e.target.checked)}/>
+                {tr("إظهار الشبكة عند فتح مساحة الرسم")}
+              </label>}
+              {settingsSection === "usage" && <p>{tr("اختر أداة رسم ثم عيّن النقاط على اللوحة. اسحب بزر العجلة للتحريك، ومرّر العجلة للتكبير، واضغط Esc لإلغاء العملية.")}</p>}
+              {settingsSection === "assistant" && <>
+                <label><input type="checkbox" checked={draftingHints} onChange={e=>setDraftingHints(e.target.checked)}/>{tr("إرشادات رسم سياقية")}</label>
+                <p>{tr("تعمل الإرشادات محليًا. المساعد السحابي غير متاح في مساحة الرسم الحالية.")}</p>
+              </>}
+              {settingsSection === "about" && <p>CAD Studio · <bdi>{appVersion}</bdi></p>}
+              {settingsSection === "privacy" && <p>{tr("تُقرأ ملفات الرسم وتُقارن داخل المتصفح. تُحفظ المسودات والإعدادات على هذا الجهاز. يمكنك حذفها من إعدادات بيانات الموقع في المتصفح.")}</p>}
             </SettingsDialog>}
             <div className="relative" ref={languageMenuRef}>
               <button
@@ -1215,6 +1254,8 @@ export default function App() {
                   canUndoDrawing={!!activeDrawing?.undo.length}
                   drawingUnits={activeDrawing?.units ?? "unitless"}
                   drawingLayers={activeDrawing}
+                  drawingGrid={drawingGrid}
+                  draftingHints={draftingHints}
                   onExplodeBlocks={ids=>{
                     if(!activeDrawing) return false;
                     const next=explodeBlocks(activeDrawing,activeDrawing.revision,ids,crypto.randomUUID());

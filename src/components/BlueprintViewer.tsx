@@ -227,6 +227,8 @@ interface BlueprintViewerProps {
   onDrawingToolActivated: () => void;
   drawnElements: DrawnElement[];
   drawingLayers?: DrawingDocument;
+  drawingGrid: boolean;
+  draftingHints: boolean;
   onSavePresets?:(items:import("../cad/paperPresets").PaperPreset[])=>boolean;
   onEditableCopy?:(visibility:Record<string,boolean>,exportOnly?:boolean)=>void;
   onExplodeBlocks:(ids:ReadonlySet<string>)=>boolean;
@@ -397,6 +399,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   onDrawingToolActivated,
   drawnElements,
   drawingLayers,
+  drawingGrid,
+  draftingHints,
   onPrecisionEdit,
   onModifyDrawing,
   onExplodeBlocks,
@@ -618,7 +622,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [polarIncrement, setPolarIncrement] = useState(45);
   const togglePolar = () => { if (!polarOn) setOrthoOn(false); setPolarOn(!polarOn); };
   const toggleOrtho = () => { if (!orthoOn) setPolarOn(false); setOrthoOn(!orthoOn); };
-  const [showGrid, setShowGrid] = useState(isTemporaryDrawing);
+  const [showGrid, setShowGrid] = useState(isTemporaryDrawing && drawingGrid);
   useEffect(() => { try { localStorage.setItem("qto-snap-modes", JSON.stringify(snapModes)); } catch { /* private mode */ } }, [snapModes]);
   /** Where the next point would land (stage px), shown as a snap marker and a rubber band. */
   const [hover, setHover] = useState<{ p: { x: number; y: number }; kind: string | null } | null>(null);
@@ -1124,6 +1128,9 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     ? draftScreenPoint({ x: activePoints[0].x * STAGE_W, y: activePoints[0].y * STAGE_H })
     : null;
   const nativeLineEnd = loupe ? draftScreenPoint(loupe.p) : draftCrosshair;
+  const nativePreviewMode = isTemporaryDrawing && ["drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline"].includes(toolMode);
+  const shapeAnchor = nativePreviewMode && activePoints[0]
+    ? draftScreenPoint({ x: activePoints[0].x * STAGE_W, y: activePoints[0].y * STAGE_H }) : null;
   const gripEntity = isTemporaryDrawing && toolMode === "select" && selectedDrawnIndex !== null ? drawnElements[selectedDrawnIndex] : undefined;
   const gripPoints = gripEntity && !hiddenDraftLayers.has(gripEntity.layerId ?? "0") &&
     ["line", "rect", "circle", "arc", "polyline"].includes(gripEntity.type) ? gripEntity.points : [];
@@ -1314,7 +1321,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     if (lp && lp.id === e.pointerId) {
       loupeRef.current = null;
       setLoupe(null);
-      if (e.type === "pointerup") addPointAt(lp.p);
+      if (e.type === "pointerup") addPointAt(resolvePoint(stagePxAt(e.clientX, e.clientY), draftPointAt(e.clientX, e.clientY)).p);
       suppressClickRef.current = true;
     }
     if (toolMode === "zoomWindow" && zoomWindow) {
@@ -2859,6 +2866,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         setActivePoints([]);
         return;
       }
+      if (e.target === containerRef.current && hover && isTemporaryDrawing && DRAFT_POINT_MODES.includes(toolMode)) {
+        stop();
+        addPointAt(hover.p);
+        return;
+      }
       finishMeasure();
     }
     else if (((e.ctrlKey || e.metaKey) && k === "z" && !e.shiftKey) || e.key === "Backspace") {
@@ -3075,7 +3087,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       ? (activePoints.length ? placeRadial(dimensionTool,radialSource,activePoints[0],placement,dimPrecision,dimStyle) : null)
       : activePoints.length===2 ? placeDimension(dimensionTool,activePoints,placement,dimPrecision,dimStyle,dimAxis) : null;
   // Camera and cursor updates reuse the same SVG entities until geometry or rendering inputs change.
-  const draftGeometry = useMemo(() => drawnElements.map((el, i) => {
+  const renderDraft = useMemo(() => (el: DrawnElement, i: number) => {
     if (hiddenDraftLayers.has(el.layerId ?? "0")) return null;
     const isSelected = i === selectedDrawnIndex || (el.id && windowIds.has(el.id));
     if(el.hatch) return <HatchGraphics key={i} element={el} zoom={zoom} selected={!!isSelected}/>;
@@ -3097,12 +3109,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       const cx = el.points[0].x * draftWidth;
       const cy = el.points[0].y * draftHeight;
       const [center, edge] = el.points;
-      const r = Math.hypot((edge.x - center.x) * draftWidth, (edge.y - center.y) * (engineeringUnit ? draftHeight : draftWidth));
+      const r = Math.hypot((edge.x - center.x) * draftWidth, (edge.y - center.y) * draftHeight);
       return <circle key={i} cx={cx} cy={cy} r={r} stroke={color} fill="none" strokeWidth={sw} />;
     }
     if (el.type === "arc") {
       const [center, start, end] = el.points.map(({ x, y }) => ({ x: x * draftWidth, y: y * draftHeight }));
-      const arc = draftArc(center, start, end, engineeringUnit ? 1 : draftWidth / draftHeight);
+      const arc = draftArc(center, start, end, 1);
       return <path key={i} data-plot-arc={[center.x,center.y,arc.radius,arc.angle,arc.sweep].join(" ")} d={`M ${arc.start.x} ${arc.start.y} A ${arc.radius} ${arc.radius} 0 ${arc.sweep > Math.PI ? 1 : 0} 0 ${arc.end.x} ${arc.end.y}`} stroke={color} fill="none" strokeWidth={sw} />;
     }
     if (el.type === "ellipse") {
@@ -3284,11 +3296,20 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       );
     }
     return null;
-  }), [blockParts,drawnElements, hiddenDraftLayers, selectedDrawnIndex, windowIds, draftWidth, draftHeight, engineeringUnit, zoom]);
+  }, [blockParts, hiddenDraftLayers, selectedDrawnIndex, windowIds, draftWidth, draftHeight, engineeringUnit, zoom]);
+  const draftGeometry = useMemo(() => drawnElements.map(renderDraft), [drawnElements, renderDraft]);
+  const draftPreviewTypes = { drawRect: "rect", drawCircle: "circle", drawArc: "arc", drawEllipse: "ellipse", drawPolyline: "polyline" } as const;
+  const previewType = nativePreviewMode ? draftPreviewTypes[toolMode as keyof typeof draftPreviewTypes] : undefined;
+  const previewPoints = placement ? [...activePoints, placement] : [];
+  const preview = !isDragging && previewType && previewPoints.length >= 2
+    ? renderDraft({ type: previewPoints.length === 2 && (previewType === "arc" || previewType === "ellipse") ? "line" : previewType,
+      points: previewPoints, color: cadDark ? "#8ff7ed" : "#006c66" }, -1)
+    : null;
   const paintOrder=useMemo(()=>drawnElements.some(el=>el.hatch)
     ? [...draftGeometry.filter((_,i)=>drawnElements[i].hatch),...draftGeometry.filter((_,i)=>!drawnElements[i].hatch)]
     : draftGeometry,[draftGeometry,drawnElements]);
   const svgContent = "";
+  const [toolGroups, setToolGroups] = useState<HTMLElement[]>([]);
 
   return (
     <div ref={rootRef} className="flex flex-col flex-1 h-full w-full overflow-hidden relative" style={{ background: "var(--surface)" }}>
@@ -3404,6 +3425,22 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             <button onClick={handleZoomIn} className="hidden sm:grid h-7 w-7 place-items-center rounded-lg border border-border-subtle text-text-muted hover:bg-surface-panel hover:text-accent-primary transition-colors" title={tr("تكبير")} aria-label={tr("تكبير")}><ZoomIn className="w-4 h-4" /></button>
           </div>
         </div>
+        {!folded && <details key={ribbon} className="px-2 py-1 text-xs text-text"
+          onToggle={e => {
+            if (e.currentTarget.open) setToolGroups(Array.from(toolsRef.current?.querySelectorAll<HTMLElement>("[data-panel]") ?? []));
+          }}>
+          <summary className="cursor-pointer">{tr("قائمة الأدوات")}</summary>
+          <div className="flex flex-wrap gap-1 py-1">
+            {toolGroups.map(group =>
+              <button type="button" key={group.dataset.panel} className="btn btn-outline"
+                onClick={e => {
+                  group.scrollIntoView({ block: "nearest", inline: "start" });
+                  group.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+                  e.currentTarget.closest("details")?.removeAttribute("open");
+                }}>{group.getAttribute("aria-label")}</button>
+            )}
+          </div>
+        </details>}
         <div className="cad-scroll" hidden={folded}>
           <button className="cad-page" data-page="start" disabled={!overflow.start} aria-label={tr("الأدوات السابقة")} onClick={()=>scrollTools(false)}>{isRtl?<ChevronRight/>:<ChevronLeft/>}</button>
         <div ref={toolsRef} id="viewer-ribbon-tools" data-ribbon={ribbon} dir={dir()} className="flex flex-nowrap items-start gap-1 min-w-0 px-4 py-1 rib-toolbar overflow-x-auto scroll-smooth" role="toolbar" aria-label={RIBBONS.find((r) => r[0] === ribbon)?.[1]} style={{ scrollPadding: "0 2rem" }}>
@@ -3760,6 +3797,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         ref={containerRef}
         data-model-space={isTemporaryDrawing ? (cadDark?"dark":"light"):undefined}
         role="region"
+        tabIndex={0}
         aria-label={tr("لوحة الرسم")}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -3779,14 +3817,20 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           : draftCrosshair || (POINT_MODES.includes(toolMode) && hover) ? "cursor-none" : "cursor-crosshair"
         }`}
       >
-        {(draftCrosshair || nativeLineStart) && <svg aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 h-full w-full">
+        {preview && <svg data-shape-preview aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 h-full w-full"
+          style={engineeringOverlayStyle} strokeDasharray="5 3">{preview}</svg>}
+        {(draftCrosshair || nativeLineStart || shapeAnchor) && <svg aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 h-full w-full">
+          {shapeAnchor && <rect x={shapeAnchor.x - 3} y={shapeAnchor.y - 3} width="6" height="6" fill="none" stroke={cadDark ? "#8ff7ed" : "#006c66"}/>}
           {nativeLineStart && <>
             {nativeLineEnd && <line data-draft-line-preview x1={nativeLineStart.x} y1={nativeLineStart.y} x2={nativeLineEnd.x} y2={nativeLineEnd.y} stroke={cadDark ? "#65e2db" : "#087f79"} strokeDasharray="5 3"/>}
             <rect x={nativeLineStart.x - 3} y={nativeLineStart.y - 3} width="6" height="6" fill="none" stroke={cadDark ? "#65e2db" : "#087f79"}/>
           </>}
           {draftCrosshair && <path data-draft-crosshair transform={`translate(${draftCrosshair.x} ${draftCrosshair.y})`}
-            d="M-18 0H-4M4 0H18M0 -18V-4M0 4V18" fill="none" stroke={cadDark ? "#e1edf5" : "#263e53"}/>}
+            d="M-18 0H-3M3 0H18M0 -18V-3M0 3V18M-1 0H1" fill="none" strokeWidth="1.5" stroke={cadDark ? "#ffffff" : "#152b40"}/>}
         </svg>}
+        {draftingHints && nativePreviewMode && <p className="pointer-events-none absolute bottom-2 end-2 z-20 rounded bg-surface-panel px-2 py-1 text-xs text-text">
+          {tr(activePoints.length ? "حرّك المؤشر واضغط لتثبيت النقطة التالية." : "اضغط على اللوحة لتحديد نقطة البداية.")}
+        </p>}
       {showLayersDropdown && drawingLayers && (
         <section aria-label={tr("طبقات المخطط")} className="cad-layer-palette" data-native-layer-palette onPointerDown={e=>e.stopPropagation()} onPointerUp={e=>e.stopPropagation()} onPointerMove={e=>e.stopPropagation()} onClick={e=>e.stopPropagation()} onWheel={e=>e.stopPropagation()}>
           <div className="flex items-center justify-between gap-2">
@@ -3892,7 +3936,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           let position = point;
           if (gripEntity.type === "arc" && index === 2) {
             const [center, start, end] = gripPoints.map(({ x, y }) => ({ x: x * draftWidth, y: y * draftHeight }));
-            const arc = draftArc(center, start, end, engineeringUnit ? 1 : draftWidth / draftHeight);
+            const arc = draftArc(center, start, end, 1);
             position = { x: arc.end.x / draftWidth, y: arc.end.y / draftHeight };
           }
           const { x, y } = gripPosition(position);
@@ -4072,12 +4116,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             )}
           </svg>
 
-          {!dimensionTool && !nativeLineStart && activePoints.map((pt, idx) => (
+          {!dimensionTool && !nativeLineStart && !nativePreviewMode && activePoints.map((pt, idx) => (
             <div key={`a${idx}`} className="absolute z-20 w-3.5 h-3.5 rounded-full bg-teal-500 ring-2 ring-white pointer-events-none" style={{ left: pt.x * STAGE_W, top: pt.y * STAGE_H, transform: `translate(-50%, -50%) rotate(${-rot * 90}deg) scale(${1 / zoom})` }} />
           ))}
 
           {/* Live preview rubber-band line (from last point to hovered/snapped position) */}
-          {!dimensionTool && !nativeLineStart && previewPt && toolMode !== "count" && activePoints.length > 0 && (
+          {!dimensionTool && !nativeLineStart && !nativePreviewMode && previewPt && toolMode !== "count" && activePoints.length > 0 && (
             <div className="absolute z-10 pointer-events-none" style={{ left: previewPt.x * STAGE_W, top: previewPt.y * STAGE_H, transform: `translate(-50%, -50%) rotate(${-rot * 90}deg) scale(${1 / zoom})` }}>
               <svg width={STAGE_W} height={STAGE_H} viewBox={`0 0 ${STAGE_W} ${STAGE_H}`} className="absolute inset-0 pointer-events-none">
                 {toolMode === "radius" && activePoints.length === 2

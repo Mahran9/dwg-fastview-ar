@@ -69,12 +69,12 @@ export function buildDraftPicking(elements: readonly DrawnElement[], hidden: Rea
     let arc: Shape["arc"];
     let ellipse: Shape["ellipse"];
     if (element.type === "circle" && b) {
-      const radius = Math.hypot(b.x - a.x, (b.y - a.y) * (physical ? 1 : width / height));
+      const radius = Math.hypot(b.x - a.x, b.y - a.y);
       circle = { center: a, radius };
       snaps.push({ p: a, kind: "center" });
       if (radius) for (const angle of QUADRANTS) snaps.push({ p: polarPoint(a, radius, angle), kind: "quadrant" });
     } else if (element.type === "arc" && b && c) {
-      arc = draftArc(a, b, c, physical ? 1 : width / height);
+      arc = draftArc(a, b, c, 1);
       const { angle, sweep, radius, start, end, mid } = arc;
       vertices.splice(0, vertices.length, start, end);
       for (const quadrant of QUADRANTS) {

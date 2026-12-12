@@ -3097,6 +3097,23 @@ export const EN: Record<string, string> = {
 
 Object.assign(EN, EN_CAD);
 Object.assign(EN, {
+  "قسم الإعدادات": "Settings section",
+  "إعدادات التطبيق": "App Settings",
+  "إعدادات الأدوات": "Tool Settings",
+  "دليل الاستخدام": "User Guide",
+  "إعدادات المساعد الذكي": "Assistant Settings",
+  "حول التطبيق": "About",
+  "سياسة الخصوصية": "Privacy Policy",
+  "إظهار الشبكة عند فتح مساحة الرسم": "Show the grid when opening the drafting workspace",
+  "اختر أداة رسم ثم عيّن النقاط على اللوحة. اسحب بزر العجلة للتحريك، ومرّر العجلة للتكبير، واضغط Esc لإلغاء العملية.": "Choose a drawing tool and place points on the canvas. Drag with the middle button to pan, scroll to zoom, and press Esc to cancel.",
+  "إرشادات رسم سياقية": "Contextual drafting hints",
+  "تعمل الإرشادات محليًا. المساعد السحابي غير متاح في مساحة الرسم الحالية.": "Drafting hints run locally. A cloud assistant is unavailable in this workspace.",
+  "تُقرأ ملفات الرسم وتُقارن داخل المتصفح. تُحفظ المسودات والإعدادات على هذا الجهاز. يمكنك حذفها من إعدادات بيانات الموقع في المتصفح.": "Drawings are read and compared in your browser. Drafts and settings are stored on this device. You can clear them in your browser's site data settings.",
+  "قائمة الأدوات": "Tool Groups",
+  "حرّك المؤشر واضغط لتثبيت النقطة التالية.": "Move the pointer and click to place the next point.",
+  "اضغط على اللوحة لتحديد نقطة البداية.": "Click the canvas to place the first point.",
+});
+Object.assign(EN, {
   "مقارنة المخطط": "Compare Drawing",
   "اختر ملف CAD Studio محفوظًا من المخطط نفسه. النسخة المفتوحة هي النسخة المعدّلة.": "Choose a saved CAD Studio file from the same drawing. The open drawing is the revised version.",
   "النسخة المرجعية": "Reference revision",

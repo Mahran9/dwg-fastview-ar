@@ -434,7 +434,9 @@ async function run() {
       await until(async()=>await theme()===desired,"theme "+desired);
     };
     await click(query('button[aria-label="Appearance Settings"]'),"open appearance settings");
-    const settingsTheme=query(".cad-settings select");
+    const settingsTheme=query(".cad-settings label:nth-of-type(2) select");
+    const settingsSection=query(".cad-settings label:first-of-type select");
+    assert.equal(await evaluate(settingsSection+".options.length"),6);
     await evaluate(`(()=>{const field=${settingsTheme};field.value="auto";field.dispatchEvent(new Event("change",{bubbles:true}));})()`);
     assert.equal(await evaluate('localStorage.getItem("dwg-theme")'),"auto");
     await key("Escape",27);
@@ -636,6 +638,10 @@ async function run() {
   await capture("cad-acceptance-desktop.png");
   await click(button("New Drawing", home), "new drawing");
   await until(() => evaluate("Boolean(" + stage + ")"), "blank stage");
+  const toolGroups = query(".studio-viewer-ribbon details:has(> summary)");
+  await click(`${toolGroups}.querySelector("summary")`, "open tool groups");
+  await click(button("Draw",toolGroups), "jump to the drawing tools");
+  await until(() => evaluate(`!${toolGroups}.open && Boolean(document.activeElement.closest('[data-panel="draw"]'))`), "drawing group receives focus");
   assert.equal(await shapeCount("line"), 0);
   assert.equal(await evaluate(button("Line", ribbon) + ".getAttribute('aria-pressed')"), "false");
   await back();
@@ -650,6 +656,20 @@ async function run() {
     await key("Escape", 27);
     await pointer(0.48, 0.38);
     assert.equal(await shapeCount(shape), 0, tool + " cancels the first point");
+    if (tool !== "Line") {
+      const next = await evaluate(`(()=>{const bounds=${stage}.getBoundingClientRect();return {x:bounds.left+bounds.width*.60,y:bounds.top+bounds.height*.57}})()`);
+      await cdp("Input.dispatchMouseEvent",{type:"mouseMoved",...next});
+      await until(()=>evaluate(`Boolean(document.querySelector('[data-shape-preview] ${shape}') && document.querySelector('[data-draft-crosshair]'))`),tool+" cursor and live shape");
+      assert(await evaluate(`(()=>{
+        const bounds=${stage}.getBoundingClientRect();
+        const crosshair=document.querySelector('[data-draft-crosshair]').transform.baseVal.getItem(0).matrix;
+        const preview=document.querySelector('[data-shape-preview] ${shape}');
+        if(Math.hypot(bounds.left+crosshair.e-${next.x},bounds.top+crosshair.f-${next.y})>1)return false;
+        return ${JSON.stringify(shape)}==="circle"
+          ? Math.abs(Math.hypot(crosshair.e-preview.cx.baseVal.value,crosshair.f-preview.cy.baseVal.value)-preview.r.baseVal.value)<1
+          : Math.hypot(crosshair.e-preview.x.baseVal.value-preview.width.baseVal.value,crosshair.f-preview.y.baseVal.value-preview.height.baseVal.value)<1;
+      })()`));
+    }
     await pointer(0.60, 0.57);
     await until(() => shapeCount(shape), tool + " entity");
     assert.equal(await shapeCount(shape), 1);

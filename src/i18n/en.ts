@@ -3097,6 +3097,29 @@ export const EN: Record<string, string> = {
 
 Object.assign(EN, EN_CAD);
 Object.assign(EN, {
+  "مقارنة المخطط": "Compare Drawing",
+  "اختر ملف CAD Studio محفوظًا من المخطط نفسه. النسخة المفتوحة هي النسخة المعدّلة.": "Choose a saved CAD Studio file from the same drawing. The open drawing is the revised version.",
+  "النسخة المرجعية": "Reference revision",
+  "السماحية بالمليمتر": "Tolerance in millimeters",
+  "قارن النسختين": "Compare revisions",
+  "جارٍ المقارنة": "Comparing",
+  "اختر نسخة من المستند نفسه.": "Choose a revision of the same drawing.",
+  "حدّد وحدة هندسية في النسختين.": "Set an engineering unit in both revisions.",
+  "أدخل سماحية موجبة بالمليمتر.": "Enter a positive tolerance in millimeters.",
+  "تدعم المقارنة حاليًا المستندات التي تحتوي على خطوط فقط.": "Comparison currently supports drawings containing only lines.",
+  "وجدت المقارنة بيانات خطوط غير صالحة.": "The comparison found invalid line data.",
+  "النسخة المرجعية تتجاوز حد حجم الملف.": "The reference revision exceeds the file size limit.",
+  "تعذّرت قراءة نسخة CAD Studio المرجعية.": "The CAD Studio reference revision could not be read.",
+  "إضافة {0} · حذف {1} · تعديل {2} · ضمن السماحية {3}": "Added {0} · Removed {1} · Modified {2} · Within tolerance {3}",
+  "مرئية": "Visible",
+  "مخفية": "Hidden",
+  "قبل": "Before",
+  "بعد": "After",
+  "خط مضاف": "Added line",
+  "خط محذوف": "Removed line",
+  "خط معدّل": "Modified line",
+});
+Object.assign(EN, {
   "ترقيم النص": "Text Numbering",
   "بادئة الترقيم": "Number prefix",
   "الرقم التالي": "Next number",

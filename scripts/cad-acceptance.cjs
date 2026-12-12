@@ -703,6 +703,13 @@ async function run() {
   await capture("cad-acceptance-mobile-ar.png");
   await click(button("خط", home), "Arabic line shortcut");
   await until(() => evaluate("Boolean(" + stage + ")"), "Arabic stage");
+  await click(button("مقارنة المخطط", ribbon), "Arabic comparison button");
+  const arabicComparison = query('dialog[aria-label="مقارنة المخطط"]');
+  await until(() => evaluate(`Boolean(${arabicComparison}?.open)`), "Arabic comparison dialog");
+  assert.equal(await evaluate(`getComputedStyle(${arabicComparison}).direction`), "rtl");
+  assert(await evaluate(`${arabicComparison}.textContent.includes("السماحية بالمليمتر")`));
+  await key("Escape", 27);
+  await until(() => evaluate(`!${arabicComparison}`), "cancel Arabic comparison");
   await back();
   console.log("PASS Arabic RTL, 390px responsive layout, reduced motion, Arabic shortcut");
 
@@ -903,6 +910,33 @@ async function run() {
   await setUnits("cm");
   await until(async () => (await lengthText()) === "50 cm", "same distance converted to centimeters");
   await saved();
+  assert.deepEqual(JSON.parse((await readLocal(precise.document.id)).current).document.entities, precise.document.entities);
+  const comparisonDialog = query('dialog[aria-label="Compare Drawing"]');
+  await click(button("Compare Drawing", ribbon), "open local comparison");
+  await until(() => evaluate(`Boolean(${comparisonDialog}?.open)`), "comparison dialog");
+  const reference = JSON.parse(JSON.stringify(precise));
+  reference.document.entities.pop();
+  await evaluate(`(()=>{
+    const input=${comparisonDialog}.querySelector('input[type=file]');
+    const data=new DataTransfer();
+    data.items.add(new File([${JSON.stringify(JSON.stringify(reference))}],"reference.cadstudio"));
+    input.files=data.files;
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+  })()`);
+  await click(button("Compare revisions", comparisonDialog), "require explicit tolerance");
+  await until(() => evaluate(`${comparisonDialog}.querySelector('[role=alert]')?.textContent.includes("positive tolerance")`), "missing tolerance error");
+  await evaluate(`(()=>{
+    const field=${comparisonDialog}.querySelector('[inputmode=decimal]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,"٠٫٢٥");
+    field.dispatchEvent(new Event("input",{bubbles:true}));
+  })()`);
+  await click(button("Compare revisions", comparisonDialog), "compare the local reference");
+  await until(() => evaluate(`${comparisonDialog}.textContent.includes("Added 1 · Removed 0 · Modified 0 · Within tolerance 1")`), "matching comparison counts");
+  await size(390, 844);
+  await until(() => evaluate(`${comparisonDialog}.getBoundingClientRect().width < innerWidth`), "comparison fits mobile");
+  await key("Escape", 27);
+  await until(() => evaluate(`!${comparisonDialog}`), "cancel comparison");
+  await size(1366, 900);
   assert.deepEqual(JSON.parse((await readLocal(precise.document.id)).current).document.entities, precise.document.entities);
   await tab("Export");
   await evaluate("window.engineeringDxf='';const originalDxf=URL.createObjectURL.bind(URL);URL.createObjectURL=(blob)=>{if(blob.type==='application/dxf')blob.text().then(v=>window.engineeringDxf=v);return originalDxf(blob)}");

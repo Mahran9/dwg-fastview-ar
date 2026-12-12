@@ -1,6 +1,7 @@
 import "./cadWorkspace.css";
 import {PlotDialog} from "./PlotDialog";
 import {SettingsDialog} from "./SettingsDialog";
+import { DrawingComparisonDialog } from "./DrawingComparisonDialog";
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
   Boxes, Box, Scissors, CornerUpRight, Combine, Slash, Spline, Scaling, SquareSplitHorizontal, Terminal,
@@ -112,7 +113,7 @@ import { MiniMap } from "./MiniMap";
 import { StatisticsPanel } from "./StatisticsPanel";
 import { computeDxfStatistics } from "../utils/dxfStatistics";
 import { t as tr, dir, td } from "../i18n";
-import type { DrawingLayers, DrawingPoint, DrawnElement, editDrawingLayers } from "../cad/drawingDocument";
+import type { DrawingDocument, DrawingPoint, DrawnElement, editDrawingLayers } from "../cad/drawingDocument";
 import { MAX_DRAWING_LAYERS, validDrawingLayerName, validTextStyle } from "../cad/drawingDocument";
 import { buildDraftPicking, draftArc, pickDraft, snapDraft, windowDraft } from "../cad/draftPicking";
 import { DRAFT_SAVE_LABELS, type DraftSaveStatus } from "../cad/useDrawingDraftStorage";
@@ -225,7 +226,7 @@ interface BlueprintViewerProps {
   initialDrawingTool?: NewDrawingTool;
   onDrawingToolActivated: () => void;
   drawnElements: DrawnElement[];
-  drawingLayers?: DrawingLayers & {blocks?:readonly BlockDefinition[];presets?:readonly import("../cad/paperPresets").PaperPreset[]};
+  drawingLayers?: DrawingDocument;
   onSavePresets?:(items:import("../cad/paperPresets").PaperPreset[])=>boolean;
   onEditableCopy?:(visibility:Record<string,boolean>,exportOnly?:boolean)=>void;
   onExplodeBlocks:(ids:ReadonlySet<string>)=>boolean;
@@ -510,6 +511,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [entityData, setEntityData] = useState<string[]>([]);
   const [showDimensionSettings, setShowDimensionSettings] = useState(false);
   const [workspaceSettingsOpen, setWorkspaceSettingsOpen] = useState(false);
+  const [comparisonOpen, setComparisonOpen] = useState(false);
   const [dimPrecision, setDimPrecision] = useState(2);
   const [dimAxis,setDimAxis]=useState<"x"|"y">("x");
   const [dimStyle,setDimStyle]=useState<DimensionSpec["style"]>("arrows");
@@ -2817,7 +2819,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   // point, Ctrl+F finds text, F1 help, Ctrl+1 properties, Ctrl+2 measurements, Ctrl+~ command line. Listened in the capture phase so the app's own Ctrl+Z (project undo) waits its turn.
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keyRef.current = (e: KeyboardEvent) => {
-    if (editingText) return;
+    if (editingText || comparisonOpen) return;
     if (e.key==="Enter" && (e.target as HTMLElement | null)?.closest(".cad-panel-close")) return;
     if (e.isComposing || (e.target as HTMLElement | null)?.closest('input,textarea,select,[contenteditable=true]')) return;
     if (e.key === "Escape" && activeGrip) { setActiveGrip(undefined); setHover(null); return; }
@@ -3457,6 +3459,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             </>, "zoom"),
             rbGroup(tr("العرض"), <>
               <button type="button" onClick={()=>setWorkspaceSettingsOpen(true)} className={rbBtn(false)}><SlidersHorizontal size={16}/>{tr("إعدادات الرسم")}</button>
+              {isTemporaryDrawing && drawingLayers && <button type="button" onClick={() => setComparisonOpen(true)} className={rbBtn(false)}><LayersIcon size={16}/>{tr("مقارنة المخطط")}</button>}
               <button onClick={() => setShowLayersDropdown(!showLayersDropdown)} className={rbBtn(showLayersDropdown)}><LayersIcon className="w-4 h-4" />{tr("الطبقات")}</button>
               <button onClick={() => setShowProperties(!showProperties)} className={rbBtn(showProperties)}><Info className="w-4 h-4" />{tr("الخصائص")}</button>
               <button onClick={() => setShowMeasurements(!showMeasurements)} className={rbBtn(showMeasurements)}><ListTodo className="w-4 h-4" />{tr("القياسات")}</button>
@@ -4843,6 +4846,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           </div>
         </div>
       )}
+      {comparisonOpen && drawingLayers && <DrawingComparisonDialog document={drawingLayers} close={() => setComparisonOpen(false)}/>}
       {workspaceSettingsOpen && <SettingsDialog title={tr("إعدادات الرسم")} close={()=>setWorkspaceSettingsOpen(false)}>
         <label><input type="checkbox" checked={cadDark} onChange={e=>setCadDark(e.target.checked)}/>{tr("خلفية داكنة")}</label>
         <label><input type="checkbox" checked={showGrid} onChange={e=>setShowGrid(e.target.checked)}/>{tr("شبكة رسم")}</label>

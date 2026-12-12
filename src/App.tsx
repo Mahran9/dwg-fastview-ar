@@ -13,6 +13,7 @@ import {
   Globe,
   ArrowLeft,
   Search,
+  Settings,
   X,
 } from "lucide-react";
 import { BlueprintViewer, type NewDrawingTool } from "./components/BlueprintViewer";
@@ -41,7 +42,8 @@ import { decodeDrawingSnapshot, DRAWING_EXTENSION, DrawingSnapshotError, encodeD
 import { useDrawingDraftStorage } from "./cad/useDrawingDraftStorage";
 import { downloadBlob } from "./utils/viewerExport";
 import { catalog, initBuiltInTools } from "./cad/registry/toolCatalog";
-import { toggleTheme, effectiveTheme, initTheme } from "./theme";
+import { toggleTheme, effectiveTheme, getPref, initTheme, setThemePreference, type ThemePref } from "./theme";
+import { SettingsDialog } from "./components/SettingsDialog";
 import { t as tr, td, getLang, setLang, dir, applyLang, LANGUAGE_CHANGE_EVENT } from "./i18n";
 import type { BlueprintSheet, DisciplineType, DrawingEntityProperties, MeasurementPin, SheetMarkup } from "./types";
 import { dxfImportMessage, DXF_OPENED_EVENT, openDxfImport } from "./utils/cad/openDxfImport";
@@ -241,6 +243,13 @@ export default function App() {
   const nativeIds = useRef(new Set<string>());
   const [dragActive, setDragActive] = useState(false);
   const [dark, setDark] = useState(() => effectiveTheme() === "dark");
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [themePreference, setThemeChoice] = useState(getPref);
+  useEffect(()=>{
+    const update=()=>{setDark(effectiveTheme()==="dark");setThemeChoice(getPref());};
+    window.addEventListener("dwg-theme",update);
+    return ()=>window.removeEventListener("dwg-theme",update);
+  },[]);
   const [langEn, setLangEn] = useState(getLang() === "en");
   const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
   const [toast, setToast] = useState<{ msg: string; type: "info" | "success" | "error" } | null>(null);
@@ -921,6 +930,17 @@ export default function App() {
             <button onClick={handleThemeToggle} aria-label={dark ? tr("الوضع النهاري") : tr("الوضع الليلي")} title={dark ? tr("الوضع النهاري") : tr("الوضع الليلي")} className="btn btn-icon">
               {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
+            <button type="button" onClick={()=>setAppearanceOpen(true)} aria-label={tr("إعدادات المظهر")} title={tr("إعدادات المظهر")} className="btn btn-icon"><Settings size={16}/></button>
+            {appearanceOpen && <SettingsDialog title={tr("إعدادات المظهر")} close={()=>setAppearanceOpen(false)}>
+              <label>
+                {tr("مظهر التطبيق")}
+                <select value={themePreference} onChange={e=>setThemePreference(e.target.value as ThemePref)}>
+                  <option value="auto">{tr("حسب إعداد النظام")}</option>
+                  <option value="light">{tr("الوضع النهاري")}</option>
+                  <option value="dark">{tr("الوضع الليلي")}</option>
+                </select>
+              </label>
+            </SettingsDialog>}
             <div className="relative" ref={languageMenuRef}>
               <button
                 type="button"

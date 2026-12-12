@@ -433,6 +433,12 @@ async function run() {
       if(await theme()!==desired)await toggle();
       await until(async()=>await theme()===desired,"theme "+desired);
     };
+    await click(query('button[aria-label="Appearance Settings"]'),"open appearance settings");
+    const settingsTheme=query(".cad-settings select");
+    await evaluate(`(()=>{const field=${settingsTheme};field.value="auto";field.dispatchEvent(new Event("change",{bubbles:true}));})()`);
+    assert.equal(await evaluate('localStorage.getItem("dwg-theme")'),"auto");
+    await key("Escape",27);
+    await until(()=>evaluate("!document.querySelector('.cad-settings[open]')"),"appearance settings close");
     const checkOpenFilePalette=async()=>assert(await evaluate(`(()=>{
       const open=getComputedStyle(document.querySelector('.top-bar .cad-file-action'));
       const create=getComputedStyle(document.querySelector('.studio-action--primary'));
@@ -479,6 +485,15 @@ async function run() {
     }
     await tab("View");
     console.log("Native ribbon coverage", JSON.stringify(coverage));
+    await evaluate("document.querySelector('[data-panel=display] button').scrollIntoView({block:'nearest',inline:'nearest'})");
+    await click(button("Drawing Settings",ribbon),"open drawing settings");
+    const gridSetting=query(".cad-settings label:nth-of-type(2) input");
+    const gridBefore=await evaluate(gridSetting+".checked");
+    await click(gridSetting,"toggle drawing grid");
+    assert.equal(await evaluate("Boolean(document.querySelector('.cad-model-grid'))"),!gridBefore);
+    await click(gridSetting,"restore drawing grid");
+    await key("Escape",27);
+    await until(()=>evaluate("!document.querySelector('.cad-settings[open]')"),"drawing settings close");
     const modelBackground=query('button[title="Toggle Drawing Background"]');
     await click(modelBackground,"light model");
     assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-model-space=light]')).backgroundColor"),"rgb(224, 229, 233)");

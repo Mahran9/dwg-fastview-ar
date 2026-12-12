@@ -1,5 +1,6 @@
 import "./cadWorkspace.css";
 import {PlotDialog} from "./PlotDialog";
+import {SettingsDialog} from "./SettingsDialog";
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
   Boxes, Box, Scissors, CornerUpRight, Combine, Slash, Spline, Scaling, SquareSplitHorizontal, Terminal,
@@ -508,6 +509,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [showEntityInspector, setShowEntityInspector] = useState(false);
   const [entityData, setEntityData] = useState<string[]>([]);
   const [showDimensionSettings, setShowDimensionSettings] = useState(false);
+  const [workspaceSettingsOpen, setWorkspaceSettingsOpen] = useState(false);
   const [dimPrecision, setDimPrecision] = useState(2);
   const [dimAxis,setDimAxis]=useState<"x"|"y">("x");
   const [dimStyle,setDimStyle]=useState<DimensionSpec["style"]>("arrows");
@@ -2846,7 +2848,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       }
   };
   useEffect(() => {
-    const on = (e: KeyboardEvent) => { if (!document.querySelector("[data-plot-dialog][open]")) keyRef.current(e); };
+    const on = (e: KeyboardEvent) => { if (!document.querySelector("[data-plot-dialog][open], .cad-settings[open]")) keyRef.current(e); };
     window.addEventListener("keydown", on, true);
     return () => window.removeEventListener("keydown", on, true);
   }, []);
@@ -3430,6 +3432,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               <button onClick={() => pickTool("zoomWindow")} className={rbBtn(toolMode === "zoomWindow")} aria-pressed={toolMode === "zoomWindow"}><ScanSearch className="w-4 h-4" />{tr("تكبير نافذة")}</button>
             </>, "zoom"),
             rbGroup(tr("العرض"), <>
+              <button type="button" onClick={()=>setWorkspaceSettingsOpen(true)} className={rbBtn(false)}><SlidersHorizontal size={16}/>{tr("إعدادات الرسم")}</button>
               <button onClick={() => setShowLayersDropdown(!showLayersDropdown)} className={rbBtn(showLayersDropdown)}><LayersIcon className="w-4 h-4" />{tr("الطبقات")}</button>
               <button onClick={() => setShowProperties(!showProperties)} className={rbBtn(showProperties)}><Info className="w-4 h-4" />{tr("الخصائص")}</button>
               <button onClick={() => setShowMeasurements(!showMeasurements)} className={rbBtn(showMeasurements)}><ListTodo className="w-4 h-4" />{tr("القياسات")}</button>
@@ -4803,6 +4806,15 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           </div>
         </div>
       )}
+      {workspaceSettingsOpen && <SettingsDialog title={tr("إعدادات الرسم")} close={()=>setWorkspaceSettingsOpen(false)}>
+        <label><input type="checkbox" checked={cadDark} onChange={e=>setCadDark(e.target.checked)}/>{tr("خلفية داكنة")}</label>
+        <label><input type="checkbox" checked={showGrid} onChange={e=>setShowGrid(e.target.checked)}/>{tr("شبكة رسم")}</label>
+        <label><input type="checkbox" checked={snapOn} onChange={toggleSnap}/>{tr("التقاط")}</label>
+        <label><input type="checkbox" checked={orthoOn} onChange={toggleOrtho}/>{tr("متعامد")}</label>
+        {isTemporaryDrawing && <label><input type="checkbox" checked={polarOn} onChange={togglePolar}/>{tr("تتبع قطبي")}</label>}
+        <label><input type="checkbox" checked={showCommandLine} onChange={e=>setShowCommandLine(e.target.checked)}/>{tr("سطر الأوامر")}</label>
+        <button type="button" className={rbBtn(false)} onClick={()=>{setWorkspaceSettingsOpen(false);setShowDimensionSettings(true);}}>{tr("إعدادات الأبعاد")}</button>
+      </SettingsDialog>}
       {showDimensionSettings && (
         <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="bg-surface-panel rounded-xl p-4 shadow-xl w-72" dir={dir()}>

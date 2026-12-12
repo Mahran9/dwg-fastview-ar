@@ -1,4 +1,29 @@
 /* CAD Studio drafting chrome. Keep drawing and print colours independent. */
+.cad-settings {
+  position:fixed;
+  inset:0;
+  margin:auto;
+  width:min(400px,calc(100% - 24px));
+  max-height:calc(100dvh - 24px);
+  overflow:auto;
+  padding:18px;
+  background:var(--surface-panel);
+  color:var(--text-primary);
+  border:1px solid var(--border-subtle);
+  border-radius:16px;
+}
+.cad-settings::backdrop {background:#08111b88}
+.cad-settings header,.cad-settings label {display:flex;align-items:center;gap:10px}
+.cad-settings header {justify-content:space-between}
+.cad-settings h2 {font-weight:700}
+.cad-settings-fields {display:grid;gap:12px;margin-top:12px}
+.cad-settings select,.cad-settings-fields > button {
+  padding:8px;
+  border:1px solid var(--border-subtle);
+  border-radius:8px;
+  background:var(--surface);
+  color:inherit;
+}
 .app-shell {
   --cad-action-gradient:linear-gradient(135deg,#0b306d,#30353c);
   --cad-action-ink:#dcd9cc;

@@ -20,6 +20,9 @@ export function applyTheme(animate = false) {
 }
 export function toggleTheme() {
   const next = effectiveTheme() === "dark" ? "light" : "dark";
+  setThemePreference(next);
+}
+export function setThemePreference(next: ThemePref) {
   try { localStorage.setItem(KEY, next); } catch { /* ignore */ }
   applyTheme(true);
 }

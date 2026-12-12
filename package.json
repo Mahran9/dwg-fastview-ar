@@ -1,7 +1,7 @@
 {
   "name": "dwg-fastview-ar",
   "private": true,
-  "version": "1.12.9",
+  "version": "1.12.10",
   "type": "module",
   "scripts": {
     "dev": "vite --host",

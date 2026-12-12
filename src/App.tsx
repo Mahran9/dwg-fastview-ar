@@ -961,7 +961,7 @@ export default function App() {
                 </div>
               )}
             </div>
-            <button onClick={handleNewFile} className="btn btn-primary">
+            <button onClick={handleNewFile} className="btn cad-file-action" aria-label={tr("فتح ملف")}>
               <Plus className="w-4 h-4" /><span className="hidden sm:inline">{tr("فتح ملف")}</span>
             </button>
             <button onClick={handleCommandOpen} className="btn btn-icon" aria-label={tr("الأوامر السريعة")} title={tr("الأوامر السريعة")}>

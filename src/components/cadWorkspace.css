@@ -4,19 +4,20 @@
   --cad-action-ink:#dcd9cc;
   --cad-action-glow:0 0 8px #4381d42b;
 }
-.app-shell button:is(.studio-action--primary,.bg-teal-700,.bg-teal-500,.aria-pressed\:bg-teal-700[aria-pressed=true]) {
+.top-bar .cad-file-action {padding:.625rem 1.25rem;font-size:.875rem;transition:none}
+.app-shell button:is(.studio-action--primary,.cad-file-action,.bg-teal-700,.bg-teal-500,.aria-pressed\:bg-teal-700[aria-pressed=true]) {
   background:var(--cad-action-gradient);
   border-color:transparent;
   color:var(--cad-action-ink);
 }
-.app-shell button:is(.studio-action--primary,.bg-teal-700,.bg-teal-500,.aria-pressed\:bg-teal-700[aria-pressed=true]):not(:disabled) {
+.app-shell button:is(.studio-action--primary,.cad-file-action,.bg-teal-700,.bg-teal-500,.aria-pressed\:bg-teal-700[aria-pressed=true]):not(:disabled) {
   box-shadow:var(--cad-action-glow);
 }
 @media(prefers-reduced-motion:no-preference){
-  .app-shell button:is(.studio-action--primary,.bg-teal-700,.bg-teal-500,.aria-pressed\:bg-teal-700[aria-pressed=true],[data-panel] .cad-tool-on,.cad-utilities > [aria-pressed=true]):not(:disabled) {
+  .app-shell button:is(.studio-action--primary,.cad-file-action,.bg-teal-700,.bg-teal-500,.aria-pressed\:bg-teal-700[aria-pressed=true],[data-panel] .cad-tool-on,.cad-utilities > [aria-pressed=true]):not(:disabled) {
     transition:transform 120ms ease,box-shadow 140ms ease;
   }
-  .app-shell button:is(.studio-action--primary,.bg-teal-700,.bg-teal-500,.aria-pressed\:bg-teal-700[aria-pressed=true],[data-panel] .cad-tool-on,.cad-utilities > [aria-pressed=true]):not(:disabled):active {
+  .app-shell button:is(.studio-action--primary,.cad-file-action,.bg-teal-700,.bg-teal-500,.aria-pressed\:bg-teal-700[aria-pressed=true],[data-panel] .cad-tool-on,.cad-utilities > [aria-pressed=true]):not(:disabled):active {
     transform:translateY(1px) scale(.98);
     box-shadow:0 0 12px #4381d459,inset 0 0 0 1px #b6cfff55;
   }

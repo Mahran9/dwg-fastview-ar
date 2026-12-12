@@ -422,13 +422,20 @@ async function run() {
       if(await theme()!==desired)await toggle();
       await until(async()=>await theme()===desired,"theme "+desired);
     };
+    const checkOpenFilePalette=async()=>assert(await evaluate(`(()=>{
+      const open=getComputedStyle(document.querySelector('.top-bar .cad-file-action'));
+      const create=getComputedStyle(document.querySelector('.studio-action--primary'));
+      return open.backgroundImage===create.backgroundImage && open.color===create.color;
+    })()`));
     await flip("light");
+    await checkOpenFilePalette();
     await click(language,"day language");
     await shot("day-6t");
     const day=await palette();
     assert(day.surface<.86 && day.menu<.86 && day.minContrast>=4.5);
     await click(language,"close day menu");
     await flip("dark");
+    await checkOpenFilePalette();
     await click(language,"night language");
     await shot("night-6t");
     const night=await palette();

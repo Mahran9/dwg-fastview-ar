@@ -315,6 +315,17 @@ async function run() {
     const searchField='input[placeholder*="C2"]';
     await set(searchField,"مدخل CAD-٤٢");
     await until(()=>evaluate(query(searchField)+".parentElement.textContent.includes('1/1')"),"match unvocalized Arabic and Arabic-Indic digits");
+    await evaluate(`(() => {
+      const original = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (blob) => {
+        if (blob.type === "text/plain;charset=utf-8") void blob.text().then(text => {window.extractedCadText = text;});
+        return original(blob);
+      };
+    })()`);
+    await tab("Export");
+    await click(button("Extract DXF Text",ribbon),"extract Arabic DXF text");
+    const extractedText=await until(()=>evaluate("window.extractedCadText"),"DXF text download");
+    assert(extractedText.includes("مَدْخَل CAD-42"));
     await back();
     await upload("page.pdf",samplePdf(true),"application/pdf");
     await ready(query("img[src^='data:image']"));await pause(450);

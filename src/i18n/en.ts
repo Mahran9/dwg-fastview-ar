@@ -225,6 +225,7 @@ export const EN: Record<string, string> = {
   "تبديل خلفية الرسم": "Toggle Drawing Background",
   "إغلاق الإدخال الرقمي": "Close Numeric Input",
   "بحث نص": "Text Search",
+  "استخراج نص DXF": "Extract DXF Text",
   "ملء الشاشة": "Full Screen",
   "خروج": "Exit",
   "النموذج": "Model",

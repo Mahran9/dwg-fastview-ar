@@ -3523,6 +3523,10 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           ]}
           {ribbon === "export" && [
             rbGroup(tr("المخرجات"), <>
+              {dxfView && dxfTool && <button disabled={!searchTokens.length} onClick={()=>{
+                const content=searchTokens.map(({text})=>text).join("\r\n");
+                downloadBlob(new Blob([content],{type:"text/plain;charset=utf-8"}),"drawing-text.txt");
+              }} className={rbBtn(false)}><Type className="w-4 h-4" />{tr("استخراج نص DXF")}</button>}
               {sheet.fileType==="pdf" && <button data-page-pdf onClick={()=>void exportSheet("pdf")} className={rbBtn(false)}><Download className="w-4 h-4"/>{tr("تصدير الصفحة المعدلة PDF")}</button>}
               {(isTemporaryDrawing || dxfView) && <button onClick={() => void exportSheet("pdf")} className={rbBtn(false)}><Download className="w-4 h-4" />{tr("تصدير PDF قابل للبحث")}</button>}
               <button onClick={() => void exportSheet("png")} className={rbBtn(false)}><ImageDown className="w-4 h-4" />{tr("حفظ صورة")}</button>

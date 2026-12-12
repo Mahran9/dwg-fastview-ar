@@ -222,6 +222,7 @@ export const EN: Record<string, string> = {
   "ورق أبيض": "White Paper",
   "خلفية فاتحة": "Light Background",
   "تبديل خلفية الرسم": "Toggle Drawing Background",
+  "إغلاق الإدخال الرقمي": "Close Numeric Input",
   "بحث نص": "Text Search",
   "ملء الشاشة": "Full Screen",
   "خروج": "Exit",

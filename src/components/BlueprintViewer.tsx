@@ -425,12 +425,15 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
   const [toolMode, setToolMode] = useState<ToolMode>("select");
   const numericShape = numericShapeByTool[toolMode];
+  const [numericPanelClosed, setNumericPanelClosed] = useState(false);
   const placesPoint = POINT_MODES.includes(toolMode) || (drawingLayers && DRAFT_POINT_MODES.includes(toolMode));
   const [zoom, setZoom] = useState<number>(1);
   const [pageDisplayMode, setPageDisplayMode] = useState<PageDisplayMode>("single");
   const isRtl = dir() === "rtl";
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState<boolean>(false);
+  const middleDrag = useRef<{id:number;x:number;y:number;panX:number;panY:number;moved:boolean} | null>(null);
+  const middleClick = useRef<{x:number;y:number;at:number} | null>(null);
   const [dragStart, setDragStart] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
   const [activePoints, setActivePoints] = useState<DimensionPoint[]>([]);
@@ -1120,6 +1123,16 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse" && e.button !== 0 && e.button !== 1) return;
+    if (e.pointerType === "mouse" && e.button === 1) {
+      e.preventDefault();
+      if(pointersRef.current.size || middleDrag.current)return;
+      const currentPan=viewRef.current.pan;
+      middleDrag.current={id:e.pointerId,x:e.clientX,y:e.clientY,panX:currentPan.x,panY:currentPan.y,moved:false};
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      setIsDragging(true);
+      return;
+    }
+    middleClick.current=null;
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointersRef.current.size === 2) {
       // a second finger means pinch: drop the stroke or the magnifier the first one started
@@ -1176,6 +1189,15 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const middle=middleDrag.current;
+    if(middle){
+      if(middle.id===e.pointerId){
+        const dx=e.clientX-middle.x,dy=e.clientY-middle.y;
+        middle.moved ||= Math.hypot(dx,dy)>4;
+        if(middle.moved)setPan({x:middle.panX+dx,y:middle.panY+dy});
+      }
+      return;
+    }
     if (e.pointerType === "mouse") {
       showCoords(e.clientX, e.clientY);
       if ((placesPoint || activeGrip) && !draft && !pendingCalibPts && !isDragging) {
@@ -1245,6 +1267,19 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
 
   const endPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    const middle=middleDrag.current;
+    if(middle?.id===e.pointerId){
+      middleDrag.current=null;
+      setIsDragging(false);
+      const now=performance.now();
+      const previous=middleClick.current;
+      middleClick.current=null;
+      if(e.type==="pointerup" && !middle.moved && Math.hypot(e.clientX-middle.x,e.clientY-middle.y)<=4){
+        if(previous && now-previous.at<=400 && Math.hypot(e.clientX-previous.x,e.clientY-previous.y)<=6)fitView();
+        else middleClick.current={x:e.clientX,y:e.clientY,at:now};
+      }
+      return;
+    }
     const mk = mkRef.current;
     if (mk && pointersRef.current.size === 1) {
       mkRef.current = null;
@@ -1344,9 +1379,14 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     const el = containerRef.current;
     if (!el) return;
     const onWheel = (ev: WheelEvent) => {
+      if(ev.target instanceof Element && ev.target.closest("[data-native-layer-palette]"))return;
       ev.preventDefault();
       const { zoom: z0, pan: p0 } = viewRef.current;
-      const nz = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z0 * Math.exp(-ev.deltaY * 0.0015)));
+      const pixels=ev.deltaY*(ev.deltaMode===1?16:ev.deltaMode===2?el.clientHeight:1);
+      const delta=Math.max(-240,Math.min(240,pixels));
+      if(!Number.isFinite(delta) || !delta)return;
+      middleClick.current=null;
+      const nz = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z0 * Math.exp(-delta * 0.0015)));
       const r = el.getBoundingClientRect();
       const mx = ev.clientX - r.left;
       const my = ev.clientY - r.top;
@@ -2648,6 +2688,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
 
   const pickTool = (mode: ToolMode) => {
+    setNumericPanelClosed(false);
     if (mode === "calibrate" && engineeringUnit) {
       onNote?.(tr("يعتمد هذا المخطط على وحدة الرسم المحددة."));
       return;
@@ -2752,6 +2793,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keyRef.current = (e: KeyboardEvent) => {
     if (editingText) return;
+    if (e.key==="Enter" && (e.target as HTMLElement | null)?.closest(".cad-panel-close")) return;
     if (e.isComposing || (e.target as HTMLElement | null)?.closest('input,textarea,select,[contenteditable=true]')) return;
     if (e.key === "Escape" && activeGrip) { setActiveGrip(undefined); setHover(null); return; }
     if (e.key === "Escape" && isConnectionTool(toolMode)) { setSelectedDrawnIndex(null); pickTool("select"); return; }
@@ -2815,9 +2857,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
     [dxfTool, sheet.visualTokens],
   );
   const searchHits = useMemo(() => {
-    const q = searchQ.trim().replace(/\s+/g, "").toUpperCase();
+    const searchKey=(value:string)=>value.normalize("NFKC")
+      .replace(/[\s\u0640\u064b-\u065f\u0670]/gu,"")
+      .replace(/[٠-٩۰-۹]/gu,digit=>String(digit.charCodeAt(0)&15))
+      .toUpperCase();
+    const q=searchKey(searchQ);
     if (!q) return [];
-    return searchTokens.filter((t) => t.text.replace(/\s+/g, "").toUpperCase().includes(q)).slice(0, 2000);
+    return searchTokens.filter(t=>searchKey(t.text).includes(q)).slice(0,2000);
   }, [searchQ, searchTokens]);
   // The item opened from the list: its written marks (C2, IPE220 …) light up on this sheet, so the engineer sees what was counted.
   const focusMarks = useMemo(() => {
@@ -3590,8 +3636,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           setSelectedDrawnIndex(null);
           pickTool("select");
         }} />}
-      {isTemporaryDrawing && toolMode === "drawLine" && (
-        <form className="flex shrink-0 flex-wrap items-end gap-2 border-b border-border-subtle bg-surface-panel px-3 py-2 text-xs"
+      {isTemporaryDrawing && toolMode === "drawLine" && !numericPanelClosed && (
+        <form className="cad-numeric-panel"
           aria-label={tr("رسم خط بالإحداثيات")} onSubmit={(event) => {
             event.preventDefault();
             if (!linePreview || !onCreateLine(linePreview.start, linePreview.end)) { setLineInputError(true); return; }
@@ -3609,6 +3655,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
               placeholder="@300,400" value={lineEndInput} onChange={(e) => { setLineEndInput(e.target.value); setLineInputError(false); }} />
           </label>
           <button type="submit" className="btn btn-primary" disabled={!engineeringUnit}>{tr("رسم خط رقمي")}</button>
+          <button type="button" className="cad-panel-close" aria-label={tr("إغلاق الإدخال الرقمي")} title={tr("إغلاق الإدخال الرقمي")}
+            onClick={()=>setNumericPanelClosed(true)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();setNumericPanelClosed(true);}}}><X aria-hidden="true" size={16}/></button>
           {!engineeringUnit && <span>{tr("حدد وحدة الرسم لاستخدام الإدخال الرقمي.")}</span>}
           {lineInputError && <span role="alert">{tr("أدخل نقطتين مختلفتين وصالحتين بصيغة X,Y.")}</span>}
           {engineeringUnit && lastEngineeringLength !== undefined && (
@@ -3618,7 +3666,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           )}
         </form>
       )}
-      {isTemporaryDrawing && numericShape && <NumericShapeForm key={`${sheet.id}:${numericShape}`} type={numericShape} unit={engineeringUnit}
+      {isTemporaryDrawing && numericShape && !numericPanelClosed && <NumericShapeForm key={`${sheet.id}:${numericShape}`} type={numericShape} unit={engineeringUnit}
+        onClose={()=>setNumericPanelClosed(true)}
         onCreate={(shape) => {
           setDrawnElements((previous) => [...previous, shape]);
           fitAfterLine.current = true;
@@ -3649,12 +3698,49 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           <button type="button" className="btn btn-outline" onClick={() => { setSelectedDrawnIndex(null); pickTool("select"); }}>{tr("إلغاء")}</button>
         </div>
       )}
+      {dxfImportReport && (
+        <details className="shrink-0 border-b border-border-subtle bg-surface-panel px-3 py-1 text-xs" data-dxf-import-report>
+          <summary className="cursor-pointer text-text-muted">
+            {tr("تقرير قراءة DXF")} · {tr("{0} عنصر مقروء", [dxfImportReport.entityCount])}
+          </summary>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 py-1">
+            {dxfImportReport.version && <bdi>{dxfImportReport.version}</bdi>}
+            <bdi>{dxfSummary?.sourceEncoding}</bdi>
+            <span>{tr("{0} عنصر تعذر قراءته", [sumReport(dxfImportReport.skipped)])}</span>
+            <span>{tr("{0} عنصر غير مدعوم", [sumReport(dxfImportReport.unsupported)])}</span>
+            {dxfImportReport.truncated && <span>{tr("الملف غير مكتمل؛ عُرضت العناصر التي أمكن قراءتها.")}</span>}
+            {dxfImportReport.repairs.length > 0 && <span>{tr("أُعيدت مزامنة القراءة أو تعذر إكمال بعض الأقسام.")}</span>}
+          </div>
+        </details>
+      )}
 
+      {/* Main Interactive Stage */}
+      <div
+        ref={containerRef}
+        data-model-space={isTemporaryDrawing ? (cadDark?"dark":"light"):undefined}
+        role="region"
+        aria-label={tr("لوحة الرسم")}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={endPointer}
+        onPointerCancel={endPointer}
+        onPointerLeave={(e) => { if (e.pointerType === "mouse") setHover(null); }}
+        onClick={handleContainerClick}
+        onAuxClick={e=>{if(e.button===1)e.preventDefault();}}
+        // The zoomed drawing overflows this box; focusing a field inside it (layer search) must not scroll it sideways.
+        onScroll={(e) => { e.currentTarget.scrollLeft = 0; e.currentTarget.scrollTop = 0; }}
+        style={{ touchAction: "none", backgroundColor: cadDark ? DXF_DARK_BG : dxfView || isTemporaryDrawing ? MODEL_LIGHT_BG : undefined }}
+        className={`flex-1 relative w-full h-full overflow-hidden select-none ${
+          toolMode === "select" ? (isDragging ? "cursor-grabbing" : "cursor-grab")
+          : toolMode === "zoomWindow" ? "cursor-crosshair"
+          : POINT_MODES.includes(toolMode) && hover ? "cursor-none" : "cursor-crosshair"
+        }`}
+      >
       {showLayersDropdown && drawingLayers && (
-        <section aria-label={tr("طبقات المخطط")} className="shrink-0 border-b border-border-subtle bg-surface-panel p-3 text-xs">
+        <section aria-label={tr("طبقات المخطط")} className="cad-layer-palette" data-native-layer-palette onPointerDown={e=>e.stopPropagation()} onPointerUp={e=>e.stopPropagation()} onPointerMove={e=>e.stopPropagation()} onClick={e=>e.stopPropagation()} onWheel={e=>e.stopPropagation()}>
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-bold">{tr("طبقات المخطط")}</h2>
-            <button type="button" onClick={() => setShowLayersDropdown(false)} aria-label={tr("إغلاق")} className="btn btn-outline"><X className="h-4 w-4" /></button>
+            <button type="button" onClick={() => setShowLayersDropdown(false)} aria-label={tr("إغلاق")} className="cad-panel-close"><X aria-hidden="true" className="h-4 w-4" /></button>
           </div>
           <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
             event.preventDefault();
@@ -3694,44 +3780,6 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           </ul>
         </section>
       )}
-
-      {dxfImportReport && (
-        <details className="shrink-0 border-b border-border-subtle bg-surface-panel px-3 py-1 text-xs" data-dxf-import-report>
-          <summary className="cursor-pointer text-text-muted">
-            {tr("تقرير قراءة DXF")} · {tr("{0} عنصر مقروء", [dxfImportReport.entityCount])}
-          </summary>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 py-1">
-            {dxfImportReport.version && <bdi>{dxfImportReport.version}</bdi>}
-            <bdi>{dxfSummary?.sourceEncoding}</bdi>
-            <span>{tr("{0} عنصر تعذر قراءته", [sumReport(dxfImportReport.skipped)])}</span>
-            <span>{tr("{0} عنصر غير مدعوم", [sumReport(dxfImportReport.unsupported)])}</span>
-            {dxfImportReport.truncated && <span>{tr("الملف غير مكتمل؛ عُرضت العناصر التي أمكن قراءتها.")}</span>}
-            {dxfImportReport.repairs.length > 0 && <span>{tr("أُعيدت مزامنة القراءة أو تعذر إكمال بعض الأقسام.")}</span>}
-          </div>
-        </details>
-      )}
-
-      {/* Main Interactive Stage */}
-      <div
-        ref={containerRef}
-        data-model-space={isTemporaryDrawing ? (cadDark?"dark":"light"):undefined}
-        role="region"
-        aria-label={tr("لوحة الرسم")}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={endPointer}
-        onPointerCancel={endPointer}
-        onPointerLeave={(e) => { if (e.pointerType === "mouse") setHover(null); }}
-        onClick={handleContainerClick}
-        // The zoomed drawing overflows this box; focusing a field inside it (layer search) must not scroll it sideways.
-        onScroll={(e) => { e.currentTarget.scrollLeft = 0; e.currentTarget.scrollTop = 0; }}
-        style={{ touchAction: "none", backgroundColor: cadDark ? DXF_DARK_BG : dxfView || isTemporaryDrawing ? MODEL_LIGHT_BG : undefined }}
-        className={`flex-1 relative w-full h-full overflow-hidden select-none ${
-          toolMode === "select" ? (isDragging ? "cursor-grabbing" : "cursor-grab")
-          : toolMode === "zoomWindow" ? "cursor-crosshair"
-          : POINT_MODES.includes(toolMode) && hover ? "cursor-none" : "cursor-crosshair"
-        }`}
-      >
         {isTemporaryDrawing && <>
           {showGrid && <div className="cad-model-grid" aria-hidden="true" style={(()=>{
             const origin=rotP({x:size.w/2,y:size.h/2},rot);
@@ -4461,7 +4509,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
                 </div>
               );
             }
-            if (isTemporaryDrawing && (toolMode==="mtext" || dimensionTool || blockTool || hatchTool)) return null;
+            if (isTemporaryDrawing && (toolMode==="drawLine" || numericShape || toolMode==="mtext" || dimensionTool || blockTool || hatchTool)) return null;
             const n = activePoints.length;
             return (
               <div className={`${card} flex flex-col items-stretch gap-2 sm:flex-row sm:items-center`} style={{ background: "var(--surface)" }}>

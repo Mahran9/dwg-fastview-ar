@@ -310,6 +310,11 @@ async function run() {
     await upload("compatibility-6t.dxf",exchange,"application/dxf");
     await ready(query("[data-dxf-import-report]"));
     assert(await evaluate("document.querySelector('[data-dxf-import-report] summary').textContent.includes('10 entities')"));
+    await tab("View");
+    await click(button("Text Search",ribbon),"search Arabic DXF text");
+    const searchField='input[placeholder*="C2"]';
+    await set(searchField,"مدخل CAD-٤٢");
+    await until(()=>evaluate(query(searchField)+".parentElement.textContent.includes('1/1')"),"match unvocalized Arabic and Arabic-Indic digits");
     await back();
     await upload("page.pdf",samplePdf(true),"application/pdf");
     await ready(query("img[src^='data:image']"));await pause(450);
@@ -432,6 +437,13 @@ async function run() {
     await size(1366,900);
     await click(button("New Drawing",home),"blank");
     await shot("workspace-en");
+    const coverage={};
+    for(const label of ["View","Measure","Markup","Export"]){
+      await tab(label);
+      coverage[label]=await evaluate("Object.fromEntries([...document.querySelectorAll('#viewer-ribbon-tools [data-panel]')].map(g=>[g.dataset.panel,g.querySelectorAll('button').length]))");
+    }
+    await tab("View");
+    console.log("Native ribbon coverage", JSON.stringify(coverage));
     const modelBackground=query('button[title="Toggle Drawing Background"]');
     await click(modelBackground,"light model");
     assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-model-space=light]')).backgroundColor"),"rgb(224, 229, 233)");
@@ -446,6 +458,30 @@ async function run() {
     await until(()=>evaluate("!!document.querySelector('[data-model-space] .cad-model-grid')"),"model space");
     const modelBounds=()=>evaluate("document.querySelector('[data-model-space]').getBoundingClientRect().toJSON()");
     const beforeCommand=await modelBounds();
+    await click(query(".cad-utilities button[aria-label=Layers]"),"mobile layers");
+    const layerPalette=query("[data-native-layer-palette]");
+    assert.deepEqual(await modelBounds(),beforeCommand);
+    assert(await evaluate(layerPalette+".getBoundingClientRect().width<=320"));
+    const beforeLayerWheel=await evaluate("document.querySelector('.cad-model-grid').style.backgroundSize");
+    assert(await evaluate(layerPalette+".dispatchEvent(new WheelEvent('wheel',{deltaY:50,bubbles:true,cancelable:true}))"));
+    assert.equal(await evaluate("document.querySelector('.cad-model-grid').style.backgroundSize"),beforeLayerWheel);
+    await shot("layers-7a");
+    await click(layerPalette+".querySelector('.cad-panel-close')","close mobile layers");
+    await click(button("Line",ribbon),"mobile numeric input");
+    const numeric=query('form[aria-label="Draw Line by Coordinates"]');
+    await until(()=>evaluate("Boolean("+numeric+")"),"numeric panel displayed");
+    await evaluate(numeric+'.querySelector(".cad-panel-close").focus()');
+    assert.equal(await evaluate("document.activeElement.getAttribute('aria-label')"),"Close Numeric Input");
+    await key("Enter",13);
+    await until(()=>evaluate("!"+numeric),"close numeric input by keyboard");
+    assert(!await evaluate("Boolean("+numeric+")"));
+    assert.deepEqual(await modelBounds(),beforeCommand);
+    assert(await evaluate(button("Line",ribbon)+'.getAttribute("aria-pressed")==="true"'));
+    assert(!await evaluate("Boolean("+button("Finish",stage)+")"));
+    await click(button("Line",ribbon),"reopen numeric input");
+    await shot("numeric-7a");
+    await click(numeric+'.querySelector(".cad-panel-close")',"hide numeric input");
+    await click(button("Select and Pan",ribbon),"leave line tool");
     await click(query(".cad-command"),"mobile command");
     await shot("mobile-6f");
     assert.deepEqual(await modelBounds(),beforeCommand);
@@ -869,6 +905,20 @@ async function run() {
   const panFrom = await svgPoint(500, 350);
   await drag(panFrom, {x:panFrom.x + 27, y:panFrom.y + 16});
   await until(async () => Math.abs((await svgPoint(500, 350)).x - panFrom.x) > 20, "view actually pans");
+  await click(button("Line",ribbon),"keep line active during middle-button navigation");
+  const middleOrigin=await svgPoint(500,350);
+  await cdp("Input.dispatchMouseEvent",{type:"mousePressed",...middleOrigin,button:"middle",buttons:4,clickCount:1});
+  await cdp("Input.dispatchMouseEvent",{type:"mouseMoved",x:middleOrigin.x+45,y:middleOrigin.y+12,button:"middle",buttons:4});
+  await cdp("Input.dispatchMouseEvent",{type:"mouseReleased",x:middleOrigin.x+45,y:middleOrigin.y+12,button:"middle",clickCount:1});
+  await until(async()=>Math.abs((await svgPoint(500,350)).x-middleOrigin.x-45)<1,"middle drag pans without drawing");
+  const fitPoint=await svgPoint(500,350);
+  for(let i=0;i<2;i++){
+    await cdp("Input.dispatchMouseEvent",{type:"mousePressed",...fitPoint,button:"middle",buttons:4,clickCount:i+1});
+    await cdp("Input.dispatchMouseEvent",{type:"mouseReleased",...fitPoint,button:"middle",clickCount:i+1});
+  }
+  await until(async()=>Math.abs((await svgPoint(500,350)).x-fitPoint.x)>10,"double middle click fits model");
+  assert.equal(await shapeCount("line"),2);
+  assert(await evaluate(button("Line",ribbon)+'.getAttribute("aria-pressed")==="true"'));
   await pause(340);
   await click(button("Line", ribbon), "draw with object snaps");
   for (const label of ["Endpoint Snap", "Midpoint Snap"]) {

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { X } from "lucide-react";
 import { t as tr } from "../i18n";
 import { parseNumericShape, type NumericShape } from "../cad/numericShapes";
 import type { DrawnElement } from "../cad/drawingDocument";
@@ -16,17 +17,18 @@ const formNames: Record<NumericShape, string> = {
   ellipse: "رسم قطع ناقص بالإحداثيات", polyline: "رسم خط متعدد بالإحداثيات",
 };
 
-export function NumericShapeForm({ type, unit, onCreate }: {
+export function NumericShapeForm({ type, unit, onCreate, onClose }: {
   type: NumericShape;
   unit?: EngineeringUnit;
   onCreate: (shape: DrawnElement) => void;
+  onClose: () => void;
 }) {
   const [values, setValues] = useState<string[]>([]);
   const [closed, setClosed] = useState(false);
   const [error, setError] = useState(false);
   const fieldStyle = "w-full min-w-24 rounded border border-border-subtle bg-surface-panel px-2 py-1 text-text";
   return (
-    <form aria-label={tr(formNames[type])} className="flex shrink-0 flex-wrap items-end gap-2 border-b border-border-subtle bg-surface-panel px-3 py-2 text-xs"
+    <form aria-label={tr(formNames[type])} className="cad-numeric-panel"
       onSubmit={(event) => {
         event.preventDefault();
         const shape = unit && parseNumericShape(type, values, unit, closed);
@@ -50,6 +52,8 @@ export function NumericShapeForm({ type, unit, onCreate }: {
         {tr("إغلاق الخط المتعدد")}
       </label>}
       <button type="submit" className="btn btn-primary" disabled={!unit}>{tr("إنشاء الشكل رقميًا")}</button>
+      <button type="button" className="cad-panel-close" aria-label={tr("إغلاق الإدخال الرقمي")} title={tr("إغلاق الإدخال الرقمي")}
+        onClick={onClose} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();onClose();}}}><X aria-hidden="true" size={16}/></button>
       {!unit && <span>{tr("حدد وحدة الرسم لاستخدام الإدخال الرقمي.")}</span>}
       {error && <span role="alert">{tr("تحقق من الإحداثيات والأبعاد وحدود الشكل.")}</span>}
     </form>

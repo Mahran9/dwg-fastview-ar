@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { compareDrawingLines } from "../src/cad/drawingComparison.ts";
+import { createDrawingDocument, createDrawingLine } from "../src/cad/drawingDocument.ts";
+import { engineeringToStage } from "../src/cad/engineeringCoordinates.ts";
+import { decodeDrawingSnapshot, encodeDrawingSnapshot } from "../src/cad/drawingSnapshot.ts";
+
+const line = (id, x1, y1, x2, y2) => createDrawingLine(
+  id, engineeringToStage({ x: x1, y: y1 }, "mm"), engineeringToStage({ x: x2, y: y2 }, "mm"),
+);
+const document = { ...createDrawingDocument("comparison-reference"), units: "mm" };
+const original = {
+  ...document,
+  revision: 8,
+  entities: [
+    line("reversed", 0, 0, 1000, 0),
+    line("removed", 0, 50, 500, 50),
+    line("extended", 0, 100, 500, 100),
+    line("within", 0, 150, 500, 150),
+  ],
+};
+const revised = {
+  ...document,
+  revision: 11,
+  units: "cm",
+  entities: [
+    line("extended", 0, 100, 510, 100),
+    line("added", 0, 200, 500, 200),
+    line("within", 0, 150, 500.125, 150),
+    line("reversed", 1000, 0, 0, 0),
+  ],
+};
+const archive = drawing => encodeDrawingSnapshot({
+  document: drawing,
+  sheet: { createdAt: "2026-12-12T00:00:00Z", measurementPins: [], markups: [] },
+});
+
+test("native reference revisions preserve evidence and classify the expected changes", () => {
+  const before = decodeDrawingSnapshot(archive(original)).document;
+  const after = decodeDrawingSnapshot(archive(revised)).document;
+  const result = compareDrawingLines(before, after, 0.25);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.added.map(line => line.id), ["added"]);
+  assert.deepEqual(result.removed.map(line => line.id), ["removed"]);
+  assert.deepEqual(result.modified.map(item => item.before.id), ["extended"]);
+  assert.equal(result.unchanged, 2);
+  assert(Math.abs(result.modified[0].endpointDeltaMm - 10) < 1e-9);
+  assert.equal(result.modified[0].propertiesChanged, false);
+  assert.equal(archive(before), archive(original));
+  assert.equal(archive(after), archive(revised));
+});
+
+test("reports exact property changes even when the endpoints match", () => {
+  const layer = { id: "walls", name: "جدران" };
+  const before = { ...document, layers: [...document.layers, layer], entities: [{ ...original.entities[0], layerId: layer.id }] };
+  const after = { ...before, layers: [...document.layers, { ...layer, visible: false }] };
+  const result = compareDrawingLines(before, after, 0.25);
+  assert.equal(result.ok, true);
+  assert.equal(result.modified[0].propertiesChanged, true);
+  assert.equal(result.modified[0].endpointDeltaMm, 0);
+});
+
+test("rejects missing reference, units, tolerance, unsupported elements and invalid geometry", () => {
+  for (const [after, tolerance, reason] of [
+    [{ ...revised, id: "independent-model" }, 0.25, "reference"],
+    [{ ...revised, units: "unitless" }, 0.25, "units"],
+    [revised, 0, "tolerance"],
+    [revised, Infinity, "tolerance"],
+    [{ ...revised, entities: [{ ...revised.entities[0], type: "circle" }] }, 0.25, "unsupported"],
+    [{ ...revised, entities: [revised.entities[0], revised.entities[0]] }, 0.25, "geometry"],
+    [{ ...revised, entities: [{ ...revised.entities[0], points: [{ x: NaN, y: 0 }, { x: 1, y: 1 }] }] }, 0.25, "geometry"],
+  ]) {
+    assert.deepEqual(compareDrawingLines(original, after, tolerance), { ok: false, reason });
+  }
+});

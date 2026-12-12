@@ -30,6 +30,7 @@ export function checkDxfSize(size: number): void {
 export function checkDxfText(text: string): void {
   let cursor = 0, groups = 0, records = 0, fields = 0;
   let sectionPending = false, sawEntities = false;
+  let section = "", record = "", headerVariable = "";
   const line = () => {
     const start = cursor;
     const next = text.indexOf("\n", start);
@@ -45,19 +46,35 @@ export function checkDxfText(text: string): void {
     const code = Number(codeText);
     const value = line().trim();
     if (++groups > MAX_GROUPS || ++fields > MAX_RECORD_GROUPS) throw new DxfImportError("complexity");
-    if (sectionPending && code === 2 && value.toUpperCase() === "ENTITIES") sawEntities = true;
+    if (sectionPending && code === 2) {
+      section = value.toUpperCase();
+      if (section === "ENTITIES") sawEntities = true;
+    }
     sectionPending = code === 0 && value.toUpperCase() === "SECTION";
     if (code === 0) {
       if (++records > MAX_RECORDS) throw new DxfImportError("complexity");
       fields = 0;
-      if (value.toUpperCase() === "EOF") break;
+      record = value.toUpperCase();
+      if (record === "EOF") break;
+      if (record === "ENDSEC") section = "";
+      headerVariable = "";
     }
+    if (section === "HEADER" && code === 9) headerVariable = value.toUpperCase();
     // Real-number group codes. A malformed coordinate must not become a zero in the reader.
     if ((code >= 10 && code <= 59) || (code >= 110 && code <= 149)
       || (code >= 210 && code <= 239) || (code >= 460 && code <= 469)
       || (code >= 1010 && code <= 1059)) {
-      if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)
-        || Math.abs(Number(value)) > MAX_COORDINATE) throw new DxfImportError("numeric");
+      const number = Number(value);
+      if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value))
+        throw new DxfImportError("numeric");
+      if (Math.abs(number) > MAX_COORDINATE) {
+        // Desktop CAD writes sentinel extents for an empty paper space.
+        const paperExtent = section === "HEADER" && [10, 20, 30].includes(code) &&
+          (headerVariable === "$PEXTMIN" && number === 1e20 || headerVariable === "$PEXTMAX" && number === -1e20);
+        const layoutExtent = section === "OBJECTS" && record === "LAYOUT" &&
+          (number === 1e20 && [14, 24, 34].includes(code) || number === -1e20 && [15, 25, 35].includes(code));
+        if (!paperExtent && !layoutExtent) throw new DxfImportError("numeric");
+      }
     }
   }
   if (!sawEntities) throw new DxfImportError("format");

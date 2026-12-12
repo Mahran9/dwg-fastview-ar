@@ -1,14 +1,24 @@
 /* CAD Studio drafting chrome. Keep drawing and print colours independent. */
-.app-shell button:is(.studio-action--primary,.bg-teal-700,.bg-teal-500,[data-panel] .cad-tool-on):not(:disabled) {
-  box-shadow:0 0 8px #40cdb42e;
+.app-shell {
+  --cad-action-gradient:linear-gradient(135deg,#0b306d,#30353c);
+  --cad-action-ink:#dcd9cc;
+  --cad-action-glow:0 0 8px #4381d42b;
+}
+.app-shell button:is(.studio-action--primary,.bg-teal-700,.bg-teal-500,.aria-pressed\:bg-teal-700[aria-pressed=true]) {
+  background:var(--cad-action-gradient);
+  border-color:transparent;
+  color:var(--cad-action-ink);
+}
+.app-shell button:is(.studio-action--primary,.bg-teal-700,.bg-teal-500,.aria-pressed\:bg-teal-700[aria-pressed=true]):not(:disabled) {
+  box-shadow:var(--cad-action-glow);
 }
 @media(prefers-reduced-motion:no-preference){
-  .app-shell button:is(.studio-action--primary,.bg-teal-700,.bg-teal-500,[data-panel] .cad-tool-on):not(:disabled) {
+  .app-shell button:is(.studio-action--primary,.bg-teal-700,.bg-teal-500,.aria-pressed\:bg-teal-700[aria-pressed=true],[data-panel] .cad-tool-on,.cad-utilities > [aria-pressed=true]):not(:disabled) {
     transition:transform 120ms ease,box-shadow 140ms ease;
   }
-  .app-shell button:is(.studio-action--primary,.bg-teal-700,.bg-teal-500,[data-panel] .cad-tool-on):not(:disabled):active {
+  .app-shell button:is(.studio-action--primary,.bg-teal-700,.bg-teal-500,.aria-pressed\:bg-teal-700[aria-pressed=true],[data-panel] .cad-tool-on,.cad-utilities > [aria-pressed=true]):not(:disabled):active {
     transform:translateY(1px) scale(.98);
-    box-shadow:0 0 12px #40cdb459,inset 0 0 0 1px #bbffef55;
+    box-shadow:0 0 12px #4381d459,inset 0 0 0 1px #b6cfff55;
   }
 }
 .studio-viewer-ribbon.studio-viewer-ribbon {
@@ -29,9 +39,10 @@
 .cad-utilities > button:disabled {color:#e6bd76}
 .cad-quick {display:flex;align-items:center;gap:2px;flex:none}
 .cad-quick svg,.cad-utilities > button svg,.cad-document svg {width:16px;height:16px}
-.cad-wordmark {display:flex;align-items:center;gap:4px;margin:0 10px;color:#fff;letter-spacing:.1px;font:700 14px system-ui}
-.cad-wordmark b {color:var(--accent);font-weight:550}
-.cad-wordmark i {width:20px;height:21px;background:var(--accent);clip-path:polygon(0 95%,46% 3%,65% 3%,100% 95%,78% 95%,54% 32%,33% 77%,61% 77%,68% 95%)}
+.cad-brand-name,.cad-wordmark {background:var(--cad-action-gradient);color:var(--cad-action-ink);border-radius:8px}
+.cad-brand-name {display:inline-block;max-width:100%;padding:3px 6px;overflow:hidden;text-overflow:ellipsis}
+.cad-wordmark {display:flex;align-items:center;gap:4px;margin:0 10px;padding:3px 6px;letter-spacing:.1px;font:700 14px system-ui}
+.cad-wordmark img {width:20px;height:20px;flex:none}
 .cad-quick button:disabled {opacity:.4}
 .cad-utilities .cad-command {background:#1d2c40;border-color:#354a63;padding:0 10px;color:#cfe2fb}
 .cad-command svg {color:var(--accent)}
@@ -77,7 +88,11 @@
 #viewer-ribbon-tools .cad-panel-tools button:not(:disabled):hover,
 .studio-viewer-ribbon button:not(:disabled):hover {color:white;background:#31465e}
 #viewer-ribbon-tools .cad-panel-tools button:is(.cad-tool-on,[aria-pressed=true]),
-.cad-utilities > button[aria-pressed=true] {background:#114b50;color:white;border-color:#39bdb5;box-shadow:none}
+.cad-utilities > button[aria-pressed=true] {
+  background:var(--cad-action-gradient);color:var(--cad-action-ink);
+  border-color:#506884;box-shadow:var(--cad-action-glow);
+}
+#viewer-ribbon-tools .cad-panel-tools button:is(.cad-tool-on,[aria-pressed=true]) svg {color:var(--cad-action-ink)}
 .studio-viewer-ribbon button:focus-visible {outline:2px solid #70eddf;outline-offset:-2px}
 .cad-panel-name {color:var(--muted);text-align:center;font-size:11px;line-height:19px;white-space:nowrap;border-top:1px solid #ffffff0f}
 .cad-document {

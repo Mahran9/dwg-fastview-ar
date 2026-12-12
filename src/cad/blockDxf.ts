@@ -13,6 +13,8 @@ export function blockDxf(elements:readonly DrawnElement[],defs:readonly BlockDef
   if(!validBlocks(defs,elements)) throw Error("blocks");
   const names=new Map(layers.map(l=>[l.id,l.name]));
   const factor=ENGINEERING_UNITS[unit];
+  const dimensionArrowSize=6/factor;
+  const dimensionTextHeight=12/factor;
   const model="*Model_Space",paper="*Paper_Space";
   const records=new Map<string,string>();
   const dimensions=new Map<DrawnElement,{name:string;plot:ReturnType<typeof dimensionDxf>}>();
@@ -65,6 +67,9 @@ export function blockDxf(elements:readonly DrawnElement[],defs:readonly BlockDef
   const finish=()=>put(0,"ENDSEC");
   section("HEADER");
   put(9,"$ACADVER",1,"AC1021",9,"$INSUNITS",70,{mm:4,cm:5,m:6}[unit],9,"$HANDSEED",5,"FFFFFF");
+  // Some CAD readers regenerate the dimension from the drawing defaults.
+  // Use the same physical sizes as the named styles and the dimension block.
+  if(dimensions.size)put(9,"$DIMASZ",40,dimensionArrowSize,9,"$DIMTXT",40,dimensionTextHeight);
   finish();
   section("TABLES");
   function table(name:string,size:number){
@@ -90,7 +95,7 @@ export function blockDxf(elements:readonly DrawnElement[],defs:readonly BlockDef
     put(0,"TABLE",2,"DIMSTYLE",5,styles,330,0,100,"AcDbSymbolTable",70,dimensionStyles.size,100,"AcDbDimStyleTable",71,dimensionStyles.size);
     for(const [name,d] of dimensionStyles){
       put(0,"DIMSTYLE",105,handle(),330,styles,100,"AcDbSymbolTableRecord",100,"AcDbDimStyleTableRecord",
-        2,name,70,0,3,d.kind===5?"":"<> "+unit,40,1,41,6/factor,78,0,140,12/factor,
+        2,name,70,0,3,d.kind===5?"":"<> "+unit,40,1,41,dimensionArrowSize,78,0,140,dimensionTextHeight,
         142,d.style==="ticks"?4/factor:0,144,1,179,d.precision,271,d.precision,277,2,278,46,340,fontHandle);
     }
     put(0,"ENDTAB");
@@ -127,7 +132,7 @@ export function blockDxf(elements:readonly DrawnElement[],defs:readonly BlockDef
     }
     const {point:anchor,angle,value,align}=plot.text;
     begin("TEXT","Text");point(world(anchor));
-    put(40,12/factor,1,value,50,angle,7,"CAD_STUDIO_TEXT",72,align);
+    put(40,dimensionTextHeight,1,value,50,angle,7,"CAD_STUDIO_TEXT",72,align);
     if(align)point(world(anchor),1);
     put(100,"AcDbText",73,0);
   }

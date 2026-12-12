@@ -9,6 +9,8 @@ const points=dxf.entities.find(e=>e.type==="LINE" && e.color===0xdc2626).vertice
 const label=dxf.entities.find(e=>e.type==="TEXT" && e.text==="مَدْخَل CAD-42");
 const dim=dxf.entities.find(e=>e.type==="DIMENSION");
 assert.equal(dxf.header.$INSUNITS,4);
+assert.equal(dxf.header.$DIMTXT,12);
+assert.equal(dxf.header.$DIMASZ,6);
 assert.equal(dim.actualMeasurement,1000);
 const task=getDocument({data:new Uint8Array(fs.readFileSync(file))});
 try{

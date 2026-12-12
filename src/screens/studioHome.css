@@ -79,8 +79,12 @@
 }
 
 .studio-action:hover { background-color: #284864; }
-.studio-action--primary { background: #91f4df; border-color: #91f4df; color: #0a252b; }
-.studio-action--primary:hover { background-color: #bcfff0; border-color: #bcfff0; }
+.studio-action--primary {
+  min-height: 51px;
+  padding-inline: 22px;
+  border-radius: 15px;
+  gap: 10px;
+}
 .studio-home button:focus-visible { outline: 2px solid var(--accent-primary, #5fe2d0); outline-offset: 3px; }
 .studio-hero button:focus-visible { outline-color: #b8ffef; }
 

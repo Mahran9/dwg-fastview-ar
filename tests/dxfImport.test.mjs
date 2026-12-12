@@ -147,6 +147,17 @@ for(const [unit,factor,code] of [["mm",1,4],["cm",10,5],["m",1000,6]]) {
     closeTo(family.offset.x*Math.cos(105*Math.PI/180)+family.offset.y*Math.sin(105*Math.PI/180),0);
   });
 }
+test("QCAD's uncached dimension displays the measurement from its definition points",()=>{
+  const emptyLayout=[0,"SECTION",2,"OBJECTS",0,"LAYOUT",14,"1e20",15,"-1e20",0,"ENDSEC"];
+  const emptyPaper=header(9,"$PEXTMIN",10,"1e20",9,"$PEXTMAX",10,"-1e20");
+  const file=dxf([0,"DIMENSION",8,"0",70,160,42,-1,10,-500,20,-300,13,-500,23,0,14,500,24,0],
+    {extra:[...emptyPaper,...emptyLayout]});
+  const {parsedData}=parseDxfContent(file);
+  assert.equal(parsedData.entities[0].actualMeasurement,undefined);
+  assert.equal(buildDisplayList(parsedData).texts[0].text,"1000");
+  assert.throws(()=>checkDxfText(dxf([0,"LINE",10,"1e20",20,0,11,1,21,1])),{code:"numeric"});
+});
+
 test("independent DXF fixture with a full circular edge and polygon opening",()=>{
   const text=dxf([0,"HATCH",8,"0",2,"SOLID",70,1,71,0,91,2,
     92,1,93,1,72,2,10,0,20,0,40,10,50,0,51,360,73,1,97,0,

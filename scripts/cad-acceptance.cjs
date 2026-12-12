@@ -170,7 +170,7 @@ async function run() {
   assert.equal(await evaluate("document.documentElement.lang"), "en");
   assert.equal(await evaluate("document.documentElement.dir"), "ltr");
   assert.equal(await evaluate("document.title"),"CAD Studio");
-  assert(await evaluate("document.querySelector('link[rel=icon]').href.includes('/icon.svg?v=13')"));
+  assert(await evaluate("document.querySelector('link[rel=icon]').href.includes('/icon.svg?v=14')"));
   if(process.argv.includes("--layout-proof") || process.argv.includes("--dwg-proof")){
     const ready=async expr=>until(()=>evaluate("Boolean("+expr+")"),expr,120);
     const set=async (css,v)=>evaluate(`(()=>{const el=document.querySelector('${css}');
@@ -437,13 +437,16 @@ async function run() {
     const buttonAppearance=await evaluate(`(()=>{
       const primary=getComputedStyle(document.querySelector('.studio-action--primary'));
       const secondary=getComputedStyle(document.querySelector('.studio-hero .studio-action:not(.studio-action--primary)'));
-      return [primary.backgroundColor,secondary.backgroundColor,primary.boxShadow,secondary.boxShadow];
+      return [primary.backgroundImage,secondary.backgroundColor,primary.boxShadow,secondary.boxShadow,primary.borderRadius,primary.minHeight];
     })()`);
-    assert.deepEqual(buttonAppearance.slice(0,2),["rgb(145, 244, 223)","rgb(27, 50, 74)"]);
+    assert.deepEqual(buttonAppearance.slice(0,2),["linear-gradient(135deg, rgb(11, 48, 109), rgb(48, 53, 60))","rgb(27, 50, 74)"]);
     assert.notEqual(buttonAppearance[2],"none");
     assert.equal(buttonAppearance[3],"none");
+    assert.deepEqual(buttonAppearance.slice(4),["15px","51px"]);
     await size(1366,900);
     await click(button("New Drawing",home),"blank");
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.cad-wordmark')).backgroundImage"),buttonAppearance[0]);
+    assert(await evaluate("document.querySelector('.cad-wordmark img').src.endsWith('/icon.svg?v=14')"));
     await shot("workspace-en");
     const coverage={};
     for(const label of ["View","Measure","Markup","Export"]){
@@ -653,6 +656,9 @@ async function run() {
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.sidebar-panels')).visibility"), "hidden");
   assert(await evaluate("document.querySelector('.nav-sidebar').getBoundingClientRect().bottom <= document.querySelector('.studio-home').getBoundingClientRect().top + 1"));
   const arabicNew = button("إنشاء مخطط جديد", home);
+  assert.equal(await evaluate("getComputedStyle("+arabicNew+").backgroundImage"),
+    "linear-gradient(135deg, rgb(11, 48, 109), rgb(48, 53, 60))");
+  assert.equal(await evaluate("getComputedStyle("+arabicNew+").transitionProperty"),"none");
   assert(await evaluate("(()=>{const b=" + arabicNew + ";const r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()"));
   await capture("cad-acceptance-mobile-ar.png");
   await click(button("خط", home), "Arabic line shortcut");

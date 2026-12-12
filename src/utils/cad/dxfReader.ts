@@ -360,7 +360,9 @@ function buildEntity(type: string, gs: G[]): any | null {
       e.dimensionType = int(first(gs, 70));
       e.attachmentPoint = int(first(gs, 71), 5);
       const m = first(gs, 42);
-      if (m !== undefined) e.actualMeasurement = num(m);
+      // QCAD writes -1 for an uncached result. The display computes it from the definition points.
+      const measurement = m?.trim() ? Number(m) : NaN;
+      if (Number.isFinite(measurement) && measurement >= 0) e.actualMeasurement = measurement;
       e.text = first(gs, 1) ?? "";
       e.angle = num(first(gs, 50));
       e.textRotation = num(first(gs, 53));

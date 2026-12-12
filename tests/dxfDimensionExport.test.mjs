@@ -21,6 +21,8 @@ test("DXF dimension definitions and graphical blocks preserve geometry and marke
   for(const [unit,factor] of [["mm",1],["cm",10],["m",1000]]){
     const file=blockDxf(entities,[],layers,unit);
     const parsed=new DxfParser().parseSync(file);
+    close(parsed.header.$DIMTXT,12/factor);
+    close(parsed.header.$DIMASZ,6/factor);
     const dims=parsed.entities.filter(e=>e.type==="DIMENSION");
     assert.deepEqual(dims.map(e=>e.dimensionType&7),[0,0,1,4,3,5]);
     const expected=[300,400,500,100,200].map(n=>n/factor).concat(Math.PI/2);
@@ -37,6 +39,7 @@ test("DXF dimension definitions and graphical blocks preserve geometry and marke
     if(process.env.CAD_DXF_PROOF==="1" && unit==="cm")fs.writeFileSync(".wrangler/dimensions-6h.dxf",file);
   }
 });
+
 
 test("dimension export rejects missing, stale and zero-projection references",()=>{
   const dim=linear("x","dimLinear","arrows");

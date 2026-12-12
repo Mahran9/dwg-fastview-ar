@@ -3312,7 +3312,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             </button>
           )}
           <div className="cad-quick" role="group" aria-label={tr("وصول سريع")}>
-            <span className="cad-wordmark" dir="ltr"><i aria-hidden="true"/>CAD <b>Studio</b></span>
+            <span className="cad-wordmark" dir="ltr"><img src="/icon.svg?v=14" alt=""/>CAD Studio</span>
             {draftSaveStatus && <button title={tr("حفظ ملف المخطط")+" · Ctrl+S"} aria-label={tr("حفظ ملف المخطط")} onClick={onSaveNativeFile}><Download/></button>}
             <button disabled={!canUndoDrawing} title={tr("تراجع عن الرسم")+" · Ctrl+Z"} aria-label={tr("تراجع عن الرسم")} onClick={undoDraw}><Undo2/></button>
             <button disabled={!canRedoDrawing} title={tr("إعادة الرسم")+" · Ctrl+Y"} aria-label={tr("إعادة الرسم")} onClick={redoDraw}><Redo2/></button>

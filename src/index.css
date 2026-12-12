@@ -507,8 +507,6 @@ canvas, svg {
   overflow: hidden;
   flex-shrink: 0;
 }
-.brand-studio {color:#087e77}
-.dark .brand-studio,[data-theme="dark"] .brand-studio {color:#50dfd2}
 .brand-icon svg {
   width: 20px;
   height: 20px;

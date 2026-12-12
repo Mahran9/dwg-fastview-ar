@@ -946,6 +946,7 @@ async function run() {
   await click(button("Line",ribbon),"keep line active during middle-button navigation");
   const middleOrigin=await svgPoint(500,350);
   await cdp("Input.dispatchMouseEvent",{type:"mousePressed",...middleOrigin,button:"middle",buttons:4,clickCount:1});
+  await until(()=>evaluate("getComputedStyle(document.querySelector('[data-model-space]')).cursor==='grabbing'"),"middle pan shows grab cursor while Line is active");
   await cdp("Input.dispatchMouseEvent",{type:"mouseMoved",x:middleOrigin.x+45,y:middleOrigin.y+12,button:"middle",buttons:4});
   await cdp("Input.dispatchMouseEvent",{type:"mouseReleased",x:middleOrigin.x+45,y:middleOrigin.y+12,button:"middle",clickCount:1});
   await until(async()=>Math.abs((await svgPoint(500,350)).x-middleOrigin.x-45)<1,"middle drag pans without drawing");

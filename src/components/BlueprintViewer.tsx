@@ -3730,6 +3730,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         onPointerMove={handlePointerMove}
         onPointerUp={endPointer}
         onPointerCancel={endPointer}
+        onLostPointerCapture={e=>{if(middleDrag.current?.id===e.pointerId)endPointer(e);}}
         onPointerLeave={(e) => { if (e.pointerType === "mouse") setHover(null); }}
         onClick={handleContainerClick}
         onAuxClick={e=>{if(e.button===1)e.preventDefault();}}
@@ -3737,7 +3738,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         onScroll={(e) => { e.currentTarget.scrollLeft = 0; e.currentTarget.scrollTop = 0; }}
         style={{ touchAction: "none", backgroundColor: cadDark ? DXF_DARK_BG : dxfView || isTemporaryDrawing ? MODEL_LIGHT_BG : undefined }}
         className={`flex-1 relative w-full h-full overflow-hidden select-none ${
-          toolMode === "select" ? (isDragging ? "cursor-grabbing" : "cursor-grab")
+          isDragging && middleDrag.current ? "cursor-grabbing"
+          : toolMode === "select" ? (isDragging ? "cursor-grabbing" : "cursor-grab")
           : toolMode === "zoomWindow" ? "cursor-crosshair"
           : POINT_MODES.includes(toolMode) && hover ? "cursor-none" : "cursor-crosshair"
         }`}

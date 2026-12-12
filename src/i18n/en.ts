@@ -216,6 +216,7 @@ export const EN: Record<string, string> = {
   "تحريك": "Pan",
   "عرض الكل": "Fit View",
   "تكبير": "Zoom In",
+  "مقياس العرض": "Zoom",
   "تصغير": "Zoom Out",
   "تدوير": "Rotate",
   "خلفية داكنة": "Dark BG",

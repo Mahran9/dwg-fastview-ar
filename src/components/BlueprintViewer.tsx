@@ -3419,14 +3419,16 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             rbGroup(tr("تنقل"), <>
               <button onClick={() => pickTool("select")} className={rbBtn(toolMode === "select")} aria-pressed={toolMode === "select"}><Hand className="w-4 h-4" />{tr(drawingLayers ? "تحديد وتحريك" : "تحريك")}</button>
               <button onClick={() => pickTool("windowSelect")} className={rbBtn(toolMode === "windowSelect")} aria-pressed={toolMode === "windowSelect"}><BoxSelect className="w-4 h-4" />{tr("تحديد نافذة")}</button>
-              <button onClick={() => pickTool("zoomWindow")} className={rbBtn(toolMode === "zoomWindow")} aria-pressed={toolMode === "zoomWindow"}><BoxSelect className="w-4 h-4" />{tr("تكبير نافذة")}</button>
-              <button onClick={() => fitView()} className={rbBtn(false)}><Expand className="w-4 h-4" />{tr("عرض الكل")}</button>
-              <button onClick={handleZoomIn} className={rbBtn(false)}><ZoomIn className="w-4 h-4" />{tr("تكبير")}</button>
-              <button onClick={handleZoomOut} className={rbBtn(false)}><ZoomOut className="w-4 h-4" />{tr("تصغير")}</button>
               <button onClick={rotateView} className={rbBtn(rot !== 0)}><RotateCw className="w-4 h-4" />{tr("تدوير العرض {0}", [rot ? `${rot * 90}°` : ""])}</button>
               <button disabled={!canUndoDrawing} onClick={undoDraw} className={`${rbBtn(false)} disabled:opacity-40`}><Undo2 className="w-4 h-4" />{tr("تراجع عن الرسم")}</button>
               <button disabled={!canRedoDrawing} onClick={redoDraw} className={`${rbBtn(false)} disabled:opacity-40`}><Redo2 className="w-4 h-4" />{tr("إعادة الرسم")}</button>
             </>, "nav"),
+            rbGroup(tr("مقياس العرض"), <>
+              <button onClick={() => fitView()} className={rbBtn(false)}><Expand className="w-4 h-4" />{tr("عرض الكل")}</button>
+              <button onClick={handleZoomIn} className={rbBtn(false)}><ZoomIn className="w-4 h-4" />{tr("تكبير")}</button>
+              <button onClick={handleZoomOut} className={rbBtn(false)}><ZoomOut className="w-4 h-4" />{tr("تصغير")}</button>
+              <button onClick={() => pickTool("zoomWindow")} className={rbBtn(toolMode === "zoomWindow")} aria-pressed={toolMode === "zoomWindow"}><ScanSearch className="w-4 h-4" />{tr("تكبير نافذة")}</button>
+            </>, "zoom"),
             rbGroup(tr("العرض"), <>
               <button onClick={() => setShowLayersDropdown(!showLayersDropdown)} className={rbBtn(showLayersDropdown)}><LayersIcon className="w-4 h-4" />{tr("الطبقات")}</button>
               <button onClick={() => setShowProperties(!showProperties)} className={rbBtn(showProperties)}><Info className="w-4 h-4" />{tr("الخصائص")}</button>

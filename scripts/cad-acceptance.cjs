@@ -961,6 +961,18 @@ async function run() {
   await until(async () => Math.abs((await svgPoint(500, 350)).x - panFrom.x) > 20, "view actually pans");
   await click(button("Line",ribbon),"keep line active during middle-button navigation");
   const middleOrigin=await svgPoint(500,350);
+  await clickPoint(middleOrigin);
+  await cdp("Input.dispatchMouseEvent",{type:"mouseMoved",x:middleOrigin.x+65,y:middleOrigin.y+32});
+  await until(()=>evaluate(`(()=>{
+    const crosshair=document.querySelector('[data-draft-crosshair]');
+    const line=document.querySelector('[data-draft-line-preview]');
+    if(!crosshair || !line)return false;
+    const {e,f}=crosshair.transform.baseVal.getItem(0).matrix;
+    return e===line.x2.baseVal.value && f===line.y2.baseVal.value;
+  })()`),"CAD crosshair and line preview coincide after zoom and pan");
+  await key("Escape",27);
+  await until(()=>evaluate("!document.querySelector('[data-draft-line-preview]')"),"Escape clears the line preview");
+  await click(button("Line",ribbon),"reactivate line before middle-button navigation");
   await cdp("Input.dispatchMouseEvent",{type:"mousePressed",...middleOrigin,button:"middle",buttons:4,clickCount:1});
   await until(()=>evaluate("getComputedStyle(document.querySelector('[data-model-space]')).cursor==='grabbing'"),"middle pan shows grab cursor while Line is active");
   await cdp("Input.dispatchMouseEvent",{type:"mouseMoved",x:middleOrigin.x+45,y:middleOrigin.y+12,button:"middle",buttons:4});
@@ -2026,6 +2038,34 @@ async function run() {
   await pause(350);
   await printPdf("cad-app-arabic-native.pdf", [{text:"مِقْطَعٌ", direction:"rtl", anchor:"end"},{text:"CAD-57",direction:"rtl",anchor:"middle"}]);
   console.log("Native PDF extraction and search",JSON.stringify(await searchPrinted("native")));
+  await cdp("Page.navigate",{url});
+  await until(() => evaluate("Boolean(" + home + ")"), "reload drawing workspace after printing");
+  await click(button("New Drawing",home), "create drawing for text numbering");
+  await until(() => evaluate("Boolean(" + stage + ")"), "numbering canvas ready");
+  await tab("View");
+  const numbering = button("Text Numbering", ribbon);
+  await click(numbering, "activate text numbering");
+  const numbers = "Array.from(document.querySelectorAll('[data-single-text]'), node => node.textContent)";
+  const numberingPanel = query('[aria-label="Text Numbering"].cad-numeric-panel');
+  const setSequence = value => evaluate(`(()=>{
+    const input=${numberingPanel}.querySelector('[inputmode=numeric]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  await until(() => evaluate(`Boolean(${numberingPanel})`),"sequence controls ready");
+  await setSequence("-1");
+  await pointer(.38,.45);
+  assert.deepEqual(await evaluate(numbers), []);
+  await setSequence("٠١");
+  await pointer(.38,.45);
+  await until(() => evaluate(`${numbers}.includes("A-01")`), "first padded label");
+  await pointer(.62,.7);
+  await until(() => evaluate(`${numbers}.includes("A-02")`), "incremented label");
+  await key("Escape",27);
+  await until(() => evaluate(`!${numberingPanel}`), "exit numbering");
+  await click(button("Undo Drawing Edit",ribbon), "undo second label");
+  await until(() => evaluate(`${numbers}.includes("A-01") && !${numbers}.includes("A-02")`), "undo only last label");
+  console.log("PASS sequential editable text numbering, zero padding, Escape and undo");
   assert.deepEqual(errors, []);
   console.log("PASS native Arabic text survives the application print path without a DXF background");
 }

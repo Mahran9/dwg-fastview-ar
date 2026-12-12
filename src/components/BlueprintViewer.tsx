@@ -113,7 +113,7 @@ import { StatisticsPanel } from "./StatisticsPanel";
 import { computeDxfStatistics } from "../utils/dxfStatistics";
 import { t as tr, dir, td } from "../i18n";
 import type { DrawingLayers, DrawingPoint, DrawnElement, editDrawingLayers } from "../cad/drawingDocument";
-import { MAX_DRAWING_LAYERS, validDrawingLayerName } from "../cad/drawingDocument";
+import { MAX_DRAWING_LAYERS, validDrawingLayerName, validTextStyle } from "../cad/drawingDocument";
 import { buildDraftPicking, draftArc, pickDraft, snapDraft, windowDraft } from "../cad/draftPicking";
 import { DRAFT_SAVE_LABELS, type DraftSaveStatus } from "../cad/useDrawingDraftStorage";
 import { NumInput } from "./NumInput";
@@ -246,11 +246,11 @@ interface BlueprintViewerProps {
   onSaveNativeFile?: () => void;
 }
 
-type ToolMode = "hatch" | "block" | "insert" | "singleText" | "select" | "windowSelect" | BoundaryOperation | ConnectionOperation | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular" | "dimArc" | "mtext" | "leader" | "info" | "move" | "copy" | "offset" | SmartMode;
+type ToolMode = "hatch" | "block" | "insert" | "singleText" | "numberText" | "select" | "windowSelect" | BoundaryOperation | ConnectionOperation | "calibrate" | "count" | "length" | "area" | "angle" | "radius" | "point" | "zoomWindow" | "markup" | "drawLine" | "drawRect" | "drawCircle" | "drawArc" | "drawEllipse" | "drawPolyline" | "rotate" | "scale" | "mirror" | "erase" | "dimsettings" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular" | "dimArc" | "mtext" | "leader" | "info" | "move" | "copy" | "offset" | SmartMode;
 type PickedEntity = DrawingEntityProperties & { d: string };
 /** Tools that place points on the drawing: they snap to it and show the magnifier under a finger. */
 const POINT_MODES: string[] = ["calibrate", "count", "length", "area", "angle", "radius", "point", "dimLinear", "dimAligned", "dimRadius", "dimDiameter", "dimAngular", "dimArc", "mtext", "leader"];
-const DRAFT_POINT_MODES: readonly ToolMode[] = ["hatch","block","insert","dimLinear","dimAligned","singleText", "mtext", "drawLine", "drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline", "mirror"];
+const DRAFT_POINT_MODES: readonly ToolMode[] = ["hatch","block","insert","dimLinear","dimAligned","singleText","numberText", "mtext", "drawLine", "drawRect", "drawCircle", "drawArc", "drawEllipse", "drawPolyline", "mirror"];
 const connectionLabel = { fillet: "تدوير الزاوية", chamfer: "شطف الزاوية", break: "تقسيم خط", join: "ضم الخطوط" } as const;
 const cadCommands = [
   ["hatch","H","تعبئة مصمتة","حدود مغلقة وجزر","hatch"],
@@ -520,6 +520,16 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   const [draft, setDraft] = useState<{ type: "length" | "area" | "count" | "angle" | "radius"; value: number; unit: string; points: { x: number; y: number }[]; bulges?: number[] } | null>(null);
   const [dimText, setDimText] = useState("");
   const [editingText, setEditingText] = useState<DrawnElement>();
+  const [numberPrefix,setNumberPrefix]=useState("A-");
+  const [nextTextNumber,setNextTextNumber]=useState("01");
+  const sequenceNumber=nextTextNumber.trim().replace(/[٠-٩۰-۹]/gu,digit=>String(digit.charCodeAt(0)&15));
+  const sequenceLabel=numberPrefix+sequenceNumber;
+  const sequenceStyle={height:16,angle:0,align:"left"} as const;
+  const sequenceError = !/^\d{1,9}$/.test(sequenceNumber)
+    ? "أدخل رقمًا صحيحًا من 1 إلى 9 خانات."
+    : /[\u0000-\u001f\u007f^\p{Surrogate}]|%%|%<|\\[UM]\+/iu.test(numberPrefix) || !validTextStyle(sequenceStyle, "mtext", sequenceLabel)
+      ? "بادئة الترقيم تحتوي على رموز غير مدعومة."
+      : null;
   const [draftName, setDraftName] = useState("");
   const [draftCat, setDraftCat] = useState("");
   const [localSelectedPinId, setLocalSelectedPinId] = useState<string | null>(null);
@@ -1100,14 +1110,18 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
   };
   const draftSnap = drawingLayers && !isDragging && (placesPoint || activeGrip) && (loupe ?? hover);
   const draftScreenPoint = (p: DrawingPoint) => {
-    const matrix = draftSvgRef.current?.getScreenCTM();
-    if (!matrix) return screenOf(p);
-    const screen = new DOMPoint(p.x / STAGE_W * draftWidth, p.y / STAGE_H * draftHeight).matrixTransform(matrix);
-    return localPoint(screen.x, screen.y);
+    return engineeringUnit ? screenOf(p) : { x: p.x / STAGE_W * draftWidth, y: p.y / STAGE_H * draftHeight };
   };
   const snapMarker = draftSnap && draftSnap.kind && ["end", "mid", "center", "intersection", "quadrant", "ortho", "polar"].includes(draftSnap.kind)
     ? { kind: draftSnap.kind, at: draftScreenPoint(draftSnap.p) }
     : null;
+  const draftCrosshair = isTemporaryDrawing && !isDragging && !loupe && hover && DRAFT_POINT_MODES.includes(toolMode)
+    ? draftScreenPoint(hover.p)
+    : null;
+  const nativeLineStart = isTemporaryDrawing && toolMode === "drawLine" && activePoints[0]
+    ? draftScreenPoint({ x: activePoints[0].x * STAGE_W, y: activePoints[0].y * STAGE_H })
+    : null;
+  const nativeLineEnd = loupe ? draftScreenPoint(loupe.p) : draftCrosshair;
   const gripEntity = isTemporaryDrawing && toolMode === "select" && selectedDrawnIndex !== null ? drawnElements[selectedDrawnIndex] : undefined;
   const gripPoints = gripEntity && !hiddenDraftLayers.has(gripEntity.layerId ?? "0") &&
     ["line", "rect", "circle", "arc", "polyline"].includes(gripEntity.type) ? gripEntity.points : [];
@@ -1396,6 +1410,8 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       const cy = (my - p0.y) / z0;
       setZoom(nz);
       setPan({ x: mx - cx * nz, y: my - cy * nz });
+      setHover(null);
+      setPreviewPt(null);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
@@ -2239,6 +2255,13 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       return;
     }
 
+    if (toolMode === "numberText") {
+      if (!isTemporaryDrawing || sequenceError || !Number.isFinite(normX) || !Number.isFinite(normY)) return;
+      const label:DrawnElement={type:"mtext",points:[{x:normX,y:normY}],color:"#0d9488",text:sequenceLabel,textStyle:sequenceStyle};
+      setDrawnElements(prev=>[...prev,label]);
+      setNextTextNumber(String(Number(sequenceNumber)+1).padStart(sequenceNumber.length,"0"));
+      return;
+    }
     if (toolMode === "singleText") {
       setEditingText({type:"mtext", points:[{x:normX,y:normY}], color:"#0d9488"});
       return;
@@ -3410,6 +3433,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             </>, "modify"),
             isTemporaryDrawing && rbGroup(tr("النص والتهشير"), <>
               {isTemporaryDrawing && <button onClick={() => pickTool("singleText")} className={rbBtn(toolMode === "singleText")} aria-pressed={toolMode === "singleText"} title="TEXT · DT"><Type className="w-4 h-4"/><span>{tr("نص مفرد")}</span></button>}
+              {isTemporaryDrawing && <button onClick={()=>pickTool("numberText")} className={rbBtn(toolMode==="numberText")} aria-pressed={toolMode==="numberText"}><Hash size={16}/>{tr("ترقيم النص")}</button>}
               {isTemporaryDrawing && <button onClick={() => pickTool("mtext")} className={rbBtn(toolMode==="mtext")} aria-pressed={toolMode==="mtext"} title="MTEXT · MT"><ListTodo className="w-4 h-4"/>{tr("نص متعدد الأسطر")}</button>}
                 <button onClick={()=>pickTool("hatch")} className={rbBtn(hatchTool)} aria-pressed={hatchTool} title="HATCH · H"><Square className="w-4 h-4 fill-current"/>{tr("تهشير")}</button>
             </>, "notes"),
@@ -3582,6 +3606,11 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
       )}
 
       {(toolMode === "singleText" || (isTemporaryDrawing && toolMode==="mtext")) && <div role="status" className="bg-slate-800 px-4 py-2 text-xs text-teal-100">{tr("اضغط مكان وضع النص على اللوحة")}</div>}
+      {toolMode==="numberText" && <div className="cad-numeric-panel" aria-label={tr("ترقيم النص")}>
+        <label>{tr("بادئة الترقيم")}<input maxLength={32} value={numberPrefix} onChange={e=>setNumberPrefix(e.target.value)}/></label>
+        <label>{tr("الرقم التالي")}<input dir="ltr" inputMode="numeric" value={nextTextNumber} onChange={e=>setNextTextNumber(e.target.value)}/></label>
+        <span role="status">{sequenceError ? tr(sequenceError) : <><bdi>{sequenceLabel}</bdi> · {tr("اضغط مكان وضع النص على اللوحة")}</>}</span>
+      </div>}
       {hatchTool && <div data-hatch-controls className="flex flex-wrap items-center gap-3 bg-slate-800 px-4 py-2 text-xs text-slate-100">
         <b className="text-teal-300">HATCH</b>
         <select data-hatch-mode aria-label={tr("نمط التعبئة")} className="rounded bg-slate-700 p-1" value={linearFill?"linear":"solid"} onChange={e=>setLinearFill(e.target.value==="linear")}>
@@ -3734,7 +3763,7 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
         onPointerUp={endPointer}
         onPointerCancel={endPointer}
         onLostPointerCapture={e=>{if(middleDrag.current?.id===e.pointerId)endPointer(e);}}
-        onPointerLeave={(e) => { if (e.pointerType === "mouse") setHover(null); }}
+        onPointerLeave={(e) => { if (e.pointerType === "mouse") { setHover(null); setPreviewPt(null); } }}
         onClick={handleContainerClick}
         onAuxClick={e=>{if(e.button===1)e.preventDefault();}}
         // The zoomed drawing overflows this box; focusing a field inside it (layer search) must not scroll it sideways.
@@ -3744,9 +3773,17 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
           isDragging && middleDrag.current ? "cursor-grabbing"
           : toolMode === "select" ? (isDragging ? "cursor-grabbing" : "cursor-grab")
           : toolMode === "zoomWindow" ? "cursor-crosshair"
-          : POINT_MODES.includes(toolMode) && hover ? "cursor-none" : "cursor-crosshair"
+          : draftCrosshair || (POINT_MODES.includes(toolMode) && hover) ? "cursor-none" : "cursor-crosshair"
         }`}
       >
+        {(draftCrosshair || nativeLineStart) && <svg aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 h-full w-full">
+          {nativeLineStart && <>
+            {nativeLineEnd && <line data-draft-line-preview x1={nativeLineStart.x} y1={nativeLineStart.y} x2={nativeLineEnd.x} y2={nativeLineEnd.y} stroke={cadDark ? "#65e2db" : "#087f79"} strokeDasharray="5 3"/>}
+            <rect x={nativeLineStart.x - 3} y={nativeLineStart.y - 3} width="6" height="6" fill="none" stroke={cadDark ? "#65e2db" : "#087f79"}/>
+          </>}
+          {draftCrosshair && <path data-draft-crosshair transform={`translate(${draftCrosshair.x} ${draftCrosshair.y})`}
+            d="M-18 0H-4M4 0H18M0 -18V-4M0 4V18" fill="none" stroke={cadDark ? "#e1edf5" : "#263e53"}/>}
+        </svg>}
       {showLayersDropdown && drawingLayers && (
         <section aria-label={tr("طبقات المخطط")} className="cad-layer-palette" data-native-layer-palette onPointerDown={e=>e.stopPropagation()} onPointerUp={e=>e.stopPropagation()} onPointerMove={e=>e.stopPropagation()} onClick={e=>e.stopPropagation()} onWheel={e=>e.stopPropagation()}>
           <div className="flex items-center justify-between gap-2">
@@ -4032,12 +4069,12 @@ export const BlueprintViewer: React.FC<BlueprintViewerProps> = ({
             )}
           </svg>
 
-          {!dimensionTool && activePoints.map((pt, idx) => (
+          {!dimensionTool && !nativeLineStart && activePoints.map((pt, idx) => (
             <div key={`a${idx}`} className="absolute z-20 w-3.5 h-3.5 rounded-full bg-teal-500 ring-2 ring-white pointer-events-none" style={{ left: pt.x * STAGE_W, top: pt.y * STAGE_H, transform: `translate(-50%, -50%) rotate(${-rot * 90}deg) scale(${1 / zoom})` }} />
           ))}
 
           {/* Live preview rubber-band line (from last point to hovered/snapped position) */}
-          {!dimensionTool && previewPt && toolMode !== "count" && activePoints.length > 0 && (
+          {!dimensionTool && !nativeLineStart && previewPt && toolMode !== "count" && activePoints.length > 0 && (
             <div className="absolute z-10 pointer-events-none" style={{ left: previewPt.x * STAGE_W, top: previewPt.y * STAGE_H, transform: `translate(-50%, -50%) rotate(${-rot * 90}deg) scale(${1 / zoom})` }}>
               <svg width={STAGE_W} height={STAGE_H} viewBox={`0 0 ${STAGE_W} ${STAGE_H}`} className="absolute inset-0 pointer-events-none">
                 {toolMode === "radius" && activePoints.length === 2

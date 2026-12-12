@@ -3096,3 +3096,11 @@ export const EN: Record<string, string> = {
 };
 
 Object.assign(EN, EN_CAD);
+Object.assign(EN, {
+  "ترقيم النص": "Text Numbering",
+  "بادئة الترقيم": "Number prefix",
+  "الرقم التالي": "Next number",
+  "أدخل رقمًا صحيحًا من 1 إلى 9 خانات.": "Enter an integer with 1 to 9 digits.",
+  "بادئة الترقيم تحتوي على رموز غير مدعومة.": "The number prefix contains unsupported characters.",
+  "اضغط مكان وضع النص على اللوحة": "Select a point on the drawing to place the text.",
+});

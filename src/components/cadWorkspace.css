@@ -1,33 +1,15 @@
 /* CAD Studio drafting chrome. Keep drawing and print colours independent. */
-.app-shell {
-  --cad-button-start:#ccf3ed;--cad-button-end:#99dcd4;--cad-button-ink:#113a38;
-  --cad-button-active-start:#a2eee0;--cad-button-active-end:#66caba;--cad-button-edge:#6daaa3;
+.app-shell button:is(.studio-action--primary,.bg-teal-700,.bg-teal-500,[data-panel] .cad-tool-on):not(:disabled) {
+  box-shadow:0 0 8px #40cdb42e;
 }
-[data-theme="dark"] .app-shell,.app-shell .viewer-expanded,.app-shell.viewer-expanded {
-  --cad-button-start:#214b50;--cad-button-end:#153338;--cad-button-ink:#dcfff7;
-  --cad-button-active-start:#276960;--cad-button-active-end:#154d48;--cad-button-edge:#4a8179;
-}
-.app-shell button:not(:disabled,[style*="background"]) {
-  background-image:linear-gradient(112deg,transparent 43%,#ffffff36 50%,transparent 57%),
-    linear-gradient(145deg,var(--cad-button-start),var(--cad-button-end)) !important;
-  background-size:290% 100%,100% 100%;
-  background-position:100% 0,0 0;
-  color:var(--cad-button-ink) !important;
-  border-color:var(--cad-button-edge);
-}
-.app-shell button:is([aria-pressed=true],[aria-selected=true],[aria-current=page],[aria-checked=true],.btn-primary,.studio-action--primary) {
-  --cad-button-start:var(--cad-button-active-start);--cad-button-end:var(--cad-button-active-end);
-}
-.app-shell button:not(:disabled,[style*="background"]):hover {box-shadow:0 0 9px #40cdb445}
-.app-shell button:focus-visible {outline:2px solid #2dbfae;outline-offset:2px}
 @media(prefers-reduced-motion:no-preference){
-  .app-shell button:not(:disabled,[style*="background"]) {
-    transition:background-position 360ms ease,transform 120ms ease,box-shadow 140ms ease;
+  .app-shell button:is(.studio-action--primary,.bg-teal-700,.bg-teal-500,[data-panel] .cad-tool-on):not(:disabled) {
+    transition:transform 120ms ease,box-shadow 140ms ease;
   }
-  @media (hover:hover) {
-    .app-shell button:not(:disabled,[style*="background"]):hover {background-position:0 0,0 0;transform:translateY(-1px)}
+  .app-shell button:is(.studio-action--primary,.bg-teal-700,.bg-teal-500,[data-panel] .cad-tool-on):not(:disabled):active {
+    transform:translateY(1px) scale(.98);
+    box-shadow:0 0 12px #40cdb459,inset 0 0 0 1px #bbffef55;
   }
-  .app-shell button:not(:disabled,[style*="background"]):active {transform:translateY(1px) scale(.98)}
 }
 .studio-viewer-ribbon.studio-viewer-ribbon {
   --ink:#ecf2fc; --muted:#acbcd1; --edge:#344358; --accent:#57decf;

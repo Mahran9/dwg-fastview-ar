@@ -434,6 +434,14 @@ async function run() {
     const night=await palette();
     assert(night.surface<.06 && night.menu<.06 && night.minContrast>=4.5);
     await click(language,"close night menu");
+    const buttonAppearance=await evaluate(`(()=>{
+      const primary=getComputedStyle(document.querySelector('.studio-action--primary'));
+      const secondary=getComputedStyle(document.querySelector('.studio-hero .studio-action:not(.studio-action--primary)'));
+      return [primary.backgroundColor,secondary.backgroundColor,primary.boxShadow,secondary.boxShadow];
+    })()`);
+    assert.deepEqual(buttonAppearance.slice(0,2),["rgb(145, 244, 223)","rgb(27, 50, 74)"]);
+    assert.notEqual(buttonAppearance[2],"none");
+    assert.equal(buttonAppearance[3],"none");
     await size(1366,900);
     await click(button("New Drawing",home),"blank");
     await shot("workspace-en");

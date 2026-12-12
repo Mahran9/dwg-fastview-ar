@@ -457,7 +457,7 @@ async function run() {
       const secondary=getComputedStyle(document.querySelector('.studio-hero .studio-action:not(.studio-action--primary)'));
       return [primary.backgroundImage,secondary.backgroundColor,primary.boxShadow,secondary.boxShadow,primary.borderRadius,primary.minHeight];
     })()`);
-    assert.deepEqual(buttonAppearance.slice(0,2),["linear-gradient(135deg, rgb(11, 48, 109), rgb(48, 53, 60))","rgb(27, 50, 74)"]);
+    assert.deepEqual(buttonAppearance.slice(0,2),["linear-gradient(160deg, rgb(165, 220, 251), rgb(125, 211, 252) 55%, rgb(92, 198, 247))","rgb(27, 50, 74)"]);
     assert.notEqual(buttonAppearance[2],"none");
     assert.equal(buttonAppearance[3],"none");
     assert.deepEqual(buttonAppearance.slice(4),["15px","51px"]);
@@ -681,7 +681,8 @@ async function run() {
   assert(await evaluate("document.querySelector('.nav-sidebar').getBoundingClientRect().bottom <= document.querySelector('.studio-home').getBoundingClientRect().top + 1"));
   const arabicNew = button("إنشاء مخطط جديد", home);
   assert.equal(await evaluate("getComputedStyle("+arabicNew+").backgroundImage"),
-    "linear-gradient(135deg, rgb(11, 48, 109), rgb(48, 53, 60))");
+    "linear-gradient(160deg, rgb(165, 220, 251), rgb(125, 211, 252) 55%, rgb(92, 198, 247))");
+  assert.equal(await evaluate("getComputedStyle("+arabicNew+",'::after').content"),"none");
   assert.equal(await evaluate("getComputedStyle("+arabicNew+").transitionProperty"),"none");
   assert(await evaluate("(()=>{const b=" + arabicNew + ";const r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()"));
   await capture("cad-acceptance-mobile-ar.png");

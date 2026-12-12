@@ -5,6 +5,13 @@
   --cad-action-glow:0 0 8px #4381d42b;
 }
 .top-bar .cad-file-action {padding:.625rem 1.25rem;font-size:.875rem;transition:none}
+.app-shell button:is(.studio-action--primary,.cad-file-action) {
+  --cad-action-gradient:linear-gradient(160deg,#a5dcfb,#7dd3fc 55%,#5cc6f7);
+  --cad-action-ink:#082f49;
+  --cad-action-glow:0 8px 22px -11px #38bdf899;
+  position:relative;
+  overflow:hidden;
+}
 .app-shell button:is(.studio-action--primary,.cad-file-action,.bg-teal-700,.bg-teal-500,.aria-pressed\:bg-teal-700[aria-pressed=true]) {
   background:var(--cad-action-gradient);
   border-color:transparent;
@@ -20,6 +27,29 @@
   .app-shell button:is(.studio-action--primary,.cad-file-action,.bg-teal-700,.bg-teal-500,.aria-pressed\:bg-teal-700[aria-pressed=true],[data-panel] .cad-tool-on,.cad-utilities > [aria-pressed=true]):not(:disabled):active {
     transform:translateY(1px) scale(.98);
     box-shadow:0 0 12px #4381d459,inset 0 0 0 1px #b6cfff55;
+  }
+}
+@media (hover:hover) {
+  .app-shell button:is(.studio-action--primary,.cad-file-action):hover:not(:disabled) {
+    --cad-action-gradient:linear-gradient(160deg,#c7e9fd,#a5dcfb 55%,#7dd3fc);
+    --cad-action-glow:0 12px 26px -10px #38bdf899;
+  }
+}
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  .app-shell button:is(.studio-action--primary,.cad-file-action):not(:disabled)::after {
+    content:"";
+    pointer-events:none;
+    position:absolute;
+    inset:0;
+    background:linear-gradient(105deg,transparent 30%,#ffffff73,transparent 70%);
+    transform:translateX(-130%);
+    transition:transform 700ms ease;
+  }
+  .app-shell button:is(.studio-action--primary,.cad-file-action):hover:not(:disabled):not(:active) {
+    transform:translateY(-2px);
+  }
+  .app-shell button:is(.studio-action--primary,.cad-file-action):hover:not(:disabled)::after {
+    transform:translateX(130%);
   }
 }
 .studio-viewer-ribbon.studio-viewer-ribbon {

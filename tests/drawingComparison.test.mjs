@@ -142,3 +142,28 @@ test("compares mixed revisions and measures circle center displacement and signe
   assert.equal(resized.centerDeltaMm, 0);
   assert(Math.abs(resized.radiusDeltaMm - 1) < 1e-9);
 });
+
+const pathDrawing = coords => ({ ...document, entities: [{ ...line("path",0,0,1,1), type:"polyline",
+  points: coords.map(([x,y])=>engineeringToStage({x,y},"mm")) }] });
+const A=[0,0], B=[30,0], C=[30,40];
+const paths = (a,b,tol=0.25) => compareDrawingRevisions(pathDrawing(a),pathDrawing(b),tol);
+
+test("polyline closing adds the closing edge even with a large tolerance",()=>{
+  const [change]=paths([A,B,C],[A,B,C,A],100).modified;
+  assert.equal(change.closureChanged,true);
+  assert.equal(change.vertexDeltaMm,0);
+  assert.ok(Math.abs(change.lengthDeltaMm-50)<1e-8);
+  assert.equal(change.after.path.vertices.length,3);
+  assert.equal(paths([A,B,C,A],[C,B,A]).modified[0].closureChanged,true);
+});
+test("open reversal and closed cyclic reversal preserve geometry, open rotation does not",()=>{
+  assert.equal(paths([A,B,C],[C,B,A]).unchanged,1);
+  assert.equal(paths([A,B,C,A],[B,A,C,B]).unchanged,1);
+  assert.equal(paths([A,B,C],[B,C,A]).modified.length,1);
+});
+test("interior shift, tolerance, insertion and invalid vertices",()=>{
+  assert.ok(Math.abs(paths([A,B,C],[A,[33,4],C]).modified[0].vertexDeltaMm-5)<1e-8);
+  assert.equal(paths([A,B,C],[A,[30.01,0],C]).unchanged,1);
+  assert.equal(paths([A,B,C],[A,[15,0],B,C]).modified[0].vertexDeltaMm,null);
+  for(const bad of [[A,B,B,C],[A,B,A],[A,B,[NaN,2]]]) assert.equal(paths([A,B,C],bad).reason,"geometry");
+});

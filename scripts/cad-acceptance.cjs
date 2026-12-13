@@ -1220,6 +1220,10 @@ async function run() {
     points: [circleCenter, { x: circleCenter.x + .1, y: circleCenter.y }, { x: circleCenter.x, y: circleCenter.y + .1 }] });
   circleReference.document.entities.push({ ...circleReference.document.entities[0], type: "rect", id: "removed-box",
     points: [circleCenter, { x: circleCenter.x + .1, y: circleCenter.y + .1 }] });
+  const triangle = [circleCenter, {x:circleCenter.x+.03,y:circleCenter.y}, {x:circleCenter.x+.03,y:circleCenter.y+.04/0.7}];
+  for (const closed of [true,false]) circleReference.document.entities.push({
+    ...circleReference.document.entities[0], type:"polyline", id:"path-"+closed, points:closed ? [...triangle,circleCenter] : triangle
+  });
   circleReference.document.entities[0].points = [
     { x: circleCenter.x - 3 / 1000, y: circleCenter.y - 4 / 700 },
     { x: circleCenter.x + 22 / 1000, y: circleCenter.y - 4 / 700 },
@@ -1237,6 +1241,7 @@ async function run() {
     tolerance.dispatchEvent(new Event("input",{bubbles:true}));
   })()`);
   await click(button("Compare revisions", comparisonDialog), "compare circle revisions");
+  await until(() => evaluate(`["Removed polyline","Open polyline","Closed polyline","Path length 120 mm","Path length 70 mm"].every(label=>${comparisonDialog}.textContent.includes(label))`), "polyline closure and lengths");
   await until(() => evaluate(`["Removed arc","Counterclockwise sweep 90°"].every(label=>${comparisonDialog}.textContent.includes(label))`), "quarter arc evidence");
   await until(() => evaluate(`["Removed rectangle","Modified circle","Center displacement 5 mm","Radius change -5 mm"].every(label=>${comparisonDialog}.textContent.includes(label))`), "rectangle removal, circle displacement and signed radius displayed");
   await key("Escape", 27);

@@ -9,10 +9,11 @@ import { SettingsDialog } from "./SettingsDialog";
 type Result = ReturnType<typeof compareDrawingRevisions>;
 type Entity = Extract<Result, { ok: true }>["added"][number];
 const reasons = {
+  complexity: "تجاوزت المقارنة حد معالجة الرؤوس. قسّم المقارنة إلى ملفات أصغر.",
   reference: "اختر نسخة من المستند نفسه.",
   units: "حدّد وحدة هندسية في النسختين.",
   tolerance: "أدخل سماحية موجبة بالمليمتر.",
-  unsupported: "تدعم المقارنة الخطوط والدوائر والمستطيلات والأقواس فقط.",
+  unsupported: "تدعم المقارنة الخطوط والدوائر والمستطيلات والأقواس والخطوط المتعددة فقط.",
   geometry: "وجدت المقارنة بيانات هندسية غير صالحة.",
 };
 
@@ -25,7 +26,13 @@ function EntityEvidence({ entity }: { entity: Entity }) {
   return <div className="break-all">
     <bdi>{entity.id}</bdi> · <bdi>{entity.layer.name}</bdi> · <bdi>{entity.color}</bdi> · {t(entity.layer.visible ? "مرئية" : "مخفية")}
     {entity.arc && <div>{t("اتجاه البداية")} <bdi>{degrees(entity.arc.start)}°</bdi> · {t("المسح عكس عقارب الساعة")} <bdi>{degrees(entity.arc.sweep)}°</bdi></div>}
-    {entity.type === "circle" || entity.arc ? <>
+    {entity.path ? <>
+      <div>{t(entity.path.closed ? "خط متعدد مغلق" : "خط متعدد مفتوح")}</div>
+      <div>{t("عدد الرؤوس")} {entity.path.vertices.length} · {t("طول المسار")} <bdi>{displayMm(entity.path.lengthMm)} mm</bdi></div>
+      <details><summary>{t("عدد الرؤوس")} ({entity.path.vertices.length})</summary>
+        <div dir="ltr" className="max-h-40 overflow-auto">{entity.path.vertices.map(point).join(" → ")}</div>
+      </details>
+    </> : entity.type === "circle" || entity.arc ? <>
       <div>{t("المركز")} <bdi>{point(first)}</bdi></div>
       <div>{t("نصف القطر")} <bdi>{displayMm(Math.hypot(second.x - first.x, second.y - first.y))} mm</bdi></div>
     </> : <div dir="ltr">{point(first)} → {point(second)}</div>}
@@ -84,7 +91,13 @@ export function DrawingComparisonDialog({ document, close }: { document: Drawing
         const entity = index < added ? result.added[index] : result.removed[index - added];
         return <div className="rounded border border-border-subtle p-2" key={index}>
           {modified ? <>
-            {modified.kind === "rect" ? <>
+            {modified.kind === "polyline" ? <>
+              <strong>{t("خط متعدد معدّل")}</strong>
+              {modified.closureChanged && <div>{t("تغيّرت حالة الإغلاق")}</div>}
+              <div>{t("فرق طول المسار")} <bdi>{displayMm(modified.lengthDeltaMm)} mm</bdi></div>
+              <div>{modified.vertexDeltaMm === null ? t("تعذرت مطابقة الرؤوس لاختلاف عددها") :
+                <>{t("أقل إزاحة قصوى للرؤوس")} <bdi>{displayMm(modified.vertexDeltaMm)} mm</bdi></>}</div>
+            </> : modified.kind === "rect" ? <>
               <strong>{t("مستطيل معدّل")}</strong>
               <div>{t("أكبر إزاحة للزوايا")} <bdi>{displayMm(modified.cornerDeltaMm)} mm</bdi></div>
               <div>{t("فرق العرض")} <bdi>{displayMm(modified.widthDeltaMm)} mm</bdi></div>
@@ -104,7 +117,7 @@ export function DrawingComparisonDialog({ document, close }: { document: Drawing
             <div>{t("قبل")}<EntityEvidence entity={modified.before}/></div>
             <div>{t("بعد")}<EntityEvidence entity={modified.after}/></div>
           </> : <>
-            <strong>{t(entity.arc ? (index < added ? "قوس مضاف" : "قوس محذوف") : entity.type === "rect" ? (index < added ? "مستطيل مضاف" : "مستطيل محذوف") : entity.type === "circle"
+            <strong>{t(entity.path ? (index < added ? "خط متعدد مضاف" : "خط متعدد محذوف") : entity.arc ? (index < added ? "قوس مضاف" : "قوس محذوف") : entity.type === "rect" ? (index < added ? "مستطيل مضاف" : "مستطيل محذوف") : entity.type === "circle"
               ? (index < added ? "دائرة مضافة" : "دائرة محذوفة")
               : (index < added ? "خط مضاف" : "خط محذوف"))}</strong>
             <EntityEvidence entity={entity}/>

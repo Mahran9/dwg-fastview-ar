@@ -88,7 +88,7 @@ async function run() {
   const debug = await until(() => {
     if (chrome.exitCode !== null) throw Error("Chrome exited with " + chrome.exitCode);
     try { return fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split(/\r?\n/)[0]; } catch {}
-  }, "Chrome DevTools");
+  }, "Chrome DevTools", 1200);
   const pages = await (await fetch("http://127.0.0.1:" + debug + "/json/list")).json();
   socket = new WebSocket(pages.find((page) => page.type === "page").webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
@@ -1216,6 +1216,8 @@ async function run() {
   await click(button("Save Drawing File"), "save circle comparison fixture");
   const circleReference = JSON.parse(await until(() => evaluate("window.circleComparisonFile"), "circle comparison archive"));
   const circleCenter = circleReference.document.entities[0].points[0];
+  circleReference.document.entities.push({ ...circleReference.document.entities[0], type: "arc", id: "removed-arc",
+    points: [circleCenter, { x: circleCenter.x + .1, y: circleCenter.y }, { x: circleCenter.x, y: circleCenter.y + .1 }] });
   circleReference.document.entities.push({ ...circleReference.document.entities[0], type: "rect", id: "removed-box",
     points: [circleCenter, { x: circleCenter.x + .1, y: circleCenter.y + .1 }] });
   circleReference.document.entities[0].points = [
@@ -1235,6 +1237,7 @@ async function run() {
     tolerance.dispatchEvent(new Event("input",{bubbles:true}));
   })()`);
   await click(button("Compare revisions", comparisonDialog), "compare circle revisions");
+  await until(() => evaluate(`["Removed arc","Counterclockwise sweep 90°"].every(label=>${comparisonDialog}.textContent.includes(label))`), "quarter arc evidence");
   await until(() => evaluate(`["Removed rectangle","Modified circle","Center displacement 5 mm","Radius change -5 mm"].every(label=>${comparisonDialog}.textContent.includes(label))`), "rectangle removal, circle displacement and signed radius displayed");
   await key("Escape", 27);
   await until(() => evaluate(`!${comparisonDialog}`), "close circle comparison");

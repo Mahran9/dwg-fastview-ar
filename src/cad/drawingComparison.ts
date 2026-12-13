@@ -1,9 +1,11 @@
 import type { DrawingDocument, DrawingPoint } from "./drawingDocument.ts";
+import { draftArc } from "./draftPicking.ts";
 import { isDrawingCoordinate, isEngineeringUnit, stageToEngineering } from "./engineeringCoordinates.ts";
 
 type ComparedEntity = {
   id: string;
-  type: "line" | "circle" | "rect";
+  type: "line" | "circle" | "rect" | "arc";
+  arc?: { start: number; sweep: number; radius: number };
   points: readonly [DrawingPoint, DrawingPoint];
   color: string;
   layer: { id: string; name: string; visible: boolean };
@@ -15,16 +17,27 @@ function readEntities(document: DrawingDocument): Map<string, ComparedEntity> | 
   const layers = new Map(document.layers.map(layer => [layer.id, layer]));
   const lines = new Map<string, ComparedEntity>();
   for (const entity of document.entities) {
-    if (entity.type !== "line" && entity.type !== "circle" && entity.type !== "rect") return "unsupported";
+    if (entity.type !== "line" && entity.type !== "circle" && entity.type !== "rect" && entity.type !== "arc") return "unsupported";
     const layer = layers.get(entity.layerId);
-    if (!layer || lines.has(entity.id) || entity.points.length !== 2) return "geometry";
+    if (!layer || lines.has(entity.id) || entity.points.length !== (entity.type === "arc" ? 3 : 2)) return "geometry";
     const toMillimeters = (point: DrawingPoint) => stageToEngineering({ x: point.x, y: -point.y }, "mm");
     const start = toMillimeters(entity.points[0]);
     const end = toMillimeters(entity.points[1]);
     if (!isDrawingCoordinate(start, "mm") || !isDrawingCoordinate(end, "mm")
         || (start.x === end.x && start.y === end.y)) return "geometry";
     if (entity.type === "rect" && (start.x === end.x || start.y === end.y)) return "geometry";
+    let arc: ComparedEntity["arc"];
+    if (entity.type === "arc") {
+      const direction = toMillimeters(entity.points[2]);
+      if (!isDrawingCoordinate(direction, "mm") || distance(start, direction) === 0) return "geometry";
+      // draftArc uses screen axes. Reflect Y to recover the native counterclockwise sweep.
+      const reflect = (p: DrawingPoint) => ({ x: p.x, y: -p.y });
+      const curve = draftArc(reflect(start), reflect(end), reflect(direction), 1);
+      if (!(curve.sweep > 0)) return "geometry";
+      arc = { radius: curve.radius, start: (-curve.angle + 2 * Math.PI) % (2 * Math.PI), sweep: curve.sweep };
+    }
     lines.set(entity.id, {
+      arc,
       id: entity.id,
       type: entity.type,
       points: entity.type === "rect" ? [
@@ -43,6 +56,7 @@ function distance(a: DrawingPoint, b: DrawingPoint) {
 }
 
 type GeometryChange =
+  | { kind: "arc"; centerDeltaMm: number; radiusDeltaMm: number; startDelta: number; sweepDelta: number; angularDistanceMm: number }
   | { kind: "rect"; cornerDeltaMm: number; widthDeltaMm: number; heightDeltaMm: number }
   | { kind: "line"; endpointDeltaMm: number }
   | { kind: "circle"; centerDeltaMm: number; radiusDeltaMm: number }
@@ -52,6 +66,15 @@ function geometryChange(before: ComparedEntity, after: ComparedEntity): Geometry
   if (before.type !== after.type) return { kind: "type" };
   const [a, b] = before.points;
   const [c, d] = after.points;
+  if (before.arc && after.arc) {
+    const rotation = after.arc.start - before.arc.start;
+    const startDelta = Math.atan2(Math.sin(rotation), Math.cos(rotation));
+    const sweepDelta = after.arc.sweep - before.arc.sweep;
+    const radius = Math.max(before.arc.radius, after.arc.radius);
+    const angularDistanceMm = radius * Math.max(Math.abs(startDelta), Math.abs(sweepDelta), Math.abs(startDelta + sweepDelta));
+    return { kind: "arc", centerDeltaMm: distance(a, c), radiusDeltaMm: after.arc.radius - before.arc.radius,
+      startDelta, sweepDelta, angularDistanceMm };
+  }
   if (before.type === "rect") {
     const dx = Math.max(Math.abs(c.x - a.x), Math.abs(d.x - b.x));
     const dy = Math.max(Math.abs(c.y - a.y), Math.abs(d.y - b.y));
@@ -96,6 +119,7 @@ export function compareDrawingRevisions(before: DrawingDocument, after: DrawingD
     }
     const geometry = geometryChange(original, next);
     const exceedsTolerance = geometry.kind === "type"
+      || (geometry.kind === "arc" && Math.max(geometry.centerDeltaMm, Math.abs(geometry.radiusDeltaMm), geometry.angularDistanceMm) > toleranceMm)
       || (geometry.kind === "line" && geometry.endpointDeltaMm > toleranceMm)
       || (geometry.kind === "circle" && Math.max(geometry.centerDeltaMm, Math.abs(geometry.radiusDeltaMm)) > toleranceMm)
       || (geometry.kind === "rect" && Math.max(geometry.cornerDeltaMm, Math.abs(geometry.widthDeltaMm), Math.abs(geometry.heightDeltaMm)) > toleranceMm);

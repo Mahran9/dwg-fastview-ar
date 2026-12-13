@@ -12,18 +12,20 @@ const reasons = {
   reference: "اختر نسخة من المستند نفسه.",
   units: "حدّد وحدة هندسية في النسختين.",
   tolerance: "أدخل سماحية موجبة بالمليمتر.",
-  unsupported: "تدعم المقارنة الخطوط والدوائر والمستطيلات فقط.",
+  unsupported: "تدعم المقارنة الخطوط والدوائر والمستطيلات والأقواس فقط.",
   geometry: "وجدت المقارنة بيانات هندسية غير صالحة.",
 };
 
 const displayMm = (value: number) => Number(value.toPrecision(12));
+const degrees = (radians: number) => Number((radians * 180 / Math.PI).toPrecision(12));
 
 function EntityEvidence({ entity }: { entity: Entity }) {
   const [first, second] = entity.points;
   const point = ({ x, y }: typeof first) => `(${displayMm(x)}, ${displayMm(y)}) mm`;
   return <div className="break-all">
     <bdi>{entity.id}</bdi> · <bdi>{entity.layer.name}</bdi> · <bdi>{entity.color}</bdi> · {t(entity.layer.visible ? "مرئية" : "مخفية")}
-    {entity.type === "circle" ? <>
+    {entity.arc && <div>{t("اتجاه البداية")} <bdi>{degrees(entity.arc.start)}°</bdi> · {t("المسح عكس عقارب الساعة")} <bdi>{degrees(entity.arc.sweep)}°</bdi></div>}
+    {entity.type === "circle" || entity.arc ? <>
       <div>{t("المركز")} <bdi>{point(first)}</bdi></div>
       <div>{t("نصف القطر")} <bdi>{displayMm(Math.hypot(second.x - first.x, second.y - first.y))} mm</bdi></div>
     </> : <div dir="ltr">{point(first)} → {point(second)}</div>}
@@ -87,8 +89,13 @@ export function DrawingComparisonDialog({ document, close }: { document: Drawing
               <div>{t("أكبر إزاحة للزوايا")} <bdi>{displayMm(modified.cornerDeltaMm)} mm</bdi></div>
               <div>{t("فرق العرض")} <bdi>{displayMm(modified.widthDeltaMm)} mm</bdi></div>
               <div>{t("فرق الارتفاع")} <bdi>{displayMm(modified.heightDeltaMm)} mm</bdi></div>
-            </> : modified.kind === "circle" ? <>
-              <strong>{t("دائرة معدّلة")}</strong>
+            </> : modified.kind === "circle" || modified.kind === "arc" ? <>
+              <strong>{t(modified.kind === "arc" ? "قوس معدّل" : "دائرة معدّلة")}</strong>
+              {modified.kind === "arc" && <>
+                <div>{t("فرق اتجاه البداية")} <bdi>{degrees(modified.startDelta)}°</bdi></div>
+                <div>{t("فرق زاوية المسح")} <bdi>{degrees(modified.sweepDelta)}°</bdi></div>
+                <div>{t("الفارق الزاوي بالمليمتر")} <bdi>{displayMm(modified.angularDistanceMm)} mm</bdi></div>
+              </>}
               <div>{t("إزاحة المركز")} <bdi>{displayMm(modified.centerDeltaMm)} mm</bdi></div>
               <div>{t("فرق نصف القطر")} <bdi>{modified.radiusDeltaMm > 0 ? "+" : ""}{displayMm(modified.radiusDeltaMm)} mm</bdi></div>
             </> : modified.kind === "line"
@@ -97,7 +104,7 @@ export function DrawingComparisonDialog({ document, close }: { document: Drawing
             <div>{t("قبل")}<EntityEvidence entity={modified.before}/></div>
             <div>{t("بعد")}<EntityEvidence entity={modified.after}/></div>
           </> : <>
-            <strong>{t(entity.type === "rect" ? (index < added ? "مستطيل مضاف" : "مستطيل محذوف") : entity.type === "circle"
+            <strong>{t(entity.arc ? (index < added ? "قوس مضاف" : "قوس محذوف") : entity.type === "rect" ? (index < added ? "مستطيل مضاف" : "مستطيل محذوف") : entity.type === "circle"
               ? (index < added ? "دائرة مضافة" : "دائرة محذوفة")
               : (index < added ? "خط مضاف" : "خط محذوف"))}</strong>
             <EntityEvidence entity={entity}/>

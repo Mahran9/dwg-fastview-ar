@@ -80,12 +80,33 @@ test("rejects missing reference, units, tolerance, unsupported elements and inva
     [{ ...revised, units: "unitless" }, 0.25, "units"],
     [revised, 0, "tolerance"],
     [revised, Infinity, "tolerance"],
-    [{ ...revised, entities: [{ ...revised.entities[0], type: "arc" }] }, 0.25, "unsupported"],
+    [{ ...revised, entities: [{ ...revised.entities[0], type: "ellipse" }] }, 0.25, "unsupported"],
     [{ ...revised, entities: [revised.entities[0], revised.entities[0]] }, 0.25, "geometry"],
     [{ ...revised, entities: [{ ...revised.entities[0], points: [{ x: NaN, y: 0 }, { x: 1, y: 1 }] }] }, 0.25, "geometry"],
   ]) {
     assert.deepEqual(compareDrawingRevisions(original, after, tolerance), { ok: false, reason });
   }
+});
+
+test("arc direction wraps at north of the positive X axis while sweep retains major arcs", () => {
+  const arc = (start, end, length = 50) => {
+    const point = (angle, radius) => {
+      const radians = angle * Math.PI / 180;
+      const stage = engineeringToStage({ x: radius * Math.cos(radians), y: radius * Math.sin(radians) }, "mm");
+      return { x: stage.x, y: -stage.y };
+    };
+    const points = [point(0, 0), point(start, 50), point(end, length)];
+    return { ...document, entities: [{ ...original.entities[0], type: "arc", points }] };
+  };
+  const base = arc(350, 10);
+  const [change] = compareDrawingRevisions(base, arc(10, 280), 0.25).modified;
+  assert(Math.abs(change.startDelta * 180 / Math.PI - 20) < 1e-9);
+  assert(Math.abs(change.sweepDelta * 180 / Math.PI - 250) < 1e-9);
+  assert.equal(compareDrawingRevisions(base, arc(350, 10, 80), 0.25).unchanged, 1);
+  assert.equal(compareDrawingRevisions(base, arc(350, 10.1), 0.25).unchanged, 1);
+  assert.equal(compareDrawingRevisions(base, arc(350, 10.1), 0.05).modified.length, 1);
+  assert.equal(compareDrawingRevisions(base, arc(0, 0), 0.25).reason, "geometry");
+  assert.equal(compareDrawingRevisions(base, arc(0, 90, 0), 0.25).reason, "geometry");
 });
 
 test("compares mixed revisions and measures circle center displacement and signed radius change", () => {

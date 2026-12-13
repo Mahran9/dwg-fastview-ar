@@ -105,9 +105,9 @@ const chrome = process.env.CAD_BENCH_CHROME || "C:/Program Files/Google/Chrome/A
 const pdfPath = path.join(output, "arabic-cad-plot-proof.pdf");
 try {
   execFileSync(chrome, [
-    "--headless", "--disable-background-networking", "--no-first-run", "--no-pdf-header-footer",
+    "--headless", "--disable-gpu", "--disable-background-networking", "--no-first-run", "--no-pdf-header-footer",
     "--user-data-dir=" + profile, "--print-to-pdf=" + pdfPath, pathToFileURL(htmlPath).href,
-  ], { windowsHide: true, timeout: 45_000, stdio: "pipe" });
+  ], { windowsHide: true, timeout: 120_000, stdio: "pipe" });
   assert(fs.statSync(pdfPath).size > 0, "Chrome did not produce the proof PDF");
 } finally {
   fs.rmSync(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 });
